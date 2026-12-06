@@ -1,0 +1,139 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY } = require("../js/game.js");
+const { ExpressionError } = require("../js/expression.js");
+
+function seeded(seed) {
+  return () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+}
+
+function withStack(symbols, options = {}) {
+  const game = new Game(options);
+  game.stack = [...symbols].map((symbol) => ({ id: game.nextId++, symbol }));
+  return game;
+}
+
+test("the difficulty table matches the Python version", () => {
+  assert.deepEqual(
+    DIFFICULTIES.map((d) => [d.key, d.stackLimit, d.thinkingTime, d.timeCap, d.drawBonus]),
+    [["easy", 14, 40, 120, 8], ["normal", 12, 30, 90, 6], ["hard", 10, 20, 60, 5], ["mathematics", 8, 15, 45, 4]]
+  );
+});
+
+test("a draw adds one card; going past the stack limit ends the game", () => {
+  const game = new Game({ difficulty: "hard", random: seeded(1) });
+  for (let i = 0; i < 10; i++) game.draw();
+  assert.equal(game.stack.length, 10);
+  assert.equal(game.score, 10);
+  assert.equal(game.gameOver, false);
+  game.draw();
+  assert.equal(game.over, "stack");
+  assert.throws(() => game.draw());
+});
+
+test("draws come out in the proportions of each difficulty", () => {
+  const share = (key) => {
+    const game = new Game({ difficulty: key, random: seeded(7) });
+    game.limit = Infinity;
+    for (let i = 0; i < 20000; i++) game.draw();
+    const symbols = game.stack.map((card) => card.symbol);
+    const operators = symbols.filter((s) => !/^[0-9]$/.test(s));
+    const special = operators.filter((s) => !"+-*/".includes(s));
+    return { operators: operators.length / symbols.length, special: special.length / Math.max(1, operators.length) };
+  };
+  assert.ok(Math.abs(share("hard").operators - 4 / 14) < 0.02);
+  assert.ok(Math.abs(share("easy").operators - 0.33) < 0.02);
+  const math = share("mathematics");
+  assert.ok(Math.abs(math.operators - 0.3) < 0.02);
+  assert.ok(Math.abs(math.special - 0.15) < 0.02);
+  assert.equal(share("hard").special, 0);
+});
+
+test("making 10 uses the cards, scores 1P and the art awards", () => {
+  const game = withStack("7+35*");
+  const result = game.submit("7+3");
+  assert.deepEqual(game.stack.map((card) => card.symbol), ["5", "*"]);
+  assert.equal(result.earned, 1);
+  assert.equal(game.makes, 1);
+  assert.equal(game.points, 1);
+  const allClear = withStack("2*3+8/2-0");
+  allClear.submit("2*3+8/2-0");
+  assert.deepEqual(allClear.lastAwards, [["演算たくさん！", 1], ["四則混合演算！！", 3], ["在庫処理の鬼！", 1], ["All Clear！", 2]]);
+  assert.equal(allClear.points, 8);
+});
+
+test("a combo grows while 10s come within one draw, and ends after two draws without one", () => {
+  const game = new Game({ random: () => 0 }); // every draw is "0"
+  const make = (symbols) => {
+    game.stack.push(...[...symbols].map((symbol) => ({ id: game.nextId++, symbol })));
+    game.submit(symbols);
+    return game.lastAwards.find(([title]) => title === "コンボ！");
+  };
+  assert.equal(make("10"), undefined); // the first 10 starts the chain
+  game.draw();
+  assert.deepEqual(make("10"), ["コンボ！", 1]);
+  assert.deepEqual(make("10"), ["コンボ！", 2]);
+  game.draw();
+  game.draw();
+  assert.equal(make("10"), undefined); // two draws without a 10
+});
+
+test("a mistake keeps the game going; dividing by zero ends it", () => {
+  const game = withStack("5 5".replace(" ", ""));
+  assert.throws(() => game.submit("5+5"), (error) => error instanceof ExpressionError && !error.fatal);
+  assert.equal(game.gameOver, false);
+  const fatal = withStack("3/0+7");
+  assert.throws(() => fatal.submit("3/0+7"), (error) => error.kind === "zero");
+  assert.equal(fatal.over, "zero");
+});
+
+test("the highlight keeps the 10 with the most kinds of awards", () => {
+  const game = withStack("7+3123-113");
+  game.submit("7+3");
+  game.submit("123-113");
+  assert.equal(game.highlight.expression, "123-113");
+});
+
+test("the clock adds time up to its cap and stops while paused", () => {
+  const hard = DIFFICULTY_BY_KEY.hard;
+  const clock = new Clock(hard.thinkingTime, hard.timeCap, 0);
+  assert.equal(clock.remaining(0), 20);
+  assert.equal(clock.add(5, 0), 5);
+  assert.equal(clock.remaining(10_000), 15);
+  assert.equal(clock.add(100, 10_000), 45); // only up to the 60 second cap
+  assert.equal(clock.remaining(10_000), 60);
+  clock.pause(20_000);
+  assert.equal(clock.remaining(50_000), 50);
+  clock.resume(50_000);
+  assert.equal(clock.remaining(51_000), 49);
+  assert.equal(clock.remaining(1_000_000), 0);
+});
+
+test("a clicked card is the one used, even when an older card has the same symbol", () => {
+  const game = new Game();
+  game.stack = [{ id: 1, symbol: "6" }, { id: 2, symbol: "+" }, { id: 3, symbol: "6" }, { id: 4, symbol: "4" }];
+  assert.deepEqual(game.preview("6+4").used.map((card) => card.id), [1, 2, 4]); // nothing clicked: oldest
+  assert.deepEqual(game.preview("6+4", new Set([3])).used.map((card) => card.id), [3, 2, 4]);
+  game.submit("6+4", new Set([3]));
+  assert.deepEqual(game.stack.map((card) => card.id), [1]);
+});
+
+test("every sound the page plays is in the game folder", () => {
+  const fs = require("node:fs");
+  const path = require("node:path");
+  const root = path.join(__dirname, "..", "..");
+  const names = new Set();
+  for (const file of ["app.js", "game.js", "audio.js"]) {
+    const text = fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
+    for (const match of text.matchAll(/[\w-]+\.mp3/g)) names.add(match[0]);
+  }
+  // `10kansei_gei${n}.mp3` is built from a number, so check its five files directly.
+  for (let n = 1; n <= 5; n++) names.add(`10kansei_gei${n}.mp3`);
+  const missing = [...names].filter((name) => !fs.existsSync(path.join(root, name)));
+  assert.deepEqual(missing, []);
+  assert.ok(names.size > 5);
+});

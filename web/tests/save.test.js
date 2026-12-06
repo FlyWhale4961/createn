@@ -1,0 +1,125 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const save = require("../js/save.js");
+const { Game } = require("../js/game.js");
+
+class MemoryStorage {
+  constructor() {
+    this.data = {};
+  }
+  getItem(key) {
+    return key in this.data ? this.data[key] : null;
+  }
+  setItem(key, value) {
+    this.data[key] = String(value);
+  }
+}
+
+const BROKEN_STORAGE = {
+  getItem() {
+    throw new Error("blocked");
+  },
+  setItem() {
+    throw new Error("full");
+  },
+};
+
+function finishedGame(formulaCards, formula, difficulty = "hard") {
+  const game = new Game({ difficulty });
+  game.stack = [...formulaCards].map((symbol) => ({ id: game.nextId++, symbol }));
+  game.score = 12;
+  game.submit(formula);
+  return game;
+}
+
+test("a new player starts with an empty profile, also when storage is unusable", () => {
+  assert.equal(save.loadProfile(new MemoryStorage()).plays, 0);
+  assert.equal(save.loadProfile(BROKEN_STORAGE).plays, 0);
+  assert.equal(save.saveProfile(BROKEN_STORAGE, save.emptyProfile()), false);
+  assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100 });
+});
+
+test("a finished game is recorded, and beating a best is reported", () => {
+  const storage = new MemoryStorage();
+  const profile = save.loadProfile(storage);
+  const first = save.makeRecord(finishedGame("7+3", "7+3"), "stack", 61.23, new Date(2026, 11, 7, 1, 2, 3));
+  assert.equal(first.time, "2026-12-07T01:02:03");
+  assert.equal(first.seconds, 61.2);
+  assert.deepEqual(save.recordResult(profile, first), []); // the first game has nothing to beat
+  const better = save.makeRecord(finishedGame("123-113", "123-113"), "timeout", 30);
+  better.score = 20;
+  assert.deepEqual(save.recordResult(profile, better), ["ドロー回数", "累計ポイント"]);
+  assert.equal(profile.plays, 2);
+  assert.equal(profile.bests.hard.score, 20);
+  assert.ok(save.saveProfile(storage, profile));
+  assert.deepEqual(save.loadProfile(storage), profile);
+});
+
+test("the history keeps the latest 200 games", () => {
+  const profile = save.emptyProfile();
+  for (let i = 0; i < 205; i++) save.recordResult(profile, { ...save.makeRecord(new Game(), "stack", 1), score: i });
+  assert.equal(profile.history.length, 200);
+  assert.equal(profile.history[0].score, 5);
+  assert.equal(profile.stats.games, 205);
+});
+
+test("a save file goes out and comes back unchanged, unknown fields included", () => {
+  const profile = save.emptyProfile();
+  profile.unlocked = { tutorial: "2026-12-07T00:00:00" };
+  profile.future_field = { kept: true };
+  const back = save.importProfile(save.exportProfile(profile));
+  assert.deepEqual(back, profile);
+});
+
+test("files that are not a save are refused with a message", () => {
+  assert.throws(() => save.importProfile("not json"), /読めませんでした/);
+  assert.throws(() => save.importProfile("[1, 2]"), /形式ではありません/);
+  assert.throws(() => save.importProfile('{"name": "something else"}'), /セーブデータではない/);
+});
+
+test("an old profile is brought up to date like the Python version does", () => {
+  const old = { version: 1, plays: 3, unlocked: { game_clear: "2026-11-01T12:00:00" },
+    history: [{ difficulty: "hard", score: 9, makes: 2, total: 4, reason: "stack" }] };
+  const profile = save.importProfile(JSON.stringify(old));
+  assert.deepEqual(profile.unlocked, { game_clear_hard: "2026-11-01T12:00:00" });
+  assert.equal(profile.stats.games, 1); // rebuilt from the history
+  assert.equal(profile.stats.by_difficulty.hard.max_draws, 9);
+});
+
+function findPython() {
+  for (const command of ["python3", "python"]) {
+    const probe = spawnSync(command, ["-c", "import sys; print(sys.version_info[0])"], { encoding: "utf8" });
+    if (probe.status === 0 && probe.stdout.trim() === "3") return command;
+  }
+  return null;
+}
+const python = findPython();
+// The publishing check sets this, so a missing Python fails instead of quietly skipping.
+const REQUIRE_PYTHON = process.env.CREATEN_REQUIRE_PYTHON === "1";
+
+test("statistics add up exactly like achievements.accumulate", { skip: python || REQUIRE_PYTHON ? false : "Python 3 is not installed" }, () => {
+  assert.ok(python, "Python 3 is required here (CREATEN_REQUIRE_PYTHON=1)");
+  const records = [
+    save.makeRecord(finishedGame("7+3", "7+3"), "stack", 12.5),
+    save.makeRecord(finishedGame("2*3+8/2-0", "2*3+8/2-0", "easy"), "timeout", 40),
+    { ...save.makeRecord(finishedGame("10", "10"), "zero", 3), commands: ["time"] },
+  ];
+  const stats = save.emptyStats();
+  for (const record of records) save.accumulate(stats, record);
+  const root = path.join(__dirname, "..", "..");
+  const script = [
+    "import json, sys",
+    `sys.path.insert(0, ${JSON.stringify(root)})`,
+    "import achievements",
+    "stats = achievements.empty_stats()",
+    "for record in json.load(sys.stdin): achievements.accumulate(stats, record)",
+    "print(json.dumps(stats, ensure_ascii=False))",
+  ].join("\n");
+  const run = spawnSync(python, ["-c", script], { input: JSON.stringify(records), encoding: "utf8",
+    env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(stats, JSON.parse(run.stdout));
+});

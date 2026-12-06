@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- 音声ファイルの場所。公開用の手順（.github/workflows/pages.yml）で audio/ に書き換わる -->
+  <meta name="createn-audio-folder" content="../">
+  <title>CreaTEN（クリエイテン）</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="app">
+    <!-- タイトル -->
+    <section id="title-screen" class="screen">
+      <header class="title-head">
+        <h1 class="logo">CreaTEN</h1>
+        <p class="reading">クリエイテン <span id="version"></span> <span class="badge">試作版</span></p>
+        <p class="tagline">数字と演算子のカードを組み合わせて、10を作ろう。</p>
+      </header>
+
+      <div class="title-body">
+        <div class="panel">
+          <h2>難易度を選んでスタート</h2>
+          <div id="difficulty-buttons" class="difficulty-buttons"></div>
+          <p class="note">カードをクリック、画面のキー、キーボードのどれでも式を入力できます。<br>
+            何も入力せずにEnterを押すとドロー、式を入れてEnterで提出です。</p>
+        </div>
+
+        <div class="panel">
+          <h2>記録</h2>
+          <div id="records"></div>
+        </div>
+
+        <div class="panel">
+          <h2>設定</h2>
+          <label class="slider">BGM <input id="bgm-volume" type="range" min="0" max="100" step="5"> <span id="bgm-value"></span></label>
+          <label class="slider">効果音 <input id="se-volume" type="range" min="0" max="100" step="5"> <span id="se-value"></span></label>
+          <h2 class="space-top">セーブデータ</h2>
+          <p class="note">記録はこのブラウザの中に保存されます。ブラウザのデータを消すと消えてしまうので、ときどき書き出しておくと安心です。</p>
+          <div class="row">
+            <button id="export-save" class="button mint" type="button">書き出す</button>
+            <button id="import-save" class="button mint" type="button">読み込む</button>
+            <input id="import-file" type="file" accept=".json,application/json" hidden>
+          </div>
+          <p id="save-status" class="note"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- プレイ -->
+    <section id="play-screen" class="screen" hidden>
+      <div class="play-top">
+        <div class="clock">
+          <span id="clock-seconds" class="clock-seconds">0</span>
+          <div class="clock-track"><div id="clock-bar" class="clock-bar"></div></div>
+        </div>
+        <div class="counters">
+          <span id="draw-count"></span>
+          <span class="points">ポイント <strong id="points">0</strong>P</span>
+        </div>
+      </div>
+
+      <div class="play-main">
+        <div class="board">
+          <div id="stack-info" class="stack-info"></div>
+          <div id="rack" class="rack"></div>
+          <div class="formula-row">
+            <input id="formula" class="formula" type="text" autocomplete="off" spellcheck="false"
+                   placeholder="式を入力" aria-label="式">
+            <button id="clear-formula" class="clear-formula" type="button" title="式を消す（Esc）" aria-label="式を消す" hidden>✕</button>
+          </div>
+          <div id="hint" class="hint"></div>
+          <div class="controls">
+            <div id="keypad" class="keypad"></div>
+            <div class="big-buttons">
+              <button id="draw-button" class="button gold big" type="button">次をドロー</button>
+              <button id="give-up" class="button ghost" type="button">ギブアップ</button>
+            </div>
+          </div>
+        </div>
+        <div class="paper">
+          <div id="stage" class="stage"></div>
+          <div id="log" class="log"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- リザルト -->
+    <section id="result-screen" class="screen" hidden>
+      <div class="result-card">
+        <h2 id="result-headline"></h2>
+        <p id="result-sub" class="result-sub"></p>
+        <dl id="result-stats" class="result-stats"></dl>
+        <div id="result-awards" class="result-awards"></div>
+        <div id="result-highlight" class="result-highlight"></div>
+        <p id="result-bests" class="result-bests"></p>
+        <div class="row center">
+          <button id="again" class="button gold big" type="button">もう一度（同じ難易度）</button>
+          <button id="to-title" class="button mint big" type="button">タイトルへ</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="js/fraction.js"></script>
+  <script src="js/expression.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/save.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

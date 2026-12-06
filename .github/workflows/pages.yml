@@ -1,0 +1,74 @@
+# ブラウザ版を GitHub Pages に公開する手順。
+# main に push されるたびに、まずテストを全部実行し、すべて通ったときだけ公開する。
+# テストが1つでも失敗すると公開は行われず、前の版がそのまま残る。
+#
+# 公開のスイッチ：リポジトリの Settings → Secrets and variables → Actions → Variables に
+# PUBLISH_PAGES = true があるときだけ公開する。無いときはテストだけ行い、公開の段階は「スキップ」になる。
+# （公開を始めるときは、Settings → Pages の Source を GitHub Actions にしてから、この変数を作る）
+name: テストして公開
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # Actions の画面から手動でも実行できる
+
+permissions:
+  contents: read
+
+# 公開は同時に1つだけ。途中の公開は止めず、最後まで終わらせる。
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: テスト
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: デスクトップ版のテスト（Python）
+        run: python -m unittest -v test_createn
+      - name: ブラウザ版のテスト（Python版との答え合わせを含む）
+        env:
+          CREATEN_REQUIRE_PYTHON: "1" # Python が無いときに答え合わせを飛ばさず、失敗にする
+        run: node --test "web/tests/*.test.js"
+
+  build:
+    name: 公開用ファイルの準備
+    needs: test # テストが通ったときだけ進む
+    if: vars.PUBLISH_PAGES == 'true' # 公開のスイッチ（上の説明を参照）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: _site にゲームのファイルと音声をまとめる
+        run: |
+          mkdir -p _site/audio
+          cp web/index.html web/style.css _site/
+          cp -r web/js _site/js
+          cp *.mp3 _site/audio/
+          sed -i 's|<meta name="createn-audio-folder" content="../">|<meta name="createn-audio-folder" content="audio/">|' _site/index.html
+          grep -q 'content="audio/"' _site/index.html # 書き換えに失敗したら止める
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    name: 公開
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

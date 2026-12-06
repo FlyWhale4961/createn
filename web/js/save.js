@@ -1,0 +1,207 @@
+// CreaTEN: the saved profile and settings, kept in the browser.
+// The profile has the same shape as profile.json of the Python version (achievements.Profile),
+// so a file exported here can be read there and the other way round. Fields this version does
+// not use yet (achievements, quiz...) are kept as they are.
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const PROFILE_VERSION = 1;
+  const HISTORY_LIMIT = 200;
+  const PROFILE_KEY = "createn.profile";
+  const CONFIG_KEY = "createn.config";
+  const BEST_FIELDS = [["score", "ドロー回数"], ["makes", "10を作った回数"], ["total", "累計ポイント"]];
+  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100 };
+
+  function emptyStats() {
+    return { games: 0, seconds: 0, draws: 0, makes: 0, points: 0, clears: 0,
+      reasons: {}, awards: {}, best_formula: null, by_difficulty: {} };
+  }
+
+  function emptyProfile() {
+    return { version: PROFILE_VERSION, plays: 0, last_difficulty: "hard", items_used: {}, unlocked: {},
+      bests: {}, stats: emptyStats(), history: [], quiz_solved: {} };
+  }
+
+  const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const toInt = (value) => (Number.isFinite(Number(value)) ? Math.trunc(Number(value)) : 0);
+
+  // Add one finished game to the lifetime statistics (achievements.accumulate).
+  function accumulate(stats, record) {
+    stats.games += 1;
+    stats.seconds += Number(record.seconds) || 0;
+    stats.draws += toInt(record.score);
+    stats.makes += toInt(record.makes);
+    stats.points += toInt(record.total);
+    stats.clears += record.cleared ? 1 : 0;
+    const reason = record.cleared ? "clear" : record.reason || "";
+    stats.reasons[reason] = (stats.reasons[reason] || 0) + 1;
+    for (const [title, count] of Object.entries(record.awards || {})) {
+      stats.awards[title] = (stats.awards[title] || 0) + toInt(count);
+    }
+    if (record.commands && record.commands.length) return;
+    const key = record.difficulty || "hard";
+    const per = (stats.by_difficulty[key] ??= { games: 0, draws: 0, makes: 0, clears: 0, max_draws: 0 });
+    per.games += 1;
+    per.draws += toInt(record.score);
+    per.makes += toInt(record.makes);
+    per.clears += record.cleared ? 1 : 0;
+    per.max_draws = Math.max(per.max_draws, toInt(record.score));
+    if (record.highlight) {
+      const awards = [...(record.highlight_awards || [])];
+      const candidate = { expression: record.highlight, awards, consumed: toInt(record.highlight_consumed),
+        difficulty: key, time: record.time || "" };
+      const best = stats.best_formula;
+      if (!best || awards.length > best.awards.length ||
+          (awards.length === best.awards.length && candidate.consumed > best.consumed)) {
+        stats.best_formula = candidate;
+      }
+    }
+  }
+
+  // Check and complete a profile read from storage or a file (achievements.Profile.load).
+  // Throws an Error with a message for the player when it is not a profile at all.
+  function normalizeProfile(data) {
+    if (!isObject(data)) throw new Error("セーブデータの形式ではありません。");
+    const known = ["version", "plays", "unlocked", "bests", "history", "stats", "last_difficulty"];
+    if (!known.some((key) => key in data)) throw new Error("CreaTENのセーブデータではないようです。");
+    const profile = { ...emptyProfile(), ...data };
+    profile.plays = toInt(data.plays);
+    for (const key of ["unlocked", "items_used", "bests", "quiz_solved"]) {
+      if (!isObject(profile[key])) profile[key] = {};
+    }
+    profile.history = Array.isArray(data.history) ? data.history.filter(isObject) : [];
+    profile.last_difficulty = String(data.last_difficulty || "hard");
+    if (isObject(data.stats)) {
+      profile.stats = { ...emptyStats(), ...data.stats };
+    } else {
+      profile.stats = emptyStats();
+      for (const entry of profile.history) accumulate(profile.stats, entry);
+    }
+    // Before difficulties existed every game was Hard: the old clear becomes Hard's.
+    if ("game_clear" in profile.unlocked) {
+      profile.unlocked.game_clear_hard ??= profile.unlocked.game_clear;
+      delete profile.unlocked.game_clear;
+    }
+    profile.version = PROFILE_VERSION;
+    return profile;
+  }
+
+  function localTime(date = new Date()) {
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T` +
+      `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  }
+
+  // One finished game, as kept in the history (make_record in createn.py).
+  function makeRecord(game, reason, seconds, date = new Date()) {
+    const awards = Object.fromEntries(Object.entries(game.artAwardCounts).filter(([, count]) => count));
+    const highlight = game.highlight;
+    return {
+      time: localTime(date), difficulty: game.difficulty.key, commands: [], reason, cleared: false,
+      score: game.score, makes: game.makes, points: game.points, total: game.totalPoints, clear_score: null,
+      awards, highlight: highlight ? highlight.expression.replace(/r/g, "√") : null,
+      highlight_awards: highlight ? highlight.awards : [], highlight_consumed: highlight ? highlight.consumed : 0,
+      seconds: Math.round(seconds * 10) / 10, achievements: [],
+    };
+  }
+
+  // Keep a finished game; returns the personal bests it beat (AchievementTracker.record_result).
+  function recordResult(profile, record) {
+    const beaten = [];
+    profile.history.push(record);
+    profile.history.splice(0, Math.max(0, profile.history.length - HISTORY_LIMIT));
+    accumulate(profile.stats, record);
+    if (!record.commands || !record.commands.length) {
+      const best = (profile.bests[record.difficulty] ??= {});
+      for (const [field, label] of BEST_FIELDS) {
+        if ((record[field] || 0) > (best[field] || 0)) {
+          if (field in best) beaten.push(label);
+          best[field] = record[field];
+        }
+      }
+      if (record.cleared) best.cleared = true;
+    }
+    profile.plays += 1;
+    return beaten;
+  }
+
+  // The browser's storage. Any of these can fail (private browsing, a full disk, a blocked page),
+  // so failures are reported, never thrown.
+  function loadProfile(storage) {
+    try {
+      const text = storage.getItem(PROFILE_KEY);
+      return text ? normalizeProfile(JSON.parse(text)) : emptyProfile();
+    } catch {
+      return emptyProfile();
+    }
+  }
+
+  function saveProfile(storage, profile) {
+    try {
+      storage.setItem(PROFILE_KEY, JSON.stringify(profile));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function loadConfig(storage) {
+    try {
+      const data = JSON.parse(storage.getItem(CONFIG_KEY) || "{}");
+      const config = { ...DEFAULT_CONFIG };
+      for (const key of ["bgm_volume", "se_volume"]) {
+        const value = data[key];
+        if (Number.isInteger(value) && value >= 0 && value <= 100) config[key] = value;
+      }
+      return config;
+    } catch {
+      return { ...DEFAULT_CONFIG };
+    }
+  }
+
+  function saveConfig(storage, config) {
+    try {
+      storage.setItem(CONFIG_KEY, JSON.stringify(config));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // The text of an exported save file (the same layout as profile.json).
+  function exportProfile(profile) {
+    return JSON.stringify(profile, null, 2);
+  }
+
+  function importProfile(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error("ファイルを読めませんでした。CreaTENのセーブデータ（.json）を選んでください。");
+    }
+    return normalizeProfile(data);
+  }
+
+  // Ask the browser to keep this site's data even when space runs low. Call it from a click.
+  async function requestPersistence(navigatorObject) {
+    try {
+      if (navigatorObject && navigatorObject.storage && navigatorObject.storage.persist) {
+        return await navigatorObject.storage.persist();
+      }
+    } catch {
+      // not available here (e.g. a page opened from a file)
+    }
+    return false;
+  }
+
+  return {
+    PROFILE_KEY, CONFIG_KEY, BEST_FIELDS, HISTORY_LIMIT, emptyProfile, emptyStats, accumulate, normalizeProfile,
+    makeRecord, recordResult, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
+    requestPersistence,
+  };
+});

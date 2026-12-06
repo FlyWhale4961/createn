@@ -1,0 +1,145 @@
+// Answer the same formulas with the JavaScript port and the Python version, and compare.
+// Needs Python 3 (python3 or python); skipped when it is not installed.
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const path = require("node:path");
+const { evaluate, ExpressionError, WILD_NUMBER, WILD_OPERATOR } = require("../js/expression.js");
+const { Game } = require("../js/game.js");
+
+const ORACLE = path.join(__dirname, "python_oracle.py");
+
+function findPython() {
+  for (const command of ["python3", "python"]) {
+    const probe = spawnSync(command, ["-c", "import sys; print(sys.version_info[0])"], { encoding: "utf8" });
+    if (probe.status === 0 && probe.stdout.trim() === "3") return command;
+  }
+  return null;
+}
+
+function askPython(python, cases) {
+  const run = spawnSync(python, [ORACLE], {
+    input: JSON.stringify(cases),
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, PYTHONIOENCODING: "utf-8" },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  return JSON.parse(run.stdout);
+}
+
+function answerInJs(case_) {
+  try {
+    if ("evaluate" in case_) return { ok: true, value: evaluate(case_.evaluate).toString() };
+    const game = new Game();
+    game.stack = case_.stack.map((symbol, index) => ({ id: index, symbol }));
+    const { used } = game.submit(case_.formula);
+    return { ok: true, value: "10", used: used.map((card) => card.id).sort((a, b) => a - b), awards: game.lastAwards };
+  } catch (error) {
+    if (!(error instanceof ExpressionError)) throw error;
+    return { ok: false, message: error.message, kind: error.kind };
+  }
+}
+
+// A small, seeded random number generator, so a failure can be repeated.
+function seeded(seed) {
+  return () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+}
+
+const pick = (random, list) => list[Math.floor(random() * list.length)];
+
+// Formulas that are mostly well formed, with values worth comparing.
+function wellFormed(random, depth = 0) {
+  const roll = random();
+  if (depth > 3 || roll < 0.3) {
+    const length = random() < 0.8 ? 1 : 2 + Math.floor(random() * 2);
+    let digits = "";
+    for (let i = 0; i < length; i++) digits += pick(random, "0123456789");
+    return digits;
+  }
+  if (roll < 0.4) return `(${wellFormed(random, depth + 1)})`;
+  if (roll < 0.47) return `-${wellFormed(random, depth + 1)}`;
+  if (roll < 0.52) return `r${wellFormed(random, depth + 1)}`;
+  if (roll < 0.56) return `${pick(random, "123456789")}${pick(random, ["!", "!!", "'"])}`;
+  if (roll < 0.6) return `log${pick(random, "23456789")}_${wellFormed(random, depth + 1)}`;
+  const operator = pick(random, ["+", "-", "*", "/", "^", "--"]);
+  return `${wellFormed(random, depth + 1)}${operator}${wellFormed(random, depth + 1)}`;
+}
+
+// Anything the input box accepts, to compare error messages.
+function noise(random) {
+  const alphabet = ["0", "1", "2", "5", "9", "+", "-", "*", "/", "^", "!", "r", "'", "(", ")", "_", "log", "l", "o", "g", "x", " "];
+  let formula = "";
+  const length = 1 + Math.floor(random() * 10);
+  for (let i = 0; i < length; i++) formula += pick(random, alphabet);
+  return formula;
+}
+
+function makeCases(count, seed) {
+  const random = seeded(seed);
+  const cases = [];
+  const symbols = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "-", "*", "/", "^", "!", "√", "log", "'", WILD_NUMBER, WILD_OPERATOR];
+  for (let i = 0; i < count; i++) {
+    const formula = random() < 0.75 ? wellFormed(random) : noise(random);
+    if (random() < 0.4) {
+      cases.push({ evaluate: formula.split(" ").join("") || "1" });
+      continue;
+    }
+    const stack = [];
+    const size = Math.floor(random() * 12);
+    for (let j = 0; j < size; j++) stack.push(pick(random, symbols));
+    cases.push({ stack, formula });
+  }
+  // Submissions that do make 10 (f*0 vanishes), from shuffled cards with wild cards and spares,
+  // so the matching of cards on success is compared too.
+  for (let i = 0; i < 1200; i++) {
+    const formula = `10+(${wellFormed(random)})*0`;
+    const cards = [...formula.replace(/log/g, "L")].filter((c) => !"()_".includes(c)).map((c) => (c === "L" ? "log" : c === "r" ? "√" : c));
+    const stack = cards.map((symbol) => (random() < 0.15 ? (/[0-9]/.test(symbol) ? WILD_NUMBER : WILD_OPERATOR) : symbol));
+    for (let j = 0; j < 3; j++) stack.push(pick(random, symbols));
+    for (let j = stack.length - 1; j > 0; j--) {
+      const k = Math.floor(random() * (j + 1));
+      [stack[j], stack[k]] = [stack[k], stack[j]];
+    }
+    cases.push({ stack, formula });
+  }
+  // Fixed cases from the rules, checked every time.
+  for (const formula of ["7+3", "4--6", "4-(-6)", "2*-3", "2*--3", "9---8", "-2^2", "(-2)^2", "017-7", "10/0", "0^-1",
+    "5!!", "r9+7", "log3_9+8", "log5_(5^7)+3", "7'+10", "(3+7)'", "1/3*30", "0", "", "  ", "10+0", "3+7)"]) {
+    cases.push({ evaluate: formula });
+    cases.push({ stack: [...formula].filter((c) => !"() _".includes(c)), formula });
+  }
+  return cases;
+}
+
+const python = findPython();
+// The publishing check sets this, so a missing Python fails instead of quietly skipping.
+const REQUIRE_PYTHON = process.env.CREATEN_REQUIRE_PYTHON === "1";
+
+test("the JavaScript port answers exactly like the Python version", { skip: python || REQUIRE_PYTHON ? false : "Python 3 is not installed" }, () => {
+  assert.ok(python, "Python 3 is required here (CREATEN_REQUIRE_PYTHON=1)");
+  const cases = makeCases(4000, 20261207);
+  const expected = askPython(python, cases);
+  let differences = [];
+  cases.forEach((case_, index) => {
+    const actual = answerInJs(case_);
+    try {
+      assert.deepEqual(actual, expected[index]);
+    } catch {
+      differences.push({ case: case_, javascript: actual, python: expected[index] });
+    }
+  });
+  assert.deepEqual(differences.slice(0, 5), [], `${differences.length} of ${cases.length} cases differ`);
+  // Make sure the comparison was meaningful: plenty of successes, errors and fatal ones.
+  const ok = expected.filter((answer) => answer.ok).length;
+  const madeTen = expected.filter((answer) => answer.ok && answer.used).length;
+  const fatal = expected.filter((answer) => answer.kind && answer.kind !== "error").length;
+  console.log(`compared ${cases.length} cases: ${ok} calculated (${madeTen} made 10 from cards), ${fatal} fatal`);
+  assert.ok(ok > 400, `only ${ok} cases calculated`);
+  assert.ok(madeTen > 500, `only ${madeTen} submissions made 10`);
+  assert.ok(fatal > 20, `only ${fatal} fatal cases`);
+});
