@@ -1,0 +1,7 @@
+# 改行コードはGitの中では統一し、取り出すときに各OSの形式にする
+* text=auto
+
+# 音声と画像は文字として扱わない
+*.mp3 binary
+*.png binary
+*.jpg binary

@@ -1,0 +1,561 @@
+"""Achievements for CreaTEN: definitions, the saved profile, and the tracker.
+
+The game does not check achievements itself. It reports what happened (an item was
+used, a purchase, a shop at the moment of game over, the end of a game...) to the
+tracker, which decides what is unlocked and saves the profile at once, so nothing is
+lost if the window is closed or the program is killed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sys
+import threading
+from dataclasses import dataclass, replace
+from datetime import datetime
+from pathlib import Path
+
+PROFILE_VERSION = 1
+RARITIES = ("C", "B", "A", "S", "SS")
+PLAY_MILESTONES = ((10, "C"), (20, "B"), (50, "A"), (100, "S"), (1000, "SS"))
+CLEAR_RARITY = {"easy": "B", "normal": "A", "hard": "S", "mathematics": "SS"}
+MASTER_DIFFICULTIES = ("hard", "mathematics")
+HISTORY_LIMIT = 200
+BEST_FIELDS = (("score", "ドロー回数"), ("makes", "10を作った回数"), ("total", "累計ポイント"))
+DIGIT_WILD = "ワイルド数字"
+
+
+@dataclass(frozen=True)
+class Achievement:
+    key: str
+    name: str
+    rarity: str
+    condition: str
+    reward: str = ""  # what unlocking it opens up, if anything
+    hint: str = ""    # set for a hidden achievement: shown instead of the condition until it is unlocked
+
+    @property
+    def hidden(self) -> bool:
+        return bool(self.hint)
+
+
+MATHEMATICS_REWARD = "難易度「マスマティクス」が解禁される"
+# achievement key -> (the hidden command it reveals, what the command does)
+COMMAND_REWARDS = {
+    "all_operators": ("operator", "演算子がすべてワイルドになる"),
+    "speed_clear": ("number", "数字がすべてワイルドになる"),
+    "time_free": ("time", "制限時間がなくなる"),
+}
+HIDDEN_COMMAND_REWARD = "裏コマンドがひとつ判明する"  # shown until the achievement is unlocked
+
+
+def command_reward(key: str, unlocked_in_order) -> str:
+    """Show the effect of this achievement's command once it is unlocked."""
+    if key not in unlocked_in_order:
+        return HIDDEN_COMMAND_REWARD
+    command, effect = COMMAND_REWARDS[key]
+    return f"裏コマンド「{command}」が判明：メニューで入力すると、{effect}。"
+
+
+def present(achievement: "Achievement", unlocked_in_order) -> "Achievement":
+    """The achievement as shown to the player.
+
+    A hidden achievement shows its hint until it is unlocked, and its condition from then on.
+    Command rewards are filled in from what is known.
+    """
+    if achievement.hidden and achievement.key not in unlocked_in_order:
+        achievement = replace(achievement, condition="ヒント：" + achievement.hint)
+    if achievement.key not in COMMAND_REWARDS:
+        return achievement
+    return replace(achievement, reward=command_reward(achievement.key, list(unlocked_in_order)))
+SPECIAL_OPERATORS = {"^": "^", "!": "!", "√": "√", "r": "√", "log": "log", "'": "'"}  # symbol -> its kind
+DIGIT_SETS = {  # achievement key -> the only digits a formula may use (four or more of them)
+    "minor": frozenset("01234"),
+    "major": frozenset("56789"),
+    "even_bet": frozenset("02468"),
+    "odd_bet": frozenset("13579"),
+}
+
+
+def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
+    """Every achievement, in the order the list shows them.
+
+    `catalog` is the shop catalog; `difficulties` gives one ゲームクリア per difficulty.
+    """
+    clears = [Achievement(f"game_clear_{d.key}", f"ゲームクリア_{d.name}", CLEAR_RARITY.get(d.key, "S"),
+                          f"難易度{d.name}で、解き放たれた数字・演算子を同じプレイ内で両方購入する",
+                          MATHEMATICS_REWARD if d.key == "hard" else "")
+              for d in difficulties]
+    fixed = [
+        Achievement("tutorial", "はじめの一歩", "C", "チュートリアルを最後までクリアする"),
+        Achievement("operator_feast", "演算盛りだくさん！", "A", "演算子を5個以上使って10を作る"),
+        Achievement("flower_colors", "花の色は...", "S", "1から9までの数字を順番に1回ずつ使って10を作る"),
+        Achievement("forgot_purchase", "買い忘れ", "B", "ショップを出てからドロー1回以内に、再びショップに入る"),
+        Achievement("early_cancel", "早期解約", "B", "効果が残っているVIP会員証をショップで交換に出す"),
+        Achievement("no_responsibility", "責任は取れません", "B", "セーフティーネットをショップで交換に出す"),
+        Achievement("literal_ten", "make「10」", "C", "1と0のカードだけで10を作る"),
+        Achievement("small_bags", "小は大を兼ねる", "A", "1プレイ中に小型バッグを3回以上購入する"),
+        Achievement("pushed_out", "決まり手「押し出し」", "B", "アイテムの使用でスタックが上限を超え、ゲームオーバーになる"),
+        Achievement("come_again", "またのお越しを", "C", "ショップでアイテムを購入する"),
+        Achievement("triple_parfait", "3連パフェ", "A", "1プレイ中に「All Clear！」を3回達成する"),
+        Achievement("only_operator", "呼んだ？", "B", "数字だけのスタックの最後の空き枠に、通常ドローで演算子を引く"),
+        Achievement("fatal_error", "fatal error", "C", "0除算を行う"),
+        Achievement("stock_sweep", "在庫一掃！", "A", "スタックのカードを10個以上使って10を作る"),
+        Achievement("copy_paste", "コピー&ペースト", "B", "同じ式で2回連続して10を作る"),
+        Achievement("make100", "make100", "S", "クリア前に、1プレイ中に10を100回作る"),
+        Achievement("all_digits", "計算できない", "B",
+                    "スタックが上限まで数字で埋まった状態でゲームオーバーになる"),
+        Achievement("all_operators", "四則演算（数字抜き）", "SS",
+                    "スタックが上限まで演算子で埋まった状態でゲームオーバーになる", HIDDEN_COMMAND_REWARD),
+        Achievement("narrow_escape", "首の皮一枚", "S",
+                    "何も買わなければゲームオーバーになるショップで、ゲームオーバーを免れる"),
+        *clears,
+        Achievement("game_master", "ミニマリスト", "SS",
+                    "難易度ハード以上で、アイテムを一切購入せずに総獲得ポイント50Pに到達する"),
+        Achievement("fake_clear", "ゲームクリア...？", "SS",
+                    "解き放たれた数字・演算子を購入せず、数字と演算子のワイルド化率を100%にする"),
+        Achievement("coincidence", "なんという偶然！", "S",
+                    "ビックリ箱からビックリ箱を出現させる"),
+        Achievement("hopeless", "どうしようもないよね", "B",
+                    "10を作れる組み合わせが一度もないまま、最初の10回のドローを終える"),
+        Achievement("math_user", "数学の使い手？", "B",
+                    "特殊演算子（^ ! √ log '）を2種類以上使って10を作る"),
+        Achievement("fighter", "気分は格ゲーマー", "S", "5コンボ以上を達成する"),
+        Achievement("speed_clear", "スピードクリア", "SS", "難易度ハード以上で、300ドロー以内にクリアする",
+                    HIDDEN_COMMAND_REWARD),
+        Achievement("time_free", "時間なんて関係ない", "S", "同じプレイ内で砂時計を10個購入する（ビックリ箱から出た分も数える）",
+                    HIDDEN_COMMAND_REWARD),
+        Achievement("super_dynamic", "超ダイナミック！", "A", "5桁以上の数字を使って10を作る"),
+        Achievement("heartbreak", "断腸の想い", "B", "所持品を1つ手放して、ショップでアイテムを購入する"),
+        Achievement("maximalist", "備えあれば患いなし", "S", "同じプレイ内でアイテムを50個以上購入して、クリアする"),
+        Achievement("passive_full", "マキシマリスト", "B", "アイテム欄をパッシブアイテムだけで一杯にする"),
+        Achievement("inflation", "物価高", "C", "並んだ品がすべてポイント不足で買えないショップに入る"),
+        Achievement("overdose", "オーバードーズ", "A", "ポイント増幅器の効果中に、もう1つポイント増幅器を使う"),
+        Achievement("minor", "マイナー", "B", "0〜4の数字だけを4つ以上使って10を作る"),
+        Achievement("major", "メジャー", "B", "5〜9の数字だけを4つ以上使って10を作る"),
+        Achievement("even_bet", "丁半博打_丁", "B", "0・2・4・6・8の数字だけを4つ以上使って10を作る"),
+        Achievement("odd_bet", "丁半博打_半", "B", "1・3・5・7・9の数字だけを4つ以上使って10を作る"),
+    ]
+    plays = [Achievement(f"plays_{count}", f"累計プレイ回数{count}回突破！", rarity,
+                         f"ゲームを{count}回プレイする")
+             for count, rarity in PLAY_MILESTONES]
+    items = [Achievement(f"use_{item.key}", f"{item.name}を使おう！", "C",
+                         f"「{item.name}」の効果を発動させる（持っているだけで発動）"
+                         if item.description.startswith("パッシブ")
+                         else f"アイテム「{item.name}」を使用する")
+             for item in catalog]
+    # Hidden achievements: their own tab in the list, a hint in place of the condition.
+    hidden = [
+        Achievement("prepared", "せっかく準備したんだから", "B",
+                    "ルール説明にある「ここをクリックすると実績を獲得できます」をクリックする",
+                    hint="ルール説明をよく読んでください"),
+    ]
+    return tuple(fixed + plays + items + hidden)
+
+
+def empty_stats() -> dict:
+    return {"games": 0, "seconds": 0.0, "draws": 0, "makes": 0, "points": 0, "clears": 0,
+            "reasons": {}, "awards": {}, "best_formula": None, "by_difficulty": {}}
+
+
+def accumulate(stats: dict, record: dict) -> None:
+    """Add one finished game to the lifetime statistics.
+
+    Totals count every game. Averages per difficulty and the most artistic formula
+    leave out games played with hidden commands, as personal bests do.
+    """
+    stats["games"] += 1
+    stats["seconds"] += float(record.get("seconds") or 0)
+    stats["draws"] += int(record.get("score", 0))
+    stats["makes"] += int(record.get("makes", 0))
+    stats["points"] += int(record.get("total", 0))
+    stats["clears"] += 1 if record.get("cleared") else 0
+    reason = "clear" if record.get("cleared") else record.get("reason", "")
+    stats["reasons"][reason] = stats["reasons"].get(reason, 0) + 1
+    for title, count in dict(record.get("awards", {})).items():
+        stats["awards"][title] = stats["awards"].get(title, 0) + int(count)
+    if record.get("commands"):
+        return
+    per = stats["by_difficulty"].setdefault(record.get("difficulty", "hard"),
+                                            {"games": 0, "draws": 0, "makes": 0, "clears": 0, "max_draws": 0})
+    per["games"] += 1
+    per["draws"] += int(record.get("score", 0))
+    per["makes"] += int(record.get("makes", 0))
+    per["clears"] += 1 if record.get("cleared") else 0
+    per["max_draws"] = max(per["max_draws"], int(record.get("score", 0)))
+    if record.get("highlight"):
+        awards = list(record.get("highlight_awards") or [])
+        candidate = {"expression": record["highlight"], "awards": awards,
+                     "consumed": int(record.get("highlight_consumed") or 0),
+                     "difficulty": record.get("difficulty", "hard"), "time": record.get("time", "")}
+        best = stats["best_formula"]
+        # The same order as a game's highlight: more kinds of art awards, then more cards used.
+        if best is None or (len(awards), candidate["consumed"]) > (len(best["awards"]), best["consumed"]):
+            stats["best_formula"] = candidate
+
+
+APP_FOLDER = "createn"
+OLD_APP_FOLDER = "Make10"  # the folder used while the game was called MAKE 10
+
+
+def data_folder() -> Path:
+    """Where settings and the profile are kept: %LOCALAPPDATA%\\createn (~/.local/share/createn elsewhere).
+
+    The first time it is needed, the saves from the MAKE 10 days are copied over. They are only
+    copied, never moved, so the old folder stays as it was.
+    """
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home() / ".local" / "share")))
+    folder, old = base / APP_FOLDER, base / OLD_APP_FOLDER
+    if not folder.exists() and old.is_dir():
+        try:
+            shutil.copytree(old, folder)
+        except OSError:
+            pass  # nothing is lost: the old folder is untouched and the game starts fresh
+    return folder
+
+
+def default_profile_path() -> Path:
+    return data_folder() / "profile.json"
+
+
+class Profile:
+    """The lifetime record. Saved as JSON with a version number for later migrations."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path
+        self.lock = threading.RLock()  # the background proof may unlock while the game saves
+        self.unlocked: dict[str, str] = {}   # achievement key -> ISO time of unlocking
+        self.plays = 0
+        self.items_used: dict[str, int] = {}
+        self.history: list[dict] = []        # the latest games, oldest first
+        self.bests: dict[str, dict] = {}     # difficulty key -> personal bests (no hidden commands)
+        self.stats: dict = empty_stats()     # lifetime totals; unlike the history they never drop games
+        self.last_difficulty = "hard"
+        self.quiz_solved: dict[str, str] = {}  # 一問一答 problem key -> ISO time of the first correct answer
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> "Profile":
+        profile = cls(path or default_profile_path())
+        try:
+            data = json.loads(profile.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return profile  # first run, or an unreadable file: start fresh (the old file is kept)
+        if isinstance(data, dict):
+            profile.unlocked = {str(k): str(v) for k, v in dict(data.get("unlocked", {})).items()}
+            profile.plays = int(data.get("plays", 0))
+            profile.items_used = {str(k): int(v) for k, v in dict(data.get("items_used", {})).items()}
+            profile.history = [entry for entry in list(data.get("history", [])) if isinstance(entry, dict)]
+            profile.bests = {str(k): dict(v) for k, v in dict(data.get("bests", {})).items()}
+            profile.last_difficulty = str(data.get("last_difficulty", "hard"))
+            profile.quiz_solved = {str(k): str(v) for k, v in dict(data.get("quiz_solved", {})).items()}
+            if isinstance(data.get("stats"), dict):
+                profile.stats = {**empty_stats(), **data["stats"]}
+            else:  # statistics are newer than the history: rebuild them once from what is kept
+                for entry in profile.history:
+                    accumulate(profile.stats, entry)
+            # Before difficulties existed every game was Hard: the old clear becomes Hard's.
+            if "game_clear" in profile.unlocked:
+                profile.unlocked.setdefault("game_clear_hard", profile.unlocked["game_clear"])
+                del profile.unlocked["game_clear"]
+        return profile
+
+    def to_json(self) -> dict:
+        return {"version": PROFILE_VERSION, "plays": self.plays, "last_difficulty": self.last_difficulty,
+                "items_used": self.items_used, "unlocked": self.unlocked,
+                "bests": self.bests, "stats": self.stats, "history": self.history,
+                "quiz_solved": self.quiz_solved}
+
+    def save(self) -> bool:
+        if self.path is None:
+            return True
+        with self.lock:
+            return self._write()
+
+    def _write(self) -> bool:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = self.path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(self.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(temporary, self.path)  # atomic: a crash never leaves half a file
+            return True
+        except OSError:
+            return False
+
+
+class NullTracker:
+    """Used when nothing should be recorded (tests, or before main() starts)."""
+
+    this_game: list = []
+    hopeless_ids = None
+
+    def __getattr__(self, name):
+        return lambda *args, **kwargs: None
+
+
+class AchievementTracker:
+    def __init__(self, profile: Profile, catalog, difficulties=(), notify=None, prover=None) -> None:
+        self.profile = profile
+        self.achievements = build_achievements(catalog, difficulties)
+        self.by_key = {achievement.key: achievement for achievement in self.achievements}
+        self.notify = notify or (lambda achievement: None)
+        self.this_game: list[Achievement] = []
+        self.purchased: list[str] = []
+        self.last_shop_draw: int | None = None
+        self.last_formula: str | None = None
+        self.hourglasses = 0  # hourglasses gained this play, from the shop or a ビックリ箱
+        # Hidden commands and the free play after a clear make most achievements trivial:
+        # while this is set, nothing is unlocked (counts and records still go on).
+        self.suppressed = False
+        # prover(items, hurry) -> True when no 10 can be made. It may take seconds, so it runs in
+        # a thread, gently while the game goes on, and at full speed once `hurry` is set.
+        self.prover = prover
+        self.proof: dict | None = None
+        self.hopeless_ids: frozenset | None = None  # the cards proven unable to make 10
+
+    # ----- unlocking -----
+    def unlock(self, key: str) -> None:
+        if self.suppressed:
+            return
+        with self.profile.lock:
+            if key in self.profile.unlocked or key not in self.by_key:
+                return
+            self.profile.unlocked[key] = datetime.now().isoformat(timespec="seconds")
+            self.profile.save()
+            achievement = self.by_key[key]
+            self.this_game.append(achievement)
+            shown = present(achievement, self.profile.unlocked)
+        self.notify(shown)
+
+    def is_unlocked(self, key: str) -> bool:
+        return key in self.profile.unlocked
+
+    def rows(self) -> list[tuple[Achievement, str | None]]:
+        unlocked = self.profile.unlocked  # in the order things were unlocked
+        return [(present(achievement, unlocked), unlocked.get(achievement.key)) for achievement in self.achievements]
+
+    # ----- events from the game -----
+    def game_started(self, game) -> None:
+        self.this_game = []
+        self.purchased = []
+        self.last_shop_draw = None
+        self.last_formula = None
+        self.hourglasses = 0
+        self.suppressed = bool(getattr(game, "unlimited_time", False) or getattr(game, "operators_unleashed", False)
+                               or getattr(game, "numbers_unleashed", False))  # a hidden command is on
+        self.proof = None
+        self.hopeless_ids = None
+        difficulty = getattr(game, "difficulty", None)
+        if difficulty is not None and difficulty.key != self.profile.last_difficulty:
+            with self.profile.lock:
+                self.profile.last_difficulty = difficulty.key
+                self.profile.save()
+
+    def first_ten_drawn(self, game, items) -> None:
+        """Start proving, in the background, that the first ten cards cannot make a 10."""
+        if self.prover is None or self.is_unlocked("hopeless"):
+            return
+        proof = {"done": threading.Event(), "hurry": threading.Event(), "hopeless": False,
+                 "ids": frozenset(item.id for item in items)}
+
+        def work():
+            # A short switch interval keeps the window animating while this thread computes.
+            interval = sys.getswitchinterval()
+            sys.setswitchinterval(0.0005)
+            try:
+                proof["hopeless"] = bool(self.prover(items, proof["hurry"]))
+                if proof["hopeless"]:
+                    self.hopeless_ids = proof["ids"]
+                    self.unlock("hopeless")  # announced the moment it is proven
+            finally:
+                sys.setswitchinterval(interval)
+                proof["done"].set()
+
+        self.proof = proof
+        threading.Thread(target=work, daemon=True).start()
+
+    def poll(self, game, wait: bool = False) -> None:
+        """With wait, finish the background proof (at full speed) before going on."""
+        if self.proof is None:
+            return
+        if wait:
+            self.proof["hurry"].set()
+            self.proof["done"].wait()  # the prover stops itself at its time limit
+        if self.proof["done"].is_set():
+            self.proof = None
+
+    def unlock_outside_game(self, key: str) -> None:
+        """Unlock from a menu (tutorial, rules): a hidden command of the last game does not count there."""
+        suppressed, self.suppressed = self.suppressed, False
+        try:
+            self.unlock(key)
+        finally:
+            self.suppressed = suppressed
+
+    def tutorial_cleared(self) -> None:
+        self.unlock_outside_game("tutorial")
+
+    def quiz_solved(self, key: str) -> None:
+        with self.profile.lock:
+            self.profile.quiz_solved.setdefault(key, datetime.now().isoformat(timespec="seconds"))
+            self.profile.save()
+
+    def hourglass_obtained(self, game, data) -> None:
+        self.hourglasses += 1
+        if self.hourglasses >= 10:  # 時間なんて関係ない
+            self.unlock("time_free")
+
+    def enter_free_play(self) -> None:
+        self.suppressed = True
+
+    def surprise_chain(self, game, key: str) -> None:
+        self.unlock("coincidence")
+
+    def made_ten(self, game, made) -> None:
+        """Achievements about the formula itself. made: {"source", "symbols"} of the 10 just made."""
+        if (game.difficulty.key in MASTER_DIFFICULTIES and not self.purchased
+                and game.total_points_earned >= 50):
+            self.unlock("game_master")
+        symbols = list(made["symbols"])
+        kinds = {SPECIAL_OPERATORS[symbol] for symbol in symbols if symbol in SPECIAL_OPERATORS}
+        if len(kinds) >= 2:  # two different special operators, e.g. ! and √
+            self.unlock("math_user")
+        if re.search(r"\d{5,}", made["source"]):
+            self.unlock("super_dynamic")
+        if game.combo_count >= 5:
+            self.unlock("fighter")
+        digits = [symbol for symbol in symbols if symbol.isdigit()]  # each digit of 222 counts
+        if len(symbols) - len(digits) >= 5:
+            self.unlock("operator_feast")
+        if "".join(digits) == "123456789":
+            self.unlock("flower_colors")
+        if symbols == ["1", "0"]:
+            self.unlock("literal_ten")
+        if len(symbols) >= 10:
+            self.unlock("stock_sweep")
+        if self.last_formula == made["source"]:
+            self.unlock("copy_paste")
+        self.last_formula = made["source"]
+        if game.make10_count >= 100 and game.clear_result is None:
+            self.unlock("make100")
+        self.check_all_clear(game)
+        if len(digits) >= 4:
+            for key, allowed in DIGIT_SETS.items():
+                if set(digits) <= allowed:
+                    self.unlock(key)
+
+    def discarded_for_purchase(self, game, key: str) -> None:
+        self.unlock("heartbreak")
+        if key == "vip_card":
+            self.unlock("early_cancel")
+        elif key == "safety_net":
+            self.unlock("no_responsibility")
+
+    def check_all_clear(self, game) -> None:
+        if game.art_award_counts.get("All Clear！", 0) >= 3:
+            self.unlock("triple_parfait")
+
+    def only_operator_drawn(self, game, item) -> None:
+        self.unlock("only_operator")
+
+    def divided_by_zero(self, game, error) -> None:
+        self.unlock("fatal_error")
+
+    def shop_purchase(self, game, key: str) -> None:
+        self.unlock("come_again")
+        if key == "small_stack" and self.purchased.count(key) >= 3:
+            self.unlock("small_bags")
+
+    def amplifier_overdose(self, game, key: str) -> None:
+        self.unlock("overdose")
+
+    def shop_opened(self, game, offers) -> None:
+        if self.last_shop_draw is not None and game.score - self.last_shop_draw <= 1:
+            self.unlock("forgot_purchase")
+        self.last_shop_draw = game.score
+        if offers and all(game.price_of(item) > game.points for item in offers):
+            self.unlock("inflation")
+
+    def item_used(self, game, key: str) -> None:
+        with self.profile.lock:
+            self.profile.items_used[key] = self.profile.items_used.get(key, 0) + 1
+            self.profile.save()
+        self.unlock(f"use_{key}")
+        self.check_all_clear(game)
+        self.check_wild_rates(game)  # a ビックリ箱 can hand out a 幸運 item too
+        self.check_inventory(game)   # ...or a passive item that fills the last slot
+
+    def item_overflow(self, game, key: str) -> None:
+        self.unlock("pushed_out")
+
+    def purchased_item(self, game, key: str) -> None:
+        self.purchased.append(key)
+        self.check_wild_rates(game)
+        self.check_inventory(game)
+
+    def check_inventory(self, game) -> None:
+        """マキシマリスト: every inventory slot holds a passive item."""
+        inventory = getattr(game, "inventory", [])
+        if (inventory and len(inventory) >= game.inventory_limit
+                and all(item.description.startswith("パッシブ") for item in inventory)):
+            self.unlock("passive_full")
+
+    def check_wild_rates(self, game) -> None:
+        """ゲームクリア...？: both wild rates at 100% with no 解き放たれた○○ bought."""
+        if (game.lucky_number_percent == 100 and game.lucky_operator_percent == 100
+                and not {"unleashed_number", "unleashed_operator"} & set(self.purchased)):
+            self.unlock("fake_clear")
+
+    def game_over_shop_closed(self, game) -> None:
+        """A shop opened by the draw that broke the stack limit has closed."""
+        if not game.game_over:
+            self.unlock("narrow_escape")
+
+    def cleared(self, game) -> None:
+        bought = set(self.purchased)
+        both = {"unleashed_number", "unleashed_operator"}
+        key = game.difficulty.key
+        if both <= bought:
+            self.unlock(f"game_clear_{key}")
+        if game.clear_result is not None:
+            if key in MASTER_DIFFICULTIES and game.score <= 300:
+                self.unlock("speed_clear")
+            if len(self.purchased) >= 50:
+                self.unlock("maximalist")
+
+    def record_result(self, record: dict) -> list[str]:
+        """Keep the game in the history; returns the personal bests it beat."""
+        beaten = []
+        with self.profile.lock:
+            self.profile.history.append(record)
+            del self.profile.history[:-HISTORY_LIMIT]
+            accumulate(self.profile.stats, record)
+            if not record.get("commands"):  # hidden commands make for incomparable runs
+                best = self.profile.bests.setdefault(record["difficulty"], {})
+                for field, label in BEST_FIELDS:
+                    if record.get(field, 0) > best.get(field, 0):
+                        if field in best:
+                            beaten.append(label)
+                        best[field] = record[field]
+                if record.get("cleared"):
+                    best["cleared"] = True
+            self.profile.save()
+        return beaten
+
+    def game_ended(self, game, reason: str) -> None:
+        self.poll(game, wait=True)
+        if reason == "stack":
+            overflow = game.game_over_drawn_item_id
+            kept = [entry.symbol for entry in game.stack if entry.id != overflow]
+            if kept and len(kept) >= game.limit:
+                if all(symbol.isdigit() or symbol == DIGIT_WILD for symbol in kept):
+                    self.unlock("all_digits")
+                elif not any(symbol.isdigit() or symbol == DIGIT_WILD for symbol in kept):
+                    self.unlock("all_operators")
+        with self.profile.lock:
+            self.profile.plays += 1
+            self.profile.save()
+        for count, _ in PLAY_MILESTONES:
+            if self.profile.plays >= count:
+                self.unlock(f"plays_{count}")

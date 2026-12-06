@@ -1,0 +1,16 @@
+# GitHubに送らないもの
+
+# Pythonが自動で作るキャッシュ
+__pycache__/
+*.pyc
+
+# PyInstallerの出力（配布するexeはGitHubの「Releases」に置く）
+build/
+dist/
+
+# エディタやアプリの作業用フォルダ
+.vscode/
+
+# テストや保存処理の一時ファイル
+test-config-*.json
+*.tmp
