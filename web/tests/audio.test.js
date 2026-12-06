@@ -92,3 +92,89 @@ test("a blocked play (before the first click) stays silent instead of failing", 
   audio.music("createn.mp3");
   await audio.effect("draw.mp3"); // resolves even though it could not play
 });
+
+// ---------- Web Audio ----------
+class FakeNode {
+  constructor(log, name) {
+    this.log = log;
+    this.name = name;
+    this.gain = { value: 1 };
+  }
+  connect(target) {
+    this.target = target;
+  }
+  disconnect() {
+    this.log.push(`disconnect ${this.name}`);
+  }
+}
+
+function makeWebAudio(config = { bgm_volume: 50, se_volume: 80 }) {
+  const log = [];
+  const sources = [];
+  const context = {
+    state: "suspended",
+    currentTime: 10,
+    destination: "speaker",
+    resume() { this.state = "running"; log.push("resume"); return Promise.resolve(); },
+    createGain() { return new FakeNode(log, "gain"); },
+    createBufferSource() {
+      const source = new FakeNode(log, "source");
+      source.start = (at) => log.push(`start ${source.buffer.name} at ${at ?? "now"} loop=${source.loop}`);
+      source.stop = () => log.push(`stop ${source.buffer.name}`);
+      sources.push(source);
+      return source;
+    },
+    decodeAudioData(data, resolve) { resolve({ name: data.name, duration: data.duration }); },
+  };
+  const loads = [];
+  const audio = new WebGameAudio({ folder: "audio/", config, makeContext: () => context,
+    load: (url) => {
+      loads.push(url);
+      if (url.includes("missing")) return Promise.reject(new Error("404"));
+      return Promise.resolve({ name: url.slice("audio/".length), duration: url.includes("intro") ? 4 : 1 });
+    } });
+  return { audio, log, sources, loads, context };
+}
+
+const { WebGameAudio, createAudio } = require("../js/audio.js");
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test("Web Audio: an intro hands over to its loop exactly when it ends", async () => {
+  const { audio, log } = makeWebAudio();
+  audio.musicWithIntro("Vision_intro.mp3", "Vision_loop.mp3");
+  await settle();
+  assert.deepEqual(log.filter((line) => line.startsWith("start")), [
+    "start Vision_intro.mp3 at 10.05 loop=false",
+    "start Vision_loop.mp3 at 14.05 loop=true",
+  ]);
+});
+
+test("Web Audio: volumes, a file read once, and a missing file stays silent", async () => {
+  const { audio, loads, context } = makeWebAudio();
+  audio.unlock();
+  assert.equal(context.state, "running");
+  audio.music("createn.mp3");
+  await settle();
+  assert.equal(audio.music_.gain.gain.value, 0.3); // 50% x 0.6
+  audio.setVolume("bgm", 100);
+  assert.equal(audio.music_.gain.gain.value, 0.6);
+  audio.setVolume("se", 40);
+  assert.equal(audio.seGain.gain.value, 0.4);
+  await Promise.all([audio.buffer("draw.mp3"), audio.buffer("draw.mp3")]);
+  assert.equal(loads.filter((url) => url === "audio/draw.mp3").length, 1);
+  await audio.effect("missing.mp3"); // resolves without sound
+});
+
+test("Web Audio: music changed before it was read never starts", async () => {
+  const { audio, log } = makeWebAudio();
+  audio.music("createn.mp3");
+  audio.music("gameover.mp3", { loop: false });
+  await settle();
+  assert.deepEqual(log.filter((line) => line.startsWith("start")), ["start gameover.mp3 at 10.05 loop=false"]);
+});
+
+test("the page uses <audio> when opened from a folder", () => {
+  assert.ok(createAudio({ folder: "../", config: { bgm_volume: 50, se_volume: 50 }, protocol: "file:", hasWebAudio: true }) instanceof GameAudio);
+  assert.ok(createAudio({ folder: "audio/", config: { bgm_volume: 50, se_volume: 50 }, protocol: "https:", hasWebAudio: true }) instanceof WebGameAudio);
+  assert.ok(createAudio({ folder: "audio/", config: { bgm_volume: 50, se_volume: 50 }, protocol: "https:", hasWebAudio: false }) instanceof GameAudio);
+});

@@ -180,8 +180,9 @@ class Card(tk.Canvas):
         text = WILD_TOKENS[self.symbol][0] if wild else self.symbol
         self.create_text(w / 2, (top + bottom) / 2, text=text, fill=ink, font=self.font)
         if not wild and w >= 78 and len(text) == 1:  # corner indices, like a playing card
-            self.create_text(13, top + 13, text=text, fill=mix(ink, face, 0.35), font=self.corner_font)
-            self.create_text(w - 13, bottom - 13, text=text, fill=mix(ink, face, 0.35),
+            corner = text + "." if text in "69" else text  # upside down, a 6 would read as 9
+            self.create_text(13, top + 13, text=corner, fill=mix(ink, face, 0.35), font=self.corner_font)
+            self.create_text(w - 13, bottom - 13, text=corner, fill=mix(ink, face, 0.35),
                              font=self.corner_font, angle=180)
 
 

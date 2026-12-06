@@ -137,3 +137,20 @@ test("every sound the page plays is in the game folder", () => {
   assert.deepEqual(missing, []);
   assert.ok(names.size > 5);
 });
+
+test("effects: the danger level and the combo badge follow the window version", () => {
+  const { dangerTarget, comboBadge, mix } = require("../js/effects.js");
+  assert.equal(dangerTarget({ stackLeft: 3, remaining: 30 }), 0);
+  assert.equal(dangerTarget({ stackLeft: 1, remaining: 30 }), 0.4);
+  assert.equal(dangerTarget({ stackLeft: 0, remaining: 30 }), 1);
+  assert.equal(dangerTarget({ stackLeft: 3, remaining: 10 }), 0.5);
+  assert.equal(dangerTarget({ stackLeft: 3, remaining: 0 }), 1);
+  assert.equal(comboBadge({ combo: 0, since: 0 }), null);
+  assert.equal(comboBadge({ combo: 2, since: 2 }), null); // two draws without a 10: over
+  assert.deepEqual(comboBadge({ combo: 2, since: 0 }), {
+    head: "コンボ ×2", note: "次の10で +2P", compactHead: "コンボ×2", compactNote: "+2P", steps: 2, lit: 2, last: false,
+  });
+  assert.equal(comboBadge({ combo: 2, since: 1 }).note, "次のドローで終了");
+  assert.equal(mix("#000000", "#ffffff", 0.5), "#808080");
+  assert.equal(mix("#192e38", "#5a1c2a", 0), "#192e38");
+});

@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.1";
+  const WEB_VERSION = "ブラウザ試作版 0.2";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -23,13 +23,17 @@
   // Where the mp3 files are: next to the game files' folder when opened from this folder,
   // and audio/ on the published site (the publishing workflow rewrites the meta tag).
   const audioFolder = document.querySelector('meta[name="createn-audio-folder"]')?.content || "../";
-  const audio = new C.GameAudio({ folder: audioFolder, config });
+  const audio = C.createAudio({ folder: audioFolder, config, protocol: location.protocol,
+                                hasWebAudio: Boolean(window.AudioContext || window.webkitAudioContext) });
+  // Sounds of a made 10, read in advance so the first one is not late.
+  const EFFECT_FILES = ["draw.mp3", "error.mp3", "10kansei_open.mp3", "10kansei_equal.mp3", "10kansei_last.mp3",
+    "10kansei_gei1.mp3", "10kansei_gei2.mp3", "10kansei_gei3.mp3", "10kansei_gei4.mp3", "10kansei_gei5.mp3",
+    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3"];
   let persistenceAsked = false;
 
   // ---------- screens ----------
   function show(screen) {
     for (const id of ["title-screen", "play-screen", "result-screen"]) $(id).hidden = id !== screen;
-    document.body.classList.remove("danger");
   }
 
   // ---------- title ----------
@@ -128,8 +132,17 @@
 
   // ---------- play ----------
   // picks: card id -> [start, end] of the symbol that card put into the formula (as in the window version).
-  const state = { game: null, clock: null, busy: false, started: 0, frame: 0, lastIds: new Set(),
-                  picks: new Map(), lastText: "" };
+  // recall: the formula last cleared with ✕ / Esc, with its picks, for ↶ / ↑ (recall_formula).
+  // shownPoints: the points on screen; during a 10 they rise with each scoring sound.
+  const state = {
+    game: null, clock: null, busy: false, started: 0, lastIds: new Set(),
+    picks: new Map(), lastText: "", recall: null, shownPoints: 0,
+    stagePhase: null, stageRun: 0, kick: 0, danger: 0, phase: 0, flash: 0, lastTick: 0,
+  };
+  const FX = C.EFFECTS;
+  const COLORS = C.COLORS;
+  const narrowScreen = () => window.matchMedia("(max-width: 900px)").matches;
+  const touchScreen = window.matchMedia("(pointer: coarse)").matches;
 
   const KEYPAD = [
     ["(", ")", "_", "⌫", "^"],
@@ -139,6 +152,7 @@
     ["0", "+", "↵", "'"],
   ];
   const KEY_TOKENS = { "÷": "/", "×": "*", "−": "-", "√": "r" };
+  const keyButtons = {}; // "(" ")" "_" fly from their key into the formula
 
   function buildKeypad() {
     const pad = $("keypad");
@@ -150,6 +164,7 @@
         button.className = `button ${/^[0-9]$/.test(key) ? "digit" : "mint"}${key === "0" ? " wide" : ""}`;
         button.addEventListener("click", () => pressKey(key));
         pad.append(button);
+        keyButtons[KEY_TOKENS[key] ?? key] = button;
       }
     }
   }
@@ -242,12 +257,37 @@
     }
   }
 
+  function setFormula(text, picks = new Map()) {
+    $("formula").value = text;
+    state.picks = picks;
+    state.lastText = text;
+  }
+
+  // Keep the formula and which cards made it, so ↶ 復元 can bring both back (remember_attempt).
+  function rememberFormula() {
+    const text = $("formula").value;
+    if (text) state.recall = { text, picks: new Map([...state.picks].map(([id, span]) => [id, [...span]])) };
+  }
+
+  // ✕ 全解除 / Esc: empty the formula; ↶ 復元 / ↑ can bring it back with its cards (clear_formula).
   function clearFormula() {
-    $("formula").value = "";
-    state.picks.clear();
-    state.lastText = "";
+    if (state.busy || !state.game) return;
+    rememberFormula();
+    setFormula("");
     updatePreview();
     $("formula").focus();
+  }
+
+  function recallFormula() {
+    const recall = state.recall;
+    if (!recall || state.busy || !state.game) return;
+    const ids = new Set(state.game.stack.map((card) => card.id));
+    const picks = new Map([...recall.picks].filter(([id]) => ids.has(id)).map(([id, span]) => [id, [...span]]));
+    setFormula(recall.text, picks);
+    const input = $("formula");
+    input.setSelectionRange(input.value.length, input.value.length);
+    input.focus();
+    updatePreview();
   }
 
   // While a finished 10 is being shown, nothing can be pressed.
@@ -256,8 +296,10 @@
     $("formula").disabled = busy;
     $("draw-button").disabled = busy;
     $("give-up").disabled = busy;
-    $("clear-formula").disabled = busy;
+    $("recall-button").disabled = busy;
+    $("clear-button").disabled = busy;
     $("keypad").querySelectorAll("button").forEach((button) => { button.disabled = busy; });
+    $("rack").classList.toggle("locked", busy);
   }
 
   function insertText(text) {
@@ -266,10 +308,18 @@
     input.focus();
   }
 
+  function isWild(symbol) {
+    return symbol === C.WILD_NUMBER || symbol === C.WILD_OPERATOR;
+  }
+
   function cardLabel(symbol) {
     if (symbol === C.WILD_NUMBER) return "数 ✦";
     if (symbol === C.WILD_OPERATOR) return "式 ✦";
     return symbol;
+  }
+
+  function cardElement(id) {
+    return $("rack").querySelector(`.card[data-id="${id}"]`);
   }
 
   function renderStack() {
@@ -277,7 +327,11 @@
     const rack = $("rack");
     rack.textContent = "";
     const slots = Math.max(game.limit, game.stack.length);
-    rack.style.gridTemplateColumns = `repeat(${Math.max(5, Math.ceil(slots / 3))}, 1fr)`;
+    // Never more than three rows: a bigger bag widens the rack instead (rack_shape).
+    const columns = Math.max(5, Math.ceil(slots / 3));
+    rack.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    const narrow = window.matchMedia("(max-width: 600px)").matches;
+    rack.style.setProperty("--card-font", `${((narrow ? 1.6 : 2) * Math.min(1, 5 / columns)).toFixed(3)}rem`);
     for (let i = 0; i < slots; i++) {
       const card = game.stack[i];
       const element = document.createElement("div");
@@ -285,22 +339,48 @@
         element.className = "card empty";
       } else {
         const operator = !/^[0-9]$/.test(card.symbol);
-        element.className = `card${operator ? " operator" : ""}${card.symbol.length > 1 ? " wide" : ""}` +
-          `${state.lastIds.has(card.id) ? "" : " new"}`;
+        element.className = `card${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}` +
+          `${card.symbol.length > 1 ? " wide" : ""}`;
         element.dataset.id = card.id;
         element.textContent = cardLabel(card.symbol);
+        if (card.symbol.length === 1) {
+          for (const place of ["top", "bottom"]) {
+            const corner = document.createElement("span");
+            corner.className = `corner ${place}`;
+            // Upside down, a 6 would read as 9: both get a dot, as on playing cards.
+            corner.textContent = "69".includes(card.symbol) ? `${card.symbol}.` : card.symbol;
+            corner.setAttribute("aria-hidden", "true");
+            element.append(corner);
+          }
+        }
         element.title = "クリックで式に入れる／もう一度クリックで外す";
         element.addEventListener("click", () => clickCard(card));
       }
       rack.append(element);
     }
+    const fresh = game.stack.filter((card) => !state.lastIds.has(card.id));
     state.lastIds = new Set(game.stack.map((card) => card.id));
-    const info = $("stack-info");
     const full = game.stack.length >= game.limit;
-    info.textContent = full
-      ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次にドローするとゲームオーバー`
+    const info = $("stack-info");
+    info.textContent = full ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次のドローでゲームオーバー`
       : `スタック ${game.stack.length}/${game.limit}`;
     info.classList.toggle("full", full);
+    return fresh;
+  }
+
+  // New cards travel from the deck (the draw button) to their place (fly_in).
+  function flyIn(cards, source) {
+    if (!FX.cardMotion) return;
+    const box = source.getBoundingClientRect();
+    for (const card of cards) {
+      const element = cardElement(card.id);
+      if (!element) continue;
+      element.classList.add("arriving");
+      const target = element.getBoundingClientRect();
+      C.fly(element, { x: target.left + target.width / 2, y: target.top + target.height / 2 },
+            { duration: 280, origin: { x: box.left + box.width / 2, y: box.top + box.height / 2 } })
+        .then(() => element.classList.remove("arriving"));
+    }
   }
 
   // Colour the cards the formula will use: the clicked ones (picked), and for typed symbols
@@ -311,7 +391,7 @@
     const text = $("formula").value;
     const preview = game.preview(text, new Set(state.picks.keys()));
     const used = new Set(preview.used.map((card) => card.id));
-    $("rack").querySelectorAll(".card:not(.empty)").forEach((element) => {
+    $("rack").querySelectorAll(".card[data-id]").forEach((element) => {
       const id = Number(element.dataset.id);
       element.classList.toggle("picked", state.picks.has(id));
       element.classList.toggle("matched", used.has(id) && !state.picks.has(id));
@@ -322,16 +402,27 @@
       hint.textContent = `スタックに「${preview.missing[0]}」がありません`;
       hint.className = "hint bad";
     } else {
-      hint.textContent = typed ? "Enterで決定　Escで消す" : "何も入力せずにEnterでドロー";
+      const recallKey = touchScreen ? "↶" : "↑";
+      hint.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `何も入力せずにEnterでドロー　${recallKey}で復元`
+        : "何も入力せずにEnterでドロー";
       hint.className = "hint";
     }
-    $("clear-formula").hidden = !text;
+    // Right after a mistake the reason also shows under the field (on a phone the messages are far below).
+    if (typed || !state.game) state.errorHint = "";
+    if (state.errorHint) {
+      hint.textContent = state.errorHint;
+      hint.className = "hint bad";
+    }
+    // The helpers light up only when they would do something (update_confirm).
+    $("clear-button").disabled = state.busy || !text;
+    $("recall-button").disabled = state.busy || !state.recall || text === state.recall.text;
     const drawButton = $("draw-button");
     drawButton.textContent = typed ? "決定 ↵" : "次をドロー";
     drawButton.classList.toggle("confirm-button", typed);
     drawButton.classList.toggle("danger-button", !typed && game.stack.length >= game.limit);
   }
 
+  // The paper on the right keeps only this draw's messages, as in the window version.
   function log(text, tone = "") {
     const line = document.createElement("p");
     line.textContent = text;
@@ -341,28 +432,200 @@
     box.scrollTop = box.scrollHeight;
   }
 
-  function floatText(text, anchor) {
-    const rect = anchor.getBoundingClientRect();
-    const label = document.createElement("div");
-    label.className = "float";
-    label.textContent = text;
-    label.style.left = `${rect.left + 10}px`;
-    label.style.top = `${rect.top - 4}px`;
-    document.body.append(label);
-    setTimeout(() => label.remove(), 1200);
+  // ---------- points, time and combo ----------
+  let pointPulse = Promise.resolve();
+  function setPoints(value, { pulse = false } = {}) {
+    const element = $("points");
+    if (pulse && value > state.shownPoints) {
+      const rect = element.getBoundingClientRect();
+      C.floatLabel(`+${value - state.shownPoints}P`, rect.right + 10, rect.bottom + 6, COLORS.AMBER);
+      // Pulses queue up, so two scores in a row show two beats (animate_points).
+      pointPulse = pointPulse.then(() => C.pulse(element, { peak: 37 / 28, color: COLORS.AMBER }));
+    }
+    state.shownPoints = value;
+    element.textContent = `${value}P`;
   }
 
-  function addTime(seconds) {
+  // "+5秒" rises from the end of the timer bar, where the added time just landed (float_time).
+  function addTime(seconds, { pulse = false } = {}) {
     const added = state.clock.add(seconds, performance.now());
-    if (added >= 1) floatText(`+${Math.round(added)}秒`, $("clock-seconds"));
+    if (added < 0.5) return;
+    showClock(performance.now());
+    const track = $("clock-track").getBoundingClientRect();
+    const fill = $("clock-bar").getBoundingClientRect();
+    const x = Math.min(Math.max(fill.right - 30, track.left + 8), track.right - 70);
+    C.floatLabel(`+${Math.round(added)}秒`, x, track.top - 2, COLORS.GOLD);
+    if (pulse) {
+      state.clockFlash = true;
+      C.pulse($("clock-seconds"), { peak: 37 / 28, duration: 240 }).then(() => { state.clockFlash = false; });
+    }
+  }
+
+  function showClock(now) {
+    const remaining = state.clock.remaining(now);
+    const seconds = $("clock-seconds");
+    seconds.textContent = `${Math.ceil(remaining)} 秒`;
+    seconds.style.color = state.clockFlash ? COLORS.GOLD : remaining <= 10 ? COLORS.DANGER : COLORS.MINT;
+    $("clock-bar").style.width = `${Math.min(100, (remaining / state.clock.cap) * 100)}%`;
+    return remaining;
+  }
+
+  // The combo badge under the points (draw_combo).
+  function renderCombo() {
+    const game = state.game;
+    const box = $("combo");
+    box.textContent = "";
+    if (!game) return;
+    const badge = C.comboBadge({ combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow });
+    if (!badge) return;
+    const pill = document.createElement("div");
+    pill.className = `badge-pill${badge.last ? " last" : ""}`;
+    // Narrow screens show the shorter words (the "compact" badge of the window version).
+    const words = (full, compact, className) => {
+      const span = document.createElement("span");
+      span.className = className;
+      for (const [text, size] of [[full, "full"], [compact, "compact"]]) {
+        const part = document.createElement("span");
+        part.className = size;
+        part.textContent = text;
+        span.append(part);
+      }
+      return span;
+    };
+    pill.append(words(badge.head, badge.compactHead, "badge-head"), words(badge.note, badge.compactNote, "badge-note"));
+    const gauge = document.createElement("span");
+    gauge.className = "gauge";
+    for (let step = 0; step < badge.steps; step++) {
+      const square = document.createElement("i");
+      if (step < badge.lit) square.className = badge.last && step === badge.lit - 1 ? "lit blink" : "lit";
+      gauge.append(square);
+    }
+    pill.append(gauge);
+    box.append(pill);
   }
 
   function updateCounters() {
     const game = state.game;
-    $("draw-count").textContent = `ドロー ${game.score}回`;
-    $("points").textContent = game.points;
+    renderCombo();
   }
 
+  // ---------- the stage: a made 10 is celebrated over the paper ----------
+  function showStage() {
+    state.stageRun += 1;
+    state.stagePhase = "animating";
+    const stage = $("stage");
+    $("stage-formula").textContent = "";
+    $("stage-formula").style.fontSize = "";
+    $("stage-lines").textContent = "";
+    state.particles.clear();
+    stage.hidden = false;
+    stage.classList.remove("leaving");
+  }
+
+  function hideStage() {
+    if (state.stagePhase === null) return;
+    state.stagePhase = null;
+    state.particles.clear();
+    $("stage").hidden = true;
+  }
+
+  // Add one character (or "=10") to the big formula; returns its centre in page pixels.
+  function stageAddChar(text) {
+    const line = $("stage-formula");
+    const span = document.createElement("span");
+    span.textContent = text;
+    if (text === "=10") span.className = "equal";
+    line.append(span);
+    // Long formulas shrink to fit (stage_add_char): 2pt steps down to 18pt.
+    let size = parseFloat(getComputedStyle(line).fontSize);
+    while (size > 24 && line.scrollWidth > line.clientWidth) {
+      size -= 2.66;
+      line.style.fontSize = `${size}px`;
+    }
+    const box = span.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, span };
+  }
+
+  function stageAddLine(text) {
+    const line = document.createElement("div");
+    line.className = text.startsWith("All Clear") ? "award all-clear" : "award";
+    line.textContent = text;
+    $("stage-lines").append(line);
+    return line;
+  }
+
+  // A burst on the stage at the page point (x, y).
+  function burstAt(x, y, count, power) {
+    const canvas = $("stage-particles").getBoundingClientRect();
+    state.particles.burst(x - canvas.left, y - canvas.top, count, power);
+  }
+
+  // The 10 is revealed one character at a time; each used card leaves its place and flies into the
+  // formula; then "=10", then each award, each with its sound, points and burst (show_ten_completion).
+  async function celebrate(source, positions, awards, pointsBefore, combo) {
+    showStage();
+    const cards = [...$("rack").children];
+    let next = 0;
+    for (const [index, char] of [...source].entries()) {
+      if (index) await sleep(200);
+      const shown = char === "r" ? "√" : char;
+      const target = stageAddChar(shown);
+      // The three letters of log use one card; ( ) and _ are not cards: they come from their key.
+      const consumes = !"()_lo".includes(char);
+      if (consumes) {
+        const element = cards[positions[next++]];
+        if (element) {
+          C.fly(element, target, { duration: 160 });
+          element.classList.add("gone");
+        }
+      } else if (keyButtons[char] && !narrowScreen()) {
+        C.fly(keyButtons[char], target, { duration: 160 });
+      }
+      audio.effect("10kansei_open.mp3");
+    }
+    await sleep(400);
+    const equal = stageAddChar("=10");
+    await audio.effect("10kansei_equal.mp3");
+    audio.effect("10kansei_last.mp3");
+    let shown = pointsBefore + 1;
+    setPoints(shown, { pulse: true });
+    const strength = Math.min(combo, 5);
+    const box = equal.span.getBoundingClientRect();
+    burstAt(box.right - 30, box.top + box.height / 2, 26 + 8 * strength, 1 + 0.12 * strength);
+    state.kick = Math.min(1.6, 0.7 + 0.2 * combo);
+    for (const [index, [title, points]] of awards.entries()) {
+      await sleep(500);
+      const line = stageAddLine(`${title}+${points}`);
+      const allClear = title === "All Clear！";
+      audio.effect(allClear ? "Allclear.mp3" : `10kansei_gei${Math.min(index + 1, 5)}.mp3`);
+      shown += points;
+      setPoints(shown, { pulse: true });
+      const rect = line.getBoundingClientRect();
+      const right = rect.left + measureText(line);
+      if (allClear) {
+        burstAt(right + 12, rect.top + rect.height / 2, 34, 1.1);
+        if (FX.particles) state.flash = 1; // the paper flashes gold with the All Clear sound
+      } else {
+        burstAt(right + 12, rect.top + rect.height / 2, 12, 0.6);
+      }
+    }
+    state.stagePhase = "done";
+    // On a phone the stage covers the cards, so it steps aside once the celebration is over.
+    if (narrowScreen()) {
+      const run = state.stageRun;
+      setTimeout(() => {
+        if (state.stageRun === run && state.stagePhase === "done") hideStage();
+      }, 1400);
+    }
+  }
+
+  function measureText(element) {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getBoundingClientRect().width;
+  }
+
+  // ---------- the game ----------
   async function startGame(difficultyKey) {
     if (!persistenceAsked) {
       persistenceAsked = true;
@@ -374,21 +637,19 @@
     state.lastIds = new Set();
     state.started = performance.now();
     state.clock = new C.Clock(game.difficulty.thinkingTime, game.difficulty.timeCap, performance.now());
+    state.recall = null;
+    state.kick = 0;
     profile.last_difficulty = difficultyKey;
     C.saveProfile(storage, profile);
-    $("log").textContent = "";
-    $("stage").textContent = "";
-    $("formula").value = "";
-    state.picks.clear();
-    state.lastText = "";
+    hideStage();
+    setFormula("");
     show("play-screen");
+    setPoints(0);
     if (game.difficulty.intro) audio.musicWithIntro(game.difficulty.intro, game.difficulty.music);
     else audio.music(game.difficulty.music);
-    log(`${game.difficulty.name}でスタート！ 計算結果が10になる式を作りましょう。`);
     drawCard();
+    log(`${game.difficulty.name}でスタート！ 計算結果が10になる式を作りましょう。`);
     $("formula").focus();
-    cancelAnimationFrame(state.frame);
-    tick();
   }
 
   function drawCard() {
@@ -396,10 +657,15 @@
     if (!game || game.gameOver || state.busy) return;
     const card = game.draw();
     audio.effect("draw.mp3");
+    hideStage();
+    state.errorHint = "";
+    $("log").textContent = "";
+    $("draw-info").textContent = `ドロー ${game.score}：${cardLabel(card.symbol)}`;
+    const fresh = renderStack();
+    flyIn(fresh, $("draw-button"));
     addTime(game.difficulty.drawBonus);
-    renderStack();
     updatePreview();
-    updateCounters();
+    renderCombo();
     if (game.gameOver) endGame("stack");
   }
 
@@ -409,27 +675,40 @@
     const input = $("formula");
     const formula = input.value;
     if (!formula.trim()) return drawCard();
+    const before = game.stack.slice();
+    const pointsBefore = game.points;
     let result;
     try {
       result = game.submit(formula, new Set(state.picks.keys()));
     } catch (error) {
       if (!(error instanceof C.ExpressionError)) throw error;
       audio.effect("error.mp3");
+      if (state.stagePhase === "done") hideStage(); // a new message: back to the log
       if (error.fatal) {
         log(`致命的なルール違反: ${error.message}`, "bad");
         return endGame("zero");
       }
-      log(`入力エラー: ${error.message}`, "bad");
+      // As in the window version, the field empties (so the next Enter can draw) and ↶ 復元 brings
+      // the formula back. The message shows the formula, so what went wrong can still be seen.
+      rememberFormula();
+      setFormula("");
+      log(`入力エラー：${formula.trim().replace(/r/g, "√")}`, "bad formula-line");
+      log(error.message, "bad");
+      state.errorHint = `${error.message}（${touchScreen ? "↶" : "↑"}で復元）`;
+      updatePreview();
       return;
     }
-    input.value = "";
-    state.picks.clear();
-    state.lastText = "";
+    setFormula("");
+    state.recall = null; // the formula worked; its cards are gone
     setBusy(true);
+    $("hint").textContent = "";
     state.clock.pause(performance.now());
-    await showCompletion(result.source, game.lastAwards, result.earned);
+    const positions = result.used.map((card) => before.indexOf(card));
+    log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${result.earned}P）`, "good");
+    await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount);
+    setPoints(game.points);
     state.clock.resume(performance.now());
-    addTime(C.MAKE_TIME_BONUS);
+    addTime(C.MAKE_TIME_BONUS, { pulse: true });
     setBusy(false);
     renderStack();
     updatePreview();
@@ -437,52 +716,35 @@
     input.focus();
   }
 
-  // The formula appears one character at a time, then "= 10", then each art award.
-  async function showCompletion(source, awards, earned) {
-    const stage = $("stage");
-    stage.textContent = "";
-    const line = document.createElement("div");
-    line.className = "formula-reveal";
-    stage.append(line);
-    for (const [index, char] of [...source].entries()) {
-      if (index) await sleep(200);
-      line.append(char === "r" ? "√" : char);
-      audio.effect("10kansei_open.mp3");
-    }
-    await sleep(400);
-    const equal = document.createElement("span");
-    equal.className = "equal";
-    equal.textContent = " = 10";
-    line.append(equal);
-    await audio.effect("10kansei_equal.mp3");
-    audio.effect("10kansei_last.mp3");
-    for (const [index, [title, points]] of awards.entries()) {
-      await sleep(500);
-      const award = document.createElement("div");
-      award.className = `award${title === "All Clear！" ? " all-clear" : ""}`;
-      award.textContent = `${title} +${points}`;
-      stage.append(award);
-      audio.effect(title === "All Clear！" ? "Allclear.mp3" : `10kansei_gei${Math.min(index + 1, 5)}.mp3`);
-    }
-    const total = document.createElement("div");
-    total.className = "earned";
-    total.textContent = `+${earned}P`;
-    stage.append(total);
-    log(`10を作りました: ${source.replace(/r/g, "√")} = 10（+${earned}P）`, "good");
-  }
-
-  function tick() {
+  // ---------- one loop for everything that moves (tick) ----------
+  function tick(now) {
+    const dt = Math.min(0.1, (now - (state.lastTick || now)) / 1000);
+    state.lastTick = now;
     const game = state.game;
-    if (!game || game.gameOver) return;
-    const now = performance.now();
-    const remaining = state.clock.remaining(now);
-    const seconds = $("clock-seconds");
-    seconds.textContent = `${Math.ceil(remaining)} 秒`;
-    seconds.classList.toggle("low", remaining <= 10);
-    $("clock-bar").style.width = `${Math.min(100, (remaining / state.clock.cap) * 100)}%`;
-    document.body.classList.toggle("danger", remaining <= 10 || game.stack.length >= game.limit);
-    if (remaining <= 0 && !state.busy) return endGame("timeout");
-    state.frame = requestAnimationFrame(tick);
+    const playing = game && !game.gameOver && !$("play-screen").hidden;
+    let target = 0;
+    if (playing) {
+      const remaining = showClock(now);
+      if (FX.dangerTint) {
+        target = C.dangerTarget({ stackLeft: game.limit - game.stack.length, remaining: state.busy ? null : remaining });
+      }
+      if (remaining <= 0 && !state.busy) endGame("timeout");
+    }
+    // The background breathes towards wine red, faster as danger grows.
+    state.danger += (target - state.danger) * Math.min(1, dt * 3);
+    state.phase += (dt * Math.PI * 2) / (1.9 - 1.1 * state.danger);
+    const breath = 0.5 + 0.5 * Math.sin(state.phase);
+    const background = state.danger > 0.01
+      ? C.mix(COLORS.INK, COLORS.WINE, state.danger * (0.4 + 0.6 * breath)) : COLORS.INK;
+    document.body.style.backgroundColor = background;
+    // Drifting symbols; a made 10 gives them a push and a golden glint.
+    if (FX.backdrop) state.backdrop.step(dt, background, state.kick);
+    state.kick = Math.max(0, state.kick - dt * 1.4);
+    if (state.flash > 0) state.flash = Math.max(0, state.flash - dt * 2.2);
+    const paper = C.mix(COLORS.PAPER, COLORS.GOLD, state.flash * 0.7);
+    $("stage").style.backgroundColor = paper;
+    if (state.particles.active) state.particles.step(dt, paper);
+    requestAnimationFrame(tick);
   }
 
   const HEADLINES = {
@@ -496,7 +758,7 @@
     const game = state.game;
     if (!game) return;
     game.over = reason;
-    cancelAnimationFrame(state.frame);
+    hideStage();
     audio.music("gameover.mp3", { loop: false });
     const seconds = (performance.now() - state.started) / 1000;
     const record = C.makeRecord(game, reason, seconds);
@@ -562,8 +824,10 @@
     });
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
     $("give-up").addEventListener("click", () => state.game && !state.busy && endGame("give_up"));
-    $("clear-formula").addEventListener("click", clearFormula);
+    $("clear-button").addEventListener("click", clearFormula);
+    $("recall-button").addEventListener("click", recallFormula);
     const input = $("formula");
+    if (window.matchMedia("(pointer: coarse)").matches) input.inputMode = "none";
     input.addEventListener("input", () => {
       syncPicks();
       updatePreview();
@@ -574,6 +838,9 @@
         submitFormula();
       } else if (event.key === "Escape") {
         clearFormula();
+      } else if (event.key === "ArrowUp" && !input.value) {
+        event.preventDefault();
+        recallFormula();
       }
     });
     $("again").addEventListener("click", () => startGame(state.lastDifficulty || profile.last_difficulty));
@@ -582,6 +849,23 @@
       renderTitle();
       show("title-screen");
     });
+    // Turning a phone or resizing the window can change the card size (see renderStack).
+    window.matchMedia("(max-width: 600px)").addEventListener("change", () => {
+      if (state.game && !state.busy) {
+        renderStack();
+        updatePreview();
+      }
+    });
+    // Sound may start only after the player has done something: get it ready at the first touch.
+    const unlock = () => {
+      audio.unlock();
+      audio.preload(EFFECT_FILES);
+    };
+    window.addEventListener("pointerdown", unlock, { once: true, capture: true });
+    window.addEventListener("keydown", unlock, { once: true, capture: true });
+    state.backdrop = new C.Backdrop($("backdrop"));
+    state.particles = new C.Particles($("stage-particles"));
+    requestAnimationFrame(tick);
     renderTitle();
     show("title-screen");
   }

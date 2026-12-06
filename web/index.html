@@ -6,9 +6,12 @@
   <!-- 音声ファイルの場所。公開用の手順（.github/workflows/pages.yml）で audio/ に書き換わる -->
   <meta name="createn-audio-folder" content="../">
   <title>CreaTEN（クリエイテン）</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- 背景を漂う数字と演算子 -->
+  <canvas id="backdrop" class="backdrop" aria-hidden="true"></canvas>
   <main id="app">
     <!-- タイトル -->
     <section id="title-screen" class="screen">
@@ -47,27 +50,39 @@
       </div>
     </section>
 
-    <!-- プレイ -->
+    <!-- プレイ（並びはデスクトップ版と同じ：左に時計とスタック、右の紙にポイントと記録） -->
     <section id="play-screen" class="screen" hidden>
-      <div class="play-top">
-        <div class="clock">
-          <span id="clock-seconds" class="clock-seconds">0</span>
-          <div class="clock-track"><div id="clock-bar" class="clock-bar"></div></div>
+      <div class="play-layout">
+        <div class="play-head">
+          <span class="game-title">CreaTEN</span>
+          <div class="clock">
+            <span id="clock-seconds" class="clock-seconds">0 秒</span>
+            <div id="clock-track" class="clock-track"><div id="clock-bar" class="clock-bar"></div></div>
+          </div>
         </div>
-        <div class="counters">
-          <span id="draw-count"></span>
-          <span class="points">ポイント <strong id="points">0</strong>P</span>
-        </div>
-      </div>
 
-      <div class="play-main">
+        <div class="score paper-part">
+          <div class="points-line">
+            <span class="points-label">ポイント</span>
+            <span id="points" class="points-value">0P</span>
+          </div>
+          <div id="combo" class="combo"></div>
+        </div>
+
         <div class="board">
-          <div id="stack-info" class="stack-info"></div>
+          <div class="stack-info">
+            <span id="draw-info"></span>
+            <span id="stack-info"></span>
+          </div>
           <div id="rack" class="rack"></div>
           <div class="formula-row">
             <input id="formula" class="formula" type="text" autocomplete="off" spellcheck="false"
                    placeholder="式を入力" aria-label="式">
-            <button id="clear-formula" class="clear-formula" type="button" title="式を消す（Esc）" aria-label="式を消す" hidden>✕</button>
+            <!-- 消した式（間違えた式も）を戻す／式をすべて消す。デスクトップ版の「↶ 復元」「✕ 全解除」 -->
+            <button id="recall-button" class="button mint helper" type="button" title="消した式を戻す（↑）">
+              <span class="long">↶ 復元</span><span class="short">↶</span></button>
+            <button id="clear-button" class="button mint helper" type="button" title="式をすべて消す（Esc）">
+              <span class="long">✕ 全解除</span><span class="short">✕</span></button>
           </div>
           <div id="hint" class="hint"></div>
           <div class="controls">
@@ -78,9 +93,15 @@
             </div>
           </div>
         </div>
-        <div class="paper">
-          <div id="stage" class="stage"></div>
+
+        <div class="log-area paper-part">
           <div id="log" class="log"></div>
+          <!-- 10を作ったときの演出。記録の上に重なる（スマホでは画面上部に出る） -->
+          <div id="stage" class="stage" hidden>
+            <div id="stage-formula" class="stage-formula"></div>
+            <div id="stage-lines" class="stage-lines"></div>
+            <canvas id="stage-particles" class="stage-particles"></canvas>
+          </div>
         </div>
       </div>
     </section>
@@ -107,6 +128,7 @@
   <script src="js/game.js"></script>
   <script src="js/save.js"></script>
   <script src="js/audio.js"></script>
+  <script src="js/effects.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
