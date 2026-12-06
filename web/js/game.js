@@ -1,37 +1,138 @@
-// CreaTEN: the rules of one game (a port of Make10Game in createn.py, without the shop and items yet).
+// CreaTEN: the rules of one game — a port of Make10Game in createn.py, with the shop and items.
+// Names follow the Python version (in JavaScript style), and so do the messages, so the two can be
+// compared case by case (tests/compare_python.test.js and tests/compare_items.test.js).
 (function (root, factory) {
-  const deps = typeof require === "function" ? require("./expression.js") : root.CreaTEN;
+  const deps = typeof require === "function"
+    ? { ...require("./expression.js"), ...require("./solver.js") }
+    : root.CreaTEN;
   const api = factory(deps);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this, function (deps) {
   "use strict";
-  const { checkFormula, consumedSymbols, ExpressionError, WILD_NUMBER } = deps;
+  const { checkFormula, findItems, consumedSymbols, ExpressionError, WILD_NUMBER, WILD_OPERATOR } = deps;
 
   const BASE_DRAW_POOL = [..."0123456789+-*/"];
   const HACKING_DRAW_POOL = [...BASE_DRAW_POOL, "^", "!", "√", "log", "'"];
   const MAKE_TIME_BONUS = 5; // seconds added for every 10, on every difficulty
   const ALL_CLEAR = "All Clear！";
+  const LUCKY_STEP = 5; // % added to a wild chance by each 幸運の数字 / 幸運の演算子
+  const VIP_STEP = 5; // % added to the shop chance by each 定期購入プラン
+  const VIP_USES = 5; // purchases one VIP会員証 halves before it is used up
+  const VIP_MAX_CHANCE = 30; // the shop chance never goes above this % through 定期購入プラン
+  const SHOP_TIME_LIMIT = 20;
+  const PURCHASE_MESSAGE_SECONDS = 5;
+  const MAX_INVENTORY = 3;
 
   // The same table as DIFFICULTIES in createn.py.
   const DIFFICULTIES = [
     { key: "easy", name: "イージー", stackLimit: 14, thinkingTime: 40, timeCap: 120, drawBonus: 8,
-      operatorShare: 0.33, pool: BASE_DRAW_POOL, mathAward: 1, specialShare: null, music: "createn.mp3" },
+      operatorShare: 0.33, pool: BASE_DRAW_POOL, shopChance: 0.10, unleashedPrice: 50, mathAward: 1,
+      specialShare: null, music: "createn.mp3", clearMusic: "clear.mp3" },
     { key: "normal", name: "ノーマル", stackLimit: 12, thinkingTime: 30, timeCap: 90, drawBonus: 6,
-      operatorShare: 0.33, pool: BASE_DRAW_POOL, mathAward: 1, specialShare: null, music: "createn.mp3" },
+      operatorShare: 0.33, pool: BASE_DRAW_POOL, shopChance: 0.08, unleashedPrice: 75, mathAward: 1,
+      specialShare: null, music: "createn.mp3", clearMusic: "clear.mp3" },
     { key: "hard", name: "ハード", stackLimit: 10, thinkingTime: 20, timeCap: 60, drawBonus: 5,
-      operatorShare: null, pool: BASE_DRAW_POOL, mathAward: 1, specialShare: null, music: "createn.mp3" },
+      operatorShare: null, pool: BASE_DRAW_POOL, shopChance: 0.05, unleashedPrice: 100, mathAward: 1,
+      specialShare: null, music: "createn.mp3", clearMusic: "clear.mp3" },
     { key: "mathematics", name: "マスマティクス", stackLimit: 8, thinkingTime: 15, timeCap: 45, drawBonus: 4,
-      operatorShare: 0.3, pool: HACKING_DRAW_POOL, mathAward: 3, specialShare: 0.15,
-      music: "Vision_loop.mp3", intro: "Vision_intro.mp3" },
+      operatorShare: 0.3, pool: HACKING_DRAW_POOL, shopChance: 0.05, unleashedPrice: 100, mathAward: 3,
+      specialShare: 0.15, music: "Vision_loop.mp3", intro: "Vision_intro.mp3", clearMusic: "clear_mathmatics.mp3" },
   ];
   const DIFFICULTY_BY_KEY = Object.fromEntries(DIFFICULTIES.map((d) => [d.key, d]));
 
-  const isDigit = (symbol) => symbol.length === 1 && symbol >= "0" && symbol <= "9";
+  const item = (key, name, price, description) => Object.freeze({ key, name, price, description });
+  // SHOP_CATALOG, in the same order (the order decides what a random pick lands on).
+  const SHOP_CATALOG = Object.freeze([
+    item("time", "砂時計", 3, "購入時にメインタイマーの上限を永続的に+30秒"),
+    item("double", "ポイント増幅器", 6, "次に5回10を作るまで、すべての獲得ポイントが2倍"),
+    item("stack", "大型バッグ", 6, "購入時にスタック上限を永続的に+3"),
+    item("wild_number", WILD_NUMBER, 3, "任意の0〜9として使えるスタックを1個追加"),
+    item("wild_operator", WILD_OPERATOR, 3, "任意の演算子として使えるスタックを1個追加"),
+    item("power_operator", "累乗演算子 ^", 0, "使用すると ^ をスタックへ追加。例: 2^3"),
+    item("factorial_operator", "階乗演算子 !", 0, "使用すると ! をスタックへ追加。例: 3!"),
+    item("root_operator", "平方根演算子 √", 0, "使用すると √ をスタックへ追加。式では √4 ではなく r4 と入力"),
+    item("log_operator", "対数演算子 log", 0, "使用すると log をスタックへ追加。入力例: log3_9、log5_(5^7)"),
+    item("digit_draw", "数字ドローボタン", 1, "アイテム使用時に数字を1個確定ドロー"),
+    item("operator_draw", "演算子ドローボタン", 1, "アイテム使用時に演算子を1個確定ドロー"),
+    item("breaker", "ランダムブレイカー", 4, "アイテム使用時にスタックを6〜8個ランダムに消去"),
+    item("shelf", "陳列棚", 5, "購入時に今後のショップ陳列数を永続的に+1"),
+    item("surprise", "ビックリ箱", 2, "使用するとランダムなアイテムを1個入手"),
+    item("hacking", "ハッキングプロトコル", 3, "特殊演算子を含む候補で全スタックを一新"),
+    item("organizer", "整頓のすゝめ", 4, "購入時に所持できるアイテムの上限を永続的に+1"),
+    item("prime_operator", "プライム演算子 '（微分）", 0, "使用すると ' をスタックへ追加。数字の後につけると0。例: 14'、7'"),
+    item("cheat_sheet", "カンニングペーパー", 1, "1回だけ、10を作るために使えるスタックを表示。見つからなければ消費しない"),
+    item("shop_bell", "呼び鈴", 2, "使用するとその場でショップを開く"),
+    item("unleashed_operator", "解き放たれた演算子", 100, "購入時、このプレイ中の現在と今後のすべての演算子をワイルド演算子に変える"),
+    item("unleashed_number", "解き放たれた数字", 100, "購入時、このプレイ中の現在と今後のすべての数字をワイルド数字に変える"),
+    item("digit_breaker", "数字ブレイカー", 3, "アイテム使用時に数字を4〜6個ランダムに消去"),
+    item("operator_breaker", "演算子ブレイカー", 3, "アイテム使用時に演算子を4〜6個ランダムに消去"),
+    item("small_stack", "小型バッグ", 3, "購入時にスタック上限を永続的に+1"),
+    item("lucky_number", "幸運の数字", 2, `購入時に数字のワイルド化率を永続的に+${LUCKY_STEP}%（最大100%）`),
+    item("lucky_operator", "幸運の演算子", 2, `購入時に演算子のワイルド化率を永続的に+${LUCKY_STEP}%（最大100%）`),
+    item("subscription", "定期購入プラン", 5, `購入時にショップの出現確率を永続的に+${VIP_STEP}%（最大${VIP_MAX_CHANCE}%）`),
+    item("safety_net", "セーフティーネット", 7, "パッシブ：スタックが上限を超えてゲームオーバーになるとき1回だけ発動し、スタックをすべて消去"),
+    item("vip_card", "VIP会員証", 5, `パッシブ：持っている間、買い物が半額（切り捨て）。${VIP_USES}回使うとなくなる。`
+      + "0Pの品と解き放たれた○○には使われない"),
+    item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去。ターミナルでは a1 3 5 のようにスタックの番号を付ける"),
+    item("combo_charm", "コンボのお守り", 3, "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
+  ]);
+  const ITEM_BY_KEY = Object.fromEntries(SHOP_CATALOG.map((entry) => [entry.key, entry]));
+
+  // Passive items work just by being owned; they cannot be activated.
+  const PASSIVE_ITEM_KEYS = new Set(["safety_net", "vip_card", "combo_charm"]);
+  const UNLEASHED_KEYS = new Set(["unleashed_number", "unleashed_operator"]);
+  const NO_DISCOUNT_KEYS = UNLEASHED_KEYS;
+  const IMMEDIATE_ITEM_KEYS = new Set([
+    "time", "stack", "small_stack", "shelf", "organizer",
+    "lucky_number", "lucky_operator", "unleashed_number", "unleashed_operator", "subscription",
+  ]);
+  const UNLEASHABLE_OPERATORS = ["+", "-", "*", "/", "^", "!", "√", "log", "'"];
   const ART_OPERATORS = ["+", "-", "*", "/", "^", "!", "r", "log", "'"];
 
-  // The main timer, kept as a deadline. It never holds more than the difficulty's cap,
-  // and it can be paused (while a finished 10 is being shown).
+  const isDigit = (symbol) => symbol.length === 1 && symbol >= "0" && symbol <= "9";
+  const isNumberCard = (symbol) => isDigit(symbol) || symbol === WILD_NUMBER;
+
+  // Not enough room for a bought item: the player picks one to give up (InventoryFullError).
+  class InventoryFullError extends Error {
+    constructor(message = "インベントリが満杯です。") {
+      super(message);
+      this.name = "InventoryFullError";
+    }
+  }
+
+  // A mistake in using an item or buying (ValueError in Python): shown to the player, nothing changes.
+  class ItemError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "ItemError";
+    }
+  }
+
+  // The random choices the rules make, all built from one random() in [0, 1).
+  // The tests give the Python version the same building blocks, so both make the same choices.
+  function makeRng(random = Math.random) {
+    return {
+      random,
+      randrange: (n) => Math.floor(random() * n),
+      randint: (low, high) => low + Math.floor(random() * (high - low + 1)),
+      choice: (list) => list[Math.floor(random() * list.length)],
+      sample(list, count) {
+        const pool = [...list];
+        const picked = [];
+        for (let i = 0; i < count; i++) picked.push(pool.splice(Math.floor(random() * pool.length), 1)[0]);
+        return picked;
+      },
+    };
+  }
+
+  // The stack as the Python version prints it: [ 3 | + | 7 ].
+  function formatStack(cards) {
+    return cards.length ? `[ ${cards.map((card) => card.symbol).join(" | ")} ]` : "（空）";
+  }
+
+  // The main timer, kept as a deadline. It never holds more than the cap (which 砂時計 raises),
+  // and it can be paused (while a finished 10 is shown, or while the shop is open).
   class Clock {
     constructor(seconds, cap, now) {
       this.cap = cap;
@@ -61,69 +162,128 @@
   }
 
   class Game {
-    constructor({ difficulty = "hard", random = Math.random } = {}) {
+    constructor({ difficulty = "hard", random = Math.random, limit = null } = {}) {
       this.difficulty = DIFFICULTY_BY_KEY[difficulty] || DIFFICULTY_BY_KEY.hard;
-      this.random = random;
-      this.limit = this.difficulty.stackLimit;
+      this.rng = makeRng(random);
+      this.limit = limit ?? this.difficulty.stackLimit;
       this.stack = [];
-      this.nextId = 1;
       this.score = 0; // draws so far
+      this.firstTenDraws = [];
       this.makes = 0;
       this.points = 0;
       this.totalPoints = 0;
       this.artAwardCounts = {};
-      this.lastAwards = [];
       this.comboCount = 0;
       this.drawsSinceMake = 0;
-      this.comboWindow = 2;
-      this.over = null; // "stack" | "zero" | "timeout" | "give_up" once the game has ended
-      this.highlight = null; // { expression, awards, consumed }: the most artistic 10
+      this.lastAwards = [];
+      this.mainTimeCap = this.difficulty.timeCap;
+      this.unlimitedTime = false;
+      this.shopRequested = false;
+      this.showShopLock = false;
+      this.shopLocked = false;
+      this.operatorsUnleashed = false;
+      this.numbersUnleashed = false;
+      this.luckyNumberPercent = 0;
+      this.luckyOperatorPercent = 0;
+      this.clearResult = null;
+      this.highlight = null; // { expression, awards, consumed, afterClear }: the most artistic 10
+      this.doubleMakesRemaining = 0;
+      this.hintIds = new Set(); // cards the last カンニングペーパー pointed at
+      this.vipBonus = 0; // % added to the shop chance by 定期購入プラン
+      this.safetyNetFired = false; // set when セーフティーネット saves the run; the page reports it
+      this.itemAllClear = false; // set when a breaker empties the stack
+      this.listener = null; // listener(event, data): item use, purchases... (achievements)
+      this.vipCharges = []; // uses left on each VIP会員証 held, oldest first
+      this.lastDiscount = null; // [list price, paid] of the last VIP purchase
+      this.lastPointsEarned = 0;
+      this.shopSlots = 3;
+      this.inventoryLimit = MAX_INVENTORY;
+      this.inventory = [];
+      this.nextId = 1;
+      this.lastDrawnId = null;
+      this.gameOverDrawnId = null;
+      this.searchSeconds = 5; // カンニングペーパー's time to search, when the page has not searched already
+      this.over = null; // "zero" | "timeout" | "give_up" | "stack" | "clear" once the page ends the game
     }
 
+    // Over the stack limit, or ended by the page (time, 0除算, giving up).
     get gameOver() {
-      return this.over !== null;
+      return this.over !== null || this.stack.length > this.limit;
     }
 
-    choice(list) {
-      return list[Math.floor(this.random() * list.length)];
+    get stackOver() {
+      return this.stack.length > this.limit;
+    }
+
+    notify(event, data) {
+      if (this.listener) this.listener(event, data);
+    }
+
+    // ---------- drawing ----------
+    draw(kind = null) {
+      if (this.gameOver) throw new Error("ゲームはすでに終了しています。");
+      let pool;
+      if (kind === "digit") pool = [..."0123456789"];
+      else if (kind === "operator") pool = this.difficulty.pool.filter((symbol) => !isDigit(symbol));
+      else pool = this.difficulty.pool;
+      const drawnSymbol = this.pickSymbol(pool, kind);
+      let symbol = this.unleashedSymbol(drawnSymbol);
+      if (symbol === drawnSymbol) {
+        const chance = isDigit(drawnSymbol) ? this.luckyNumberPercent : this.luckyOperatorPercent;
+        if (chance > 0 && (chance === 100 || this.rng.randrange(100) < chance)) {
+          symbol = isDigit(drawnSymbol) ? WILD_NUMBER : WILD_OPERATOR;
+        }
+      }
+      const card = { id: this.nextId++, symbol };
+      this.stack.push(card);
+      if (kind === null && this.stack.length === this.limit && !isNumberCard(symbol)
+          && this.stack.slice(0, -1).every((entry) => isNumberCard(entry.symbol))) {
+        this.notify("only_operator_drawn", card);
+      }
+      if (this.firstTenDraws.length < 10) this.firstTenDraws.push(drawnSymbol);
+      this.lastDrawnId = card.id;
+      this.score += 1;
+      if (this.score % 50 === 0) this.shopSlots += 1;
+      if (kind === null) { // draws from 数字/演算子ドローボタン are item use: they never break a combo
+        this.drawsSinceMake += 1;
+        if (this.drawsSinceMake >= this.comboWindow) this.comboCount = 0;
+      }
+      if (this.score === 10 && this.makes === 0 && this.stack.length === 10) {
+        this.notify("first_ten_drawn", [...this.stack]);
+      }
+      this.catchOverflow();
+      if (this.stackOver) this.gameOverDrawnId = card.id;
+      return card;
     }
 
     pickOperator(operators) {
       const share = this.difficulty.specialShare;
-      if (share === null) return this.choice(operators);
-      const basic = operators.filter((s) => BASE_DRAW_POOL.includes(s));
-      const special = operators.filter((s) => !BASE_DRAW_POOL.includes(s));
-      if (!basic.length || !special.length) return this.choice(operators);
-      return this.choice(this.random() < share ? special : basic);
+      if (share === null) return this.rng.choice(operators);
+      const basic = operators.filter((symbol) => BASE_DRAW_POOL.includes(symbol));
+      const special = operators.filter((symbol) => !BASE_DRAW_POOL.includes(symbol));
+      if (!basic.length || !special.length) return this.rng.choice(operators);
+      return this.rng.choice(this.rng.random() < share ? special : basic);
     }
 
-    pickSymbol() {
-      const pool = this.difficulty.pool;
+    pickSymbol(pool, kind) {
       const share = this.difficulty.operatorShare;
-      if (share === null) return this.choice(pool);
-      const operators = pool.filter((s) => !isDigit(s));
+      if (kind === "operator") return this.pickOperator(pool); // the same special share
+      if (kind !== null || share === null) return this.rng.choice(pool);
+      const operators = pool.filter((symbol) => !isDigit(symbol));
       const digits = pool.filter(isDigit);
-      return this.random() < share ? this.pickOperator(operators) : this.choice(digits);
+      return this.rng.random() < share ? this.pickOperator(operators) : this.rng.choice(digits);
     }
 
-    draw() {
-      if (this.gameOver) throw new Error("ゲームはすでに終了しています。");
-      const card = { id: this.nextId++, symbol: this.pickSymbol() };
-      this.stack.push(card);
-      this.score += 1;
-      this.drawsSinceMake += 1;
-      if (this.drawsSinceMake >= this.comboWindow) this.comboCount = 0;
-      if (this.stack.length > this.limit) this.over = "stack";
-      return card;
-    }
-
-    // Make 10. Throws ExpressionError; a fatal one ends the game.
+    // ---------- making 10 ----------
+    // Throws ExpressionError; a fatal one ends the game (the page sets over = "zero").
     // prefer: ids of the cards the player clicked (see matchCards).
     submit(formula, prefer = null) {
+      this.lastAwards = [];
       let checked;
       try {
         checked = checkFormula(this.stack, formula, { prefer });
       } catch (error) {
+        if (error instanceof ExpressionError && error.kind === "zero") this.notify("divided_by_zero", error);
         if (error instanceof ExpressionError && error.fatal) this.over = "zero";
         throw error;
       }
@@ -131,17 +291,29 @@
       this.stack = this.stack.filter((card) => !usedIds.has(card.id));
       this.makes += 1;
       this.lastAwards = this.artAwards(checked.source, checked.used, checked.inventoryProcessing);
-      const earned = 1 + this.lastAwards.reduce((sum, [, points]) => sum + points, 0);
-      this.points += earned;
-      this.totalPoints += earned;
+      const base = 1 + this.lastAwards.reduce((sum, [, points]) => sum + points, 0);
+      const earned = this.gainPoints(base, { madeTen: true });
+      this.lastPointsEarned = earned;
       for (const [title] of this.lastAwards) this.artAwardCounts[title] = (this.artAwardCounts[title] || 0) + 1;
+      this.notify("made_ten", { source: checked.source, symbols: consumedSymbols(checked.source) });
       const highlightAwards = this.lastAwards.map(([title]) => title).filter((title) => title !== "コンボ！");
-      const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length };
+      const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length,
+                          afterClear: this.clearResult !== null };
       if (!this.highlight || rank(candidate) > rank(this.highlight)) this.highlight = candidate;
-      return { used: checked.used, source: checked.source, earned };
+      return { used: checked.used, source: checked.source, earned, multiplier: earned / base };
     }
 
-    // The 芸術点 of a 10 just made (Make10Game._award_art_points).
+    gainPoints(points, { madeTen = false } = {}) {
+      if (this.doubleMakesRemaining > 0) {
+        points *= 2;
+        if (madeTen) this.doubleMakesRemaining -= 1;
+      }
+      this.points += points;
+      this.totalPoints += points;
+      return points;
+    }
+
+    // The 芸術点 of a 10 just made (_award_art_points).
     artAwards(source, used, inventoryProcessing) {
       const awards = [];
       const consumed = consumedSymbols(source);
@@ -154,7 +326,7 @@
           awards.push([`${operator === "r" ? "√" : operator}愛好家！`, 2]);
         }
       }
-      const digits = consumed.filter(isDigit);
+      const digits = consumed.filter(isDigit); // each digit of 222 counts
       for (const digit of new Set(digits)) {
         if (digits.filter((s) => s === digit).length >= 4) awards.push([`${digit}，総出動！`, 2]);
       }
@@ -162,6 +334,7 @@
       if (inventoryProcessing) awards.push(["在庫処理の鬼！", 1]);
       if (/\d{3,}/.test(source)) awards.push(["ダイナミック！", 1]);
       if (this.comboCount > 0 && this.drawsSinceMake < this.comboWindow) {
+        if (this.drawsSinceMake >= 2) this.notify("item_used", "combo_charm"); // without it, the combo had ended
         this.comboCount += 1;
         awards.push(["コンボ！", this.comboCount - 1]);
       } else {
@@ -169,13 +342,378 @@
       }
       this.drawsSinceMake = 0;
       if (used.length && !this.stack.length) awards.push([ALL_CLEAR, 2]);
-      // All Clear always comes last.
+      // All Clear always comes last, so its own sound closes the announcement.
       return [...awards.filter(([t]) => t !== ALL_CLEAR), ...awards.filter(([t]) => t === ALL_CLEAR)];
     }
 
     // The cards a formula would use and the symbols it lacks (for colouring cards while typing).
     preview(formula, prefer = null) {
       return deps.matchCards(this.stack, formula.split(" ").join(""), prefer);
+    }
+
+    // ---------- the shop ----------
+    shopOffers() {
+      const candidates = SHOP_CATALOG.filter((entry) =>
+        !(entry.key === "unleashed_operator" && this.operatorsUnleashed)
+        && !(entry.key === "unleashed_number" && this.numbersUnleashed)
+        && this.itemCanAppear(entry));
+      return this.rng.sample(candidates, Math.min(this.shopSlots, candidates.length));
+    }
+
+    // For permanent upgrades: where the value stands now and where buying takes it (item_status).
+    itemStatus(entry) {
+      const key = entry.key;
+      if (key === "lucky_number" || key === "lucky_operator") {
+        const now = key === "lucky_number" ? this.luckyNumberPercent : this.luckyOperatorPercent;
+        const target = key === "lucky_number" ? "数字" : "演算子";
+        return `${target}のワイルド化率 ${now}% → ${Math.min(100, now + LUCKY_STEP)}%`;
+      }
+      if (key === "subscription") {
+        const base = Math.round(this.baseShopChance() * 100);
+        const after = base + Math.min(Math.max(0, VIP_MAX_CHANCE - base), this.vipBonus + VIP_STEP);
+        return `ショップ出現率 ${Math.round(this.shopChance * 100)}% → ${after}%`;
+      }
+      if (key === "stack" || key === "small_stack") {
+        return `スタック上限 ${this.limit} → ${this.limit + (key === "stack" ? 3 : 1)}`;
+      }
+      if (key === "time") return `時間の上限 ${this.mainTimeCap}秒 → ${this.mainTimeCap + 30}秒`;
+      if (key === "organizer") return `所持品の上限 ${this.inventoryLimit} → ${this.inventoryLimit + 1}`;
+      if (key === "shelf") return `陳列数 ${this.shopSlots} → ${this.shopSlots + 1}`;
+      return "";
+    }
+
+    itemCanAppear(entry) {
+      return !((entry.key === "lucky_number" && (this.numbersUnleashed || this.luckyNumberPercent === 100))
+        || (entry.key === "lucky_operator" && (this.operatorsUnleashed || this.luckyOperatorPercent === 100))
+        || (entry.key === "subscription" && this.shopChance >= VIP_MAX_CHANCE / 100));
+    }
+
+    // Buy one offer. replacePosition (1-based) names the item to give up when the inventory is full.
+    // Returns the message of an item that works at once, or null. Throws ItemError / InventoryFullError.
+    buy(entry, replacePosition = null) {
+      const price = this.priceOf(entry);
+      if (this.points < price) throw new ItemError("ポイントが足りません。");
+      this.lastDiscount = null;
+      const discount = this.discountApplies(entry);
+      this.syncVip();
+      const freesSlot = discount && this.vipCharges[0] === 1; // the card's last use frees its slot
+      if (!IMMEDIATE_ITEM_KEYS.has(entry.key) && replacePosition === null && !freesSlot
+          && this.inventory.length >= this.inventoryLimit) {
+        throw new InventoryFullError();
+      }
+      if (discount) {
+        this.vipCharges[0] -= 1;
+        if (this.vipCharges[0] === 0) { // used up: the card leaves and its slot is free
+          this.vipCharges.shift();
+          this.inventory.splice(this.inventory.findIndex((held) => held.key === "vip_card"), 1);
+          replacePosition = null;
+        }
+        this.lastDiscount = [this.listPrice(entry), price];
+        this.notify("item_used", "vip_card");
+      }
+      if (IMMEDIATE_ITEM_KEYS.has(entry.key)) {
+        this.points -= price;
+        const result = this.applyImmediateItem(entry);
+        this.checkClear();
+        this.notify("purchased_item", entry.key);
+        return result;
+      }
+      if (this.inventory.length >= this.inventoryLimit) {
+        if (replacePosition === null) throw new InventoryFullError();
+        if (!(replacePosition >= 1 && replacePosition <= this.inventory.length)) {
+          throw new ItemError("交換するアイテム番号が正しくありません。");
+        }
+        this.points -= price;
+        const index = replacePosition - 1;
+        const discarded = this.inventory[index];
+        if (discarded.key === "vip_card") {
+          const vipIndex = this.inventory.slice(0, index).filter((held) => held.key === "vip_card").length;
+          this.vipCharges.splice(vipIndex, 1);
+        }
+        this.inventory[index] = entry;
+        this.notify("discarded_for_purchase", discarded.key);
+        this.notify("purchased_item", entry.key);
+        return null;
+      }
+      this.points -= price;
+      this.inventory.push(entry);
+      this.notify("purchased_item", entry.key);
+      return null;
+    }
+
+    applyImmediateItem(entry) {
+      this.notify("item_used", entry.key); // bought, or won from ビックリ箱: either way it took effect
+      switch (entry.key) {
+        case "time":
+          this.mainTimeCap += 30;
+          this.notify("hourglass_obtained", null);
+          return `メインタイマーの上限が${this.mainTimeCap}秒になりました。`;
+        case "stack":
+          this.limit += 3;
+          return `スタック上限が${this.limit}個になりました。`;
+        case "small_stack":
+          this.limit += 1;
+          return `スタック上限が${this.limit}個になりました。`;
+        case "lucky_number":
+        case "lucky_operator": {
+          const numberMode = entry.key === "lucky_number";
+          const field = numberMode ? "luckyNumberPercent" : "luckyOperatorPercent";
+          const unleashed = numberMode ? this.numbersUnleashed : this.operatorsUnleashed;
+          this[field] = unleashed ? this[field] : Math.min(100, this[field] + LUCKY_STEP);
+          return `現在の${numberMode ? "数字" : "演算子"}のワイルド化率: ${unleashed ? 100 : this[field]}%`;
+        }
+        case "unleashed_operator":
+        case "unleashed_number":
+          if (entry.key === "unleashed_number") this.numbersUnleashed = true;
+          else this.operatorsUnleashed = true;
+          this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(card.symbol) }));
+          return "現在と今後のスタックを解き放ちました: " + formatStack(this.stack);
+        case "subscription":
+          this.vipBonus = Math.min(Math.max(0, VIP_MAX_CHANCE - Math.round(this.baseShopChance() * 100)),
+                                   this.vipBonus + VIP_STEP);
+          return `ショップの出現確率が${Math.round(this.shopChance * 100)}%になりました。`;
+        case "shelf":
+          this.shopSlots += 1;
+          return `今後のショップ陳列数が${this.shopSlots}個になりました。`;
+        case "organizer":
+          this.inventoryLimit += 1;
+          return `アイテム所持上限が${this.inventoryLimit}個になりました。`;
+        default:
+          throw new ItemError("即時発動できないアイテムです。");
+      }
+    }
+
+    owns(key) {
+      return this.inventory.some((held) => held.key === key);
+    }
+
+    // Draws without a 10 that end a combo: 2, plus 1 for every コンボのお守り owned.
+    get comboWindow() {
+      return 2 + this.inventory.filter((held) => held.key === "combo_charm").length;
+    }
+
+    // The shelf price on this difficulty (解き放たれた○○ are cheaper on easier ones).
+    listPrice(entry) {
+      return UNLEASHED_KEYS.has(entry.key) ? this.difficulty.unleashedPrice : entry.price;
+    }
+
+    // What the item costs now: VIP会員証 halves it (rounded down).
+    priceOf(entry) {
+      const price = this.listPrice(entry);
+      return this.discountApplies(entry) ? Math.floor(price / 2) : price;
+    }
+
+    // One charge counter per VIP会員証 held: new cards start full, cards given away drop theirs.
+    syncVip() {
+      const held = this.inventory.filter((entry) => entry.key === "vip_card").length;
+      while (this.vipCharges.length < held) this.vipCharges.push(VIP_USES);
+      this.vipCharges.length = held;
+    }
+
+    vipUsesLeft() {
+      this.syncVip();
+      return [...this.vipCharges];
+    }
+
+    discountApplies(entry) {
+      return this.owns("vip_card") && this.listPrice(entry) > 0 && !NO_DISCOUNT_KEYS.has(entry.key);
+    }
+
+    // セーフティーネット: instead of the game ending, the whole stack is cleared once.
+    catchOverflow() {
+      if (this.stack.length > this.limit && this.owns("safety_net")) {
+        this.inventory.splice(this.inventory.findIndex((held) => held.key === "safety_net"), 1);
+        this.stack = [];
+        this.safetyNetFired = true;
+        this.notify("item_used", "safety_net");
+      }
+    }
+
+    baseShopChance() {
+      return this.difficulty.shopChance;
+    }
+
+    // Chance that a shop opens at the end of a round (定期購入プラン raises it).
+    get shopChance() {
+      return this.baseShopChance() + this.vipBonus / 100;
+    }
+
+    // The cheat sheet's cards, while every one of them is still in the stack.
+    currentHint() {
+      const ids = new Set(this.stack.map((card) => card.id));
+      if (this.hintIds.size && ![...this.hintIds].every((id) => ids.has(id))) this.hintIds = new Set();
+      return this.hintIds;
+    }
+
+    // ---------- using items ----------
+    // position is 1-based. targets: the 1-based stack positions スクラッチ removes.
+    // cheatExpression: for カンニングペーパー, the formula the page already searched for
+    // (undefined: search here, at once). Returns the message to show; throws ItemError.
+    activateItem(position, targets = [], { cheatExpression } = {}) {
+      if (!(position >= 1 && position <= this.inventory.length)) throw new ItemError("その番号のアイテムはありません。");
+      const wasOver = this.stackOver;
+      const inventoryBefore = [...this.inventory];
+      const entry = this.inventory[position - 1];
+      if (PASSIVE_ITEM_KEYS.has(entry.key)) {
+        throw new ItemError(`${entry.name}は持っているだけで効果を発揮します。使用はできません。`);
+      }
+      if (targets.length && entry.key !== "scratch") throw new ItemError("番号を付けて使えるのはスクラッチだけです。");
+      let result;
+      const operatorCards = { power_operator: ["^", "累乗演算子 ^"], factorial_operator: ["!", "階乗演算子 !"],
+        root_operator: ["√", "平方根演算子 √"], log_operator: ["log", "対数演算子 log"],
+        prime_operator: ["'", "プライム演算子 '"] };
+      if (entry.key === "scratch") {
+        result = this.scratch(targets);
+      } else if (IMMEDIATE_ITEM_KEYS.has(entry.key)) {
+        result = this.applyImmediateItem(entry);
+      } else if (entry.key === "double") {
+        if (this.doubleMakesRemaining > 0) this.notify("amplifier_overdose", entry.key);
+        this.doubleMakesRemaining += 5;
+        result = "次に5回10を作るまで、すべての獲得ポイントが2倍になります。";
+      } else if (entry.key === "wild_number") {
+        this.addStackItem(WILD_NUMBER);
+        result = "ワイルド数字をスタックへ追加しました。";
+      } else if (entry.key === "wild_operator") {
+        this.addStackItem(WILD_OPERATOR);
+        result = "ワイルド演算子をスタックへ追加しました。";
+      } else if (operatorCards[entry.key]) {
+        const [symbol, name] = operatorCards[entry.key];
+        this.addStackItem(symbol);
+        result = `${name} をスタックへ追加しました。`;
+      } else if (entry.key === "cheat_sheet") {
+        const expression = cheatExpression === undefined
+          ? deps.findTenExpression(this.stack, { timeLimit: this.searchSeconds }) : cheatExpression;
+        if (expression === null) {
+          return "現在のスタックから作れる10は見つかりませんでした。カンニングペーパーは消費されません。";
+        }
+        const usedIds = new Set(findItems(this.stack, expression).map((card) => card.id));
+        this.hintIds = usedIds;
+        const clue = this.stack.filter((card) => usedIds.has(card.id));
+        result = "10を作れるスタックが見つかりました。\n\n" + formatStack(clue) + "\n";
+      } else if (entry.key === "digit_draw") {
+        result = `数字をドローしました: ${this.draw("digit").symbol}`;
+      } else if (entry.key === "operator_draw") {
+        result = `演算子をドローしました: ${this.draw("operator").symbol}`;
+      } else if (["breaker", "digit_breaker", "operator_breaker"].includes(entry.key)) {
+        const removed = this.breakStack(entry.key);
+        result = "消去しました: " + formatStack(removed);
+        if (!this.stack.length) {
+          const earned = this.gainPoints(2);
+          this.itemAllClear = true; // the page plays the All Clear sound
+          this.artAwardCounts[ALL_CLEAR] = (this.artAwardCounts[ALL_CLEAR] || 0) + 1;
+          result += `\nAll Clear！+${earned}P  ポイント: ${this.points}P`;
+        }
+      } else if (entry.key === "shop_bell") {
+        if (this.shopLocked) throw new ItemError("ショップ縛り中は呼び鈴を使えません。");
+        this.shopRequested = true;
+        result = "呼び鈴でショップを呼び出しました。";
+      } else if (entry.key === "surprise") {
+        const rareKeys = ["unleashed_number", "unleashed_operator"];
+        const roll = this.rng.randrange(1000);
+        let reward;
+        if (roll < 2) {
+          reward = ITEM_BY_KEY[rareKeys[roll]];
+        } else {
+          reward = this.rng.choice(SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && this.itemCanAppear(c)));
+        }
+        if (rareKeys.includes(reward.key)) this.notify("purchased_item", reward.key); // like paying 100P
+        if (IMMEDIATE_ITEM_KEYS.has(reward.key)) {
+          const immediate = this.applyImmediateItem(reward);
+          result = `ビックリ箱から「${reward.name}」を入手し、即時発動しました！\n${immediate}`;
+        } else {
+          this.inventory.push(reward);
+          result = `ビックリ箱から「${reward.name}」を入手しました！`;
+        }
+        if (reward.key === "surprise") {
+          this.notify("surprise_chain", reward.key);
+          const earned = this.gainPoints(1);
+          result += `\nなんという偶然！ +${earned}P  ポイント: ${this.points}P`;
+        }
+      } else if (entry.key === "hacking") {
+        this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(this.rng.choice(HACKING_DRAW_POOL)) }));
+        result = "スタックを一新しました: " + formatStack(this.stack);
+      } else {
+        throw new ItemError("使用できないアイテムです。");
+      }
+      if (this.inventory.length < inventoryBefore.length) {
+        // A card added by the item can use up a safety net before the item is removed.
+        const netIndex = inventoryBefore.findIndex((held) => held.key === "safety_net");
+        if (netIndex < position - 1) position -= 1;
+      }
+      this.inventory.splice(position - 1, 1);
+      if (!wasOver && this.stackOver) this.notify("item_overflow", entry.key);
+      this.checkClear();
+      if (!IMMEDIATE_ITEM_KEYS.has(entry.key)) this.notify("item_used", entry.key);
+      return result;
+    }
+
+    // Only 解き放たれた数字 and 演算子 together clear the game; 100% wild rates alone do not.
+    checkClear() {
+      if (this.numbersUnleashed && this.operatorsUnleashed && this.clearResult === null) {
+        this.clearResult = { score: this.score, makes: this.makes, points: this.points,
+                             totalPoints: this.totalPoints, artAwardCounts: { ...this.artAwardCounts } };
+      }
+    }
+
+    breakStack(kind = "breaker") {
+      let candidates;
+      let minimum;
+      let maximum;
+      if (kind === "digit_breaker") {
+        candidates = this.stack.filter((card) => isNumberCard(card.symbol));
+        [minimum, maximum] = [4, 6];
+      } else if (kind === "operator_breaker") {
+        candidates = this.stack.filter((card) => [...UNLEASHABLE_OPERATORS, WILD_OPERATOR].includes(card.symbol));
+        [minimum, maximum] = [4, 6];
+      } else {
+        candidates = this.stack;
+        [minimum, maximum] = [6, 8];
+      }
+      if (!candidates.length) {
+        throw new ItemError(kind === "breaker" ? "スタックが空です。"
+          : kind === "digit_breaker" ? "消去対象の数字がありません。" : "消去対象の演算子がありません。");
+      }
+      const count = Math.min(candidates.length, this.rng.randint(minimum, maximum));
+      const removed = this.rng.sample(candidates, count);
+      const removedIds = new Set(removed.map((card) => card.id));
+      this.stack = this.stack.filter((card) => !removedIds.has(card.id));
+      return removed;
+    }
+
+    unleashedSymbol(symbol) {
+      if (this.numbersUnleashed && isDigit(symbol)) return WILD_NUMBER;
+      if (this.operatorsUnleashed && UNLEASHABLE_OPERATORS.includes(symbol)) return WILD_OPERATOR;
+      return symbol;
+    }
+
+    // Remove the chosen cards (1-based stack positions): one to three.
+    scratch(targets) {
+      if (!this.stack.length) throw new ItemError("消せるカードがありません。スクラッチは消費されません。");
+      const maximum = Math.min(3, this.stack.length);
+      const numbered = this.stack.map((card, index) => `${index + 1}:${card.symbol}`).join("  ");
+      if (!(targets.length >= 1 && targets.length <= maximum) || new Set(targets).size !== targets.length
+          || !targets.every((target) => target >= 1 && target <= this.stack.length)) {
+        throw new ItemError(`消すカードを1〜${maximum}枚選んでください（例: a1 3 5）。スタック: ${numbered}`);
+      }
+      const removed = [...targets].sort((a, b) => a - b).map((target) => this.stack[target - 1]);
+      this.stack = this.stack.filter((card) => !removed.includes(card));
+      return "消去しました: " + formatStack(removed);
+    }
+
+    addStackItem(symbol) {
+      const card = { id: this.nextId++, symbol: this.unleashedSymbol(symbol) };
+      this.stack.push(card);
+      this.catchOverflow();
+      if (this.stackOver) this.gameOverDrawnId = card.id;
+      return card;
+    }
+
+    // The name shown for inventory slot `index` (0-based): VIP会員証 shows its uses left (item_label).
+    itemLabel(index) {
+      const held = this.inventory[index];
+      if (held.key !== "vip_card") return held.name;
+      const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "vip_card").length;
+      return `${held.name}（残り${this.vipUsesLeft()[nth]}回）`;
     }
   }
 
@@ -184,5 +722,9 @@
     return highlight.awards.length * 1000 + highlight.consumed;
   }
 
-  return { Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL, WILD_NUMBER };
+  return {
+    Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL,
+    WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
+    SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack,
+  };
 });

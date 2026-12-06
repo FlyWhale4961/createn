@@ -265,11 +265,16 @@
       }
       return available.findIndex((card) => card.symbol === wanted);
     };
+    // A clicked wild card goes before an unclicked card that matches exactly.
+    const findChosen = (wanted) => (prefer && prefer.size
+      ? available.findIndex((card) => card.symbol === wanted && prefer.has(card.id)) : -1);
     for (const symbol of consumedSymbols(source)) {
       const stackSymbol = symbol === "r" ? "√" : symbol;
-      let index = find(stackSymbol);
-      if (index < 0 && isDigit(symbol)) index = find(WILD_NUMBER);
-      if (index < 0 && OPERATOR_SYMBOLS.includes(symbol)) index = find(WILD_OPERATOR);
+      const wild = isDigit(symbol) ? WILD_NUMBER : OPERATOR_SYMBOLS.includes(symbol) ? WILD_OPERATOR : null;
+      let index = findChosen(stackSymbol);
+      if (index < 0 && wild) index = findChosen(wild);
+      if (index < 0) index = find(stackSymbol);
+      if (index < 0 && wild) index = find(wild);
       if (index < 0) {
         missing.push(stackSymbol);
         continue;
@@ -311,6 +316,7 @@
     ExpressionParser,
     MINUS_RUN_ERROR,
     evaluate,
+    exactLog,
     consumedSymbols,
     matchCards,
     findItems,

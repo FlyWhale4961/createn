@@ -14,7 +14,7 @@
   const PROFILE_KEY = "createn.profile";
   const CONFIG_KEY = "createn.config";
   const BEST_FIELDS = [["score", "ドロー回数"], ["makes", "10を作った回数"], ["total", "累計ポイント"]];
-  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100 };
+  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false };
 
   function emptyStats() {
     return { games: 0, seconds: 0, draws: 0, makes: 0, points: 0, clears: 0,
@@ -157,6 +157,9 @@
         const value = data[key];
         if (Number.isInteger(value) && value >= 0 && value <= 100) config[key] = value;
       }
+      // As GameAudio reads config.json: the wait is on unless turned off, the lock button off unless on.
+      config.shop_purchase_wait = data.shop_purchase_wait !== false;
+      config.show_shop_lock = data.show_shop_lock === true;
       return config;
     } catch {
       return { ...DEFAULT_CONFIG };

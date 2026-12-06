@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.2";
+  const WEB_VERSION = "ブラウザ試作版 0.3";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -138,6 +138,10 @@
     game: null, clock: null, busy: false, started: 0, lastIds: new Set(),
     picks: new Map(), lastText: "", recall: null, shownPoints: 0,
     stagePhase: null, stageRun: 0, kick: 0, danger: 0, phase: 0, flash: 0, lastTick: 0,
+    // scene: "play" or "shop". shop: the open shop ({ offers, phase, deadline, readyAt, ... }).
+    scene: "play", shop: null, shopHeld: false, roundStarted: false,
+    scratch: null, // { position, marks: Set of card ids } while choosing cards for スクラッチ
+    clearNoted: false,
   };
   const FX = C.EFFECTS;
   const COLORS = C.COLORS;
@@ -189,11 +193,47 @@
   // ---------- picking stack cards into the formula ----------
   // A clicked card is remembered with the place of its symbol in the formula. Clicking it again
   // takes the symbol back out. Typing over a picked symbol un-picks that card.
-  function clickCard(card) {
-    if (state.busy || !state.game) return;
+  function clickCard(card, element) {
+    if (state.busy || !state.game || state.scene !== "play") return;
+    if (state.scratch) return toggleScratchMark(card.id);
+    closeWildMenu();
     if (state.picks.has(card.id)) unpick(card.id);
+    else if (isWild(card.symbol)) return openWildMenu(card, element); // a wild card asks what it stands for
     else pick(card.id, card.symbol === "√" ? "r" : card.symbol);
     updatePreview();
+  }
+
+  // ---------- wild cards ----------
+  const WILD_TOKENS = {
+    [C.WILD_NUMBER]: [..."0123456789"],
+    [C.WILD_OPERATOR]: ["+", "-", "*", "/", "^", "!", "r", "log", "'"],
+  };
+
+  function openWildMenu(card, element) {
+    const menu = $("wild-menu");
+    menu.textContent = "";
+    for (const token of WILD_TOKENS[card.symbol]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `button ${/[0-9]/.test(token) ? "digit" : "mint"}`;
+      button.textContent = token === "r" ? "√" : token;
+      button.addEventListener("click", () => {
+        closeWildMenu();
+        if (!state.game || state.busy) return;
+        pick(card.id, token);
+        updatePreview();
+      });
+      menu.append(button);
+    }
+    menu.hidden = false;
+    const box = element.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    menu.style.left = `${Math.max(6, Math.min(window.innerWidth - width - 6, box.left + box.width / 2 - width / 2))}px`;
+    menu.style.top = `${box.bottom + 6}px`;
+  }
+
+  function closeWildMenu() {
+    $("wild-menu").hidden = true;
   }
 
   function pick(id, token) {
@@ -300,6 +340,7 @@
     $("clear-button").disabled = busy;
     $("keypad").querySelectorAll("button").forEach((button) => { button.disabled = busy; });
     $("rack").classList.toggle("locked", busy);
+    renderItems();
   }
 
   function insertText(text) {
@@ -354,7 +395,7 @@
           }
         }
         element.title = "クリックで式に入れる／もう一度クリックで外す";
-        element.addEventListener("click", () => clickCard(card));
+        element.addEventListener("click", () => clickCard(card, element));
       }
       rack.append(element);
     }
@@ -362,7 +403,8 @@
     state.lastIds = new Set(game.stack.map((card) => card.id));
     const full = game.stack.length >= game.limit;
     const info = $("stack-info");
-    info.textContent = full ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次のドローでゲームオーバー`
+    info.textContent = game.stack.length > game.limit ? `スタック ${game.stack.length}/${game.limit}　上限を超えました！`
+      : full ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次のドローでゲームオーバー`
       : `スタック ${game.stack.length}/${game.limit}`;
     info.classList.toggle("full", full);
     return fresh;
@@ -391,28 +433,33 @@
     const text = $("formula").value;
     const preview = game.preview(text, new Set(state.picks.keys()));
     const used = new Set(preview.used.map((card) => card.id));
+    const hint = game.currentHint();
+    const marks = state.scratch ? state.scratch.marks : new Set();
     $("rack").querySelectorAll(".card[data-id]").forEach((element) => {
       const id = Number(element.dataset.id);
       element.classList.toggle("picked", state.picks.has(id));
       element.classList.toggle("matched", used.has(id) && !state.picks.has(id));
+      element.classList.toggle("hinted", hint.has(id));
+      element.classList.toggle("marked", marks.has(id));
     });
     const typed = Boolean(text.trim());
-    const hint = $("hint");
-    if (typed && preview.missing.length) {
-      hint.textContent = `スタックに「${preview.missing[0]}」がありません`;
-      hint.className = "hint bad";
+    const hintLine = $("hint");
+    if (typed && preview.missing.length && !/^a\d/i.test(text.trim())) {
+      hintLine.textContent = `スタックに「${preview.missing[0]}」がありません`;
+      hintLine.className = "hint bad";
     } else {
       const recallKey = touchScreen ? "↶" : "↑";
-      hint.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `何も入力せずにEnterでドロー　${recallKey}で復元`
+      hintLine.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `何も入力せずにEnterでドロー　${recallKey}で復元`
         : "何も入力せずにEnterでドロー";
-      hint.className = "hint";
+      hintLine.className = "hint";
     }
     // Right after a mistake the reason also shows under the field (on a phone the messages are far below).
     if (typed || !state.game) state.errorHint = "";
     if (state.errorHint) {
-      hint.textContent = state.errorHint;
-      hint.className = "hint bad";
+      hintLine.textContent = state.errorHint;
+      hintLine.className = "hint bad";
     }
+    hintLine.hidden = Boolean(state.scratch);
     // The helpers light up only when they would do something (update_confirm).
     $("clear-button").disabled = state.busy || !text;
     $("recall-button").disabled = state.busy || !state.recall || text === state.recall.text;
@@ -476,10 +523,20 @@
     const box = $("combo");
     box.textContent = "";
     if (!game) return;
-    const badge = C.comboBadge({ combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow });
-    if (!badge) return;
+    const badge = C.comboBadge({ combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow,
+                                 double: game.doubleMakesRemaining });
+    if (badge) box.append(badgePill(badge));
+    // ポイント増幅器: how many more 10s are doubled, as a five-step gauge.
+    const double = game.doubleMakesRemaining;
+    if (double > 0) {
+      box.append(badgePill({ head: "ポイント×2", note: `あと${double}回`, compactHead: "2倍", compactNote: `あと${double}回`,
+                             steps: 5, lit: Math.min(double, 5), last: false, amplifier: true }));
+    }
+  }
+
+  function badgePill(badge) {
     const pill = document.createElement("div");
-    pill.className = `badge-pill${badge.last ? " last" : ""}`;
+    pill.className = `badge-pill${badge.last ? " last" : ""}${badge.amplifier ? " amplifier" : ""}`;
     // Narrow screens show the shorter words (the "compact" badge of the window version).
     const words = (full, compact, className) => {
       const span = document.createElement("span");
@@ -501,7 +558,7 @@
       gauge.append(square);
     }
     pill.append(gauge);
-    box.append(pill);
+    return pill;
   }
 
   function updateCounters() {
@@ -562,7 +619,7 @@
 
   // The 10 is revealed one character at a time; each used card leaves its place and flies into the
   // formula; then "=10", then each award, each with its sound, points and burst (show_ten_completion).
-  async function celebrate(source, positions, awards, pointsBefore, combo) {
+  async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1) {
     showStage();
     const cards = [...$("rack").children];
     let next = 0;
@@ -587,7 +644,7 @@
     const equal = stageAddChar("=10");
     await audio.effect("10kansei_equal.mp3");
     audio.effect("10kansei_last.mp3");
-    let shown = pointsBefore + 1;
+    let shown = pointsBefore + multiplier;
     setPoints(shown, { pulse: true });
     const strength = Math.min(combo, 5);
     const box = equal.span.getBoundingClientRect();
@@ -598,7 +655,7 @@
       const line = stageAddLine(`${title}+${points}`);
       const allClear = title === "All Clear！";
       audio.effect(allClear ? "Allclear.mp3" : `10kansei_gei${Math.min(index + 1, 5)}.mp3`);
-      shown += points;
+      shown += points * multiplier;
       setPoints(shown, { pulse: true });
       const rect = line.getBoundingClientRect();
       const right = rect.left + measureText(line);
@@ -639,6 +696,17 @@
     state.clock = new C.Clock(game.difficulty.thinkingTime, game.difficulty.timeCap, performance.now());
     state.recall = null;
     state.kick = 0;
+    state.scene = "play";
+    state.shop = null;
+    state.shopHeld = false;
+    state.roundStarted = false;
+    state.scratch = null;
+    state.clearNoted = false;
+    state.clearCarry = false;
+    game.showShopLock = config.show_shop_lock === true;
+    showShopPanel(false);
+    renderItems();
+    renderShopLock();
     profile.last_difficulty = difficultyKey;
     C.saveProfile(storage, profile);
     hideStage();
@@ -652,21 +720,71 @@
     $("formula").focus();
   }
 
-  function drawCard() {
+  // The draw button (or Enter on an empty field). As in play_one_game: the round that ends may
+  // open the shop first; then the next card is drawn; going over the limit may open a last shop.
+  async function drawCard() {
     const game = state.game;
-    if (!game || game.gameOver || state.busy) return;
+    if (!game || game.gameOver || state.busy || state.scene !== "play") return;
+    endScratch();
+    closeWildMenu();
+    if (state.roundStarted && !state.shopHeld && !game.shopLocked && game.rng.random() < game.shopChance) {
+      await runShop();
+      if (state.game !== game || game.gameOver) return;
+    }
     const card = game.draw();
-    audio.effect("draw.mp3");
+    state.roundStarted = true;
+    state.shopHeld = false;
+    audio.effect(isWild(card.symbol) ? "draw_w.mp3" : "draw.mp3");
     hideStage();
     state.errorHint = "";
     $("log").textContent = "";
     $("draw-info").textContent = `ドロー ${game.score}：${cardLabel(card.symbol)}`;
-    const fresh = renderStack();
-    flyIn(fresh, $("draw-button"));
+    if (state.clearCarry) {
+      state.clearCarry = false;
+      log("GAME CLEAR！ 数字と演算子を解き放ちました！", "good");
+    }
+    afterChange($("draw-button"));
     addTime(game.difficulty.drawBonus);
-    updatePreview();
+    if (game.stackOver) {
+      // Over the limit: the shop may still open once, a last chance for セーフティーネット.
+      state.shopHeld = true;
+      if (!game.shopLocked && game.rng.random() < game.shopChance) {
+        await runShop();
+        if (state.game !== game) return;
+        game.catchOverflow(); // a safety net bought in this very shop still saves the run
+        afterChange();
+      }
+      if (game.stackOver) endGame("stack");
+    }
+  }
+
+  // Until the clear screen exists (a later version), a note in the messages; it stays for one more draw.
+  function noteClear() {
+    log("GAME CLEAR！ 数字と演算子を解き放ちました！", "good");
+    log("（クリアの画面は今後の版で作ります。このまま遊び続けられます）");
+    state.clearCarry = true;
+  }
+
+  // After the stack, the points or the items changed: show it all again. New cards fly in from `source`.
+  function afterChange(source = null) {
+    const game = state.game;
+    if (!game) return;
+    if (game.safetyNetFired) {
+      game.safetyNetFired = false;
+      log("セーフティーネットが発動！ スタックをすべて消去しました。", "good");
+      state.kick = 1.6; // the backdrop surges, like a narrow escape
+    }
+    state.clock.cap = game.mainTimeCap;
+    const fresh = renderStack();
+    if (source) flyIn(fresh.slice(-2), source); // one or two new cards fly; a whole new stack just appears
+    setPoints(game.points, { pulse: game.points > state.shownPoints });
+    renderItems();
     renderCombo();
-    if (game.gameOver) endGame("stack");
+    updatePreview();
+    if (game.clearResult && !state.clearNoted) {
+      state.clearNoted = true;
+      noteClear();
+    }
   }
 
   async function submitFormula() {
@@ -675,6 +793,18 @@
     const input = $("formula");
     const formula = input.value;
     if (!formula.trim()) return drawCard();
+    // The commands of the window version still work when typed.
+    const command = formula.trim().toLowerCase();
+    const activation = /^a(\d+)((?:\s+\d+)*)$/.exec(command);
+    if (activation) {
+      setFormula("");
+      return useItem(Number(activation[1]), activation[2].split(/\s+/).filter(Boolean).map(Number), { typed: true });
+    }
+    if (command === "q") return endGame("give_up");
+    if (command === "shop" && game.showShopLock) {
+      setFormula("");
+      return toggleShopLock();
+    }
     const before = game.stack.slice();
     const pointsBefore = game.points;
     let result;
@@ -705,7 +835,7 @@
     state.clock.pause(performance.now());
     const positions = result.used.map((card) => before.indexOf(card));
     log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${result.earned}P）`, "good");
-    await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount);
+    await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
     state.clock.resume(performance.now());
     addTime(C.MAKE_TIME_BONUS, { pulse: true });
@@ -713,7 +843,374 @@
     renderStack();
     updatePreview();
     updateCounters();
+    renderItems();
     input.focus();
+  }
+
+  // ---------- items ----------
+  function renderItems() {
+    const game = state.game;
+    const box = $("items");
+    box.textContent = "";
+    if (!game) return;
+    const head = document.createElement("div");
+    head.className = "items-head";
+    head.textContent = `アイテム（${game.inventory.length}/${game.inventoryLimit}）`;
+    box.append(head);
+    const exchanging = state.shop?.phase === "exchange";
+    for (let i = 0; i < game.inventoryLimit; i++) {
+      const held = game.inventory[i];
+      const button = document.createElement("button");
+      button.type = "button";
+      const passive = Boolean(held) && C.PASSIVE_ITEM_KEYS.has(held.key);
+      button.className = `button item-slot${held ? "" : " empty"}${passive ? " passive" : ""}${exchanging ? " exchange" : ""}`
+        + `${state.scratch && state.scratch.position === i + 1 ? " scratching" : ""}`;
+      const name = document.createElement("span");
+      name.className = "item-name";
+      name.textContent = `a${i + 1}: ${held ? game.itemLabel(i) : "空"}${passive ? "　◆常時" : ""}`;
+      button.append(name);
+      if (held) {
+        const description = document.createElement("span");
+        description.className = "item-desc";
+        description.textContent = held.description;
+        button.append(description);
+        button.title = `${held.name}\n${held.description}`;
+      }
+      // Passive items cannot be used, but they can still be given up in the shop.
+      const usable = Boolean(held) && (exchanging
+        || (state.scene === "play" && !state.busy && !passive && !game.gameOver));
+      button.disabled = !usable;
+      button.addEventListener("click", () => (exchanging ? chooseExchange(i + 1) : pressItem(i + 1, button)));
+      box.append(button);
+    }
+  }
+
+  // An item button. スクラッチ takes the picked cards with it; with none picked it starts choosing.
+  function pressItem(position, button) {
+    const game = state.game;
+    if (!game || state.busy || state.scene !== "play") return;
+    const held = game.inventory[position - 1];
+    if (!held) return;
+    if (held.key === "scratch") {
+      if (state.scratch) return finishScratch(); // second press: remove what was chosen
+      if (state.picks.size) {
+        if (state.picks.size > 3) {
+          audio.effect("error.mp3");
+          return log("スクラッチで消せるのは3枚までです。", "bad");
+        }
+        const targets = game.stack.map((card, index) => (state.picks.has(card.id) ? index + 1 : 0)).filter(Boolean);
+        return useItem(position, targets, { source: button });
+      }
+      return startScratch(position);
+    }
+    endScratch();
+    return useItem(position, [], { source: button });
+  }
+
+  async function useItem(position, targets, { source = null } = {}) {
+    const game = state.game;
+    if (!game || state.busy || state.scene !== "play" || game.gameOver) return;
+    closeWildMenu();
+    const held = game.inventory[position - 1];
+    const options = {};
+    if (held && held.key === "cheat_sheet") {
+      // The search runs a little at a time so the page keeps moving; the clock waits for it.
+      setBusy(true);
+      state.clock.pause(performance.now());
+      $("hint").textContent = "カンニングペーパー：10を作れるカードを探しています…";
+      options.cheatExpression = await C.findTenExpressionAsync(game.stack, { timeLimit: 5 });
+      state.clock.resume(performance.now());
+      setBusy(false);
+      if (state.game !== game || game.gameOver) return;
+    }
+    // As in the window version, using an item empties the field; ↶ 復元 brings the formula back.
+    rememberFormula();
+    setFormula("");
+    const scoreBefore = game.score;
+    let result;
+    try {
+      result = game.activateItem(position, targets, options);
+    } catch (error) {
+      if (!(error instanceof C.ItemError)) throw error;
+      audio.effect("error.mp3");
+      log(error.message, "bad");
+      state.errorHint = error.message;
+      updatePreview();
+      return;
+    }
+    audio.effect("item.mp3");
+    if (game.itemAllClear) {
+      game.itemAllClear = false;
+      audio.effect("Allclear.mp3");
+      state.kick = 1.2;
+    }
+    if (game.score > scoreBefore) {
+      const drawn = game.stack.find((card) => card.id === game.lastDrawnId);
+      if (drawn) audio.effect(isWild(drawn.symbol) ? "draw_w.mp3" : "draw.mp3"); // none: a safety net took it
+    }
+    if (held && held.key === "cheat_sheet" && game.currentHint().size) {
+      result = "光っているカードで10が作れます。"; // the cards themselves show which ones
+    }
+    hideStage();
+    for (const [index, line] of result.split("\n").filter(Boolean).entries()) {
+      log(index ? line : `アイテム発動: ${line}`, "item-line");
+    }
+    afterChange(source || $("items"));
+    if (game.score > scoreBefore) addTime((game.score - scoreBefore) * game.difficulty.drawBonus);
+    if (game.shopRequested) {
+      game.shopRequested = false;
+      await runShop();
+      if (state.game !== game) return;
+    }
+    if (game.stackOver) endGame("stack");
+  }
+
+  // ---------- スクラッチ: choosing the cards to remove ----------
+  function scratchLimit() {
+    return Math.min(3, state.game.stack.length);
+  }
+
+  function startScratch(position) {
+    if (!state.game.stack.length) {
+      audio.effect("error.mp3");
+      return log("消せるカードがありません。", "bad");
+    }
+    state.scratch = { position, marks: new Set() };
+    $("mode-bar").hidden = false;
+    refreshScratch();
+    renderItems();
+  }
+
+  function toggleScratchMark(id) {
+    const marks = state.scratch.marks;
+    if (marks.has(id)) marks.delete(id);
+    else if (marks.size < scratchLimit()) marks.add(id);
+    refreshScratch();
+  }
+
+  function refreshScratch() {
+    if (!state.scratch) return;
+    const count = state.scratch.marks.size;
+    $("mode-text").textContent = `スクラッチ：消すカードをクリック（${count}/${scratchLimit()}枚）。`
+      + "もう一度スクラッチを押すか「選んだカードを消す」で確定、Escでやめる";
+    $("mode-confirm").disabled = !count;
+    updatePreview();
+  }
+
+  function finishScratch() {
+    const scratch = state.scratch;
+    if (!scratch || !scratch.marks.size) return; // nothing chosen yet: keep choosing
+    const targets = state.game.stack.map((card, index) => (scratch.marks.has(card.id) ? index + 1 : 0)).filter(Boolean);
+    endScratch();
+    useItem(scratch.position, targets, { source: $("items") });
+  }
+
+  // Stop choosing (after removing, on やめる / Esc, or when something else happens).
+  function endScratch() {
+    if (!state.scratch) return;
+    state.scratch = null;
+    $("mode-bar").hidden = true;
+    renderItems();
+    updatePreview();
+  }
+
+  // ---------- ショップ縛り (shown only when turned on in the settings) ----------
+  function renderShopLock() {
+    const game = state.game;
+    const button = $("shop-lock");
+    button.hidden = !(game && game.showShopLock);
+    if (game) button.textContent = `ショップ縛り：${game.shopLocked ? "ON" : "OFF"}`;
+  }
+
+  function toggleShopLock() {
+    const game = state.game;
+    if (!game || !game.showShopLock) return;
+    game.shopLocked = !game.shopLocked;
+    renderShopLock();
+    updatePreview();
+  }
+
+  // ---------- the shop (run_shop) ----------
+  const SHOP_GUARD = 1000; // ms after opening before anything can be bought (a draw click may still be going)
+
+  function runShop() {
+    const game = state.game;
+    if (!game || game.shopLocked) return Promise.resolve();
+    return new Promise((resolve) => {
+      endScratch();
+      closeWildMenu();
+      audio.effect("shop_enter.mp3");
+      const offers = game.shopOffers();
+      state.clock.pause(performance.now()); // the main clock waits while shopping
+      state.shop = { offers, phase: "buy", item: null, resolve, readyAt: performance.now() + SHOP_GUARD,
+                     deadline: game.unlimitedTime ? null : performance.now() + C.SHOP_TIME_LIMIT * 1000 };
+      state.scene = "shop";
+      rememberFormula();
+      setFormula("");
+      hideStage();
+      $("log").textContent = "";
+      log(`ショップ（${C.SHOP_TIME_LIMIT}秒）`, "heading");
+      log("買えるのは1回に1つです。赤字はポイント不足です。");
+      $("shop-title").textContent = "ショップ";
+      showShopPanel(true);
+      renderShop();
+      renderItems();
+      setTimeout(() => state.shop && renderShop(), SHOP_GUARD + 20);
+    });
+  }
+
+  function showShopPanel(open) {
+    $("shop").hidden = !open;
+    $("controls").hidden = open;
+    $("formula").disabled = open || state.busy;
+    $("rack").classList.toggle("locked", open || state.busy);
+    for (const id of ["recall-button", "clear-button"]) if (open) $(id).disabled = true;
+  }
+
+  function renderShop() {
+    const game = state.game;
+    const shop = state.shop;
+    if (!game || !shop) return;
+    const ready = performance.now() >= shop.readyAt && shop.phase === "buy";
+    const box = $("shop-offers");
+    box.textContent = "";
+    box.classList.toggle("many", shop.offers.length > 6);
+    shop.offers.forEach((entry, index) => {
+      const price = game.priceOf(entry);
+      const listed = game.listPrice(entry);
+      const affordable = price <= game.points;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button offer";
+      const parts = [
+        ["offer-name", `${index + 1}. ${entry.name}`],
+        [`offer-price${affordable ? "" : " short"}`, price !== listed ? `${listed}P → ${price}P` : `${price}P`],
+        ["offer-desc", entry.description],
+      ];
+      const status = game.itemStatus(entry);
+      if (status) parts.push(["offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`]);
+      for (const [className, text] of parts) {
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = text;
+        button.append(span);
+      }
+      button.disabled = !(ready && affordable);
+      button.addEventListener("click", () => buyOffer(index));
+      box.append(button);
+    });
+    const leave = $("shop-leave");
+    leave.hidden = shop.phase === "wait";
+    leave.disabled = performance.now() < shop.readyAt;
+    leave.textContent = shop.phase === "exchange" ? "購入を諦める" : "購入を見送る";
+    $("shop-caption").textContent = shop.phase === "exchange"
+      ? "入れ替えるアイテムを右（スマホでは下）から選ぶ"
+      : shop.phase === "wait" ? "" : "買う品を選ぶ（1〜9のキーでも選べます）";
+  }
+
+  function buyOffer(index, replace = null) {
+    const game = state.game;
+    const shop = state.shop;
+    if (!game || !shop || performance.now() < shop.readyAt) return;
+    if (shop.phase === "buy") shop.item = shop.offers[index];
+    if (!shop.item) return;
+    let result;
+    try {
+      result = game.buy(shop.item, replace);
+    } catch (error) {
+      if (error instanceof C.InventoryFullError) {
+        const held = game.inventory.map((_, i) => `a${i + 1}:${game.itemLabel(i)}`).join(" / ") || "（空）";
+        log(`インベントリは最大${game.inventoryLimit}個です: ${held}`);
+        shop.phase = "exchange";
+        renderShop();
+        renderItems();
+        return;
+      }
+      if (!(error instanceof C.ItemError)) throw error;
+      audio.effect("error.mp3");
+      log(error.message, "bad");
+      return;
+    }
+    purchased(shop.item, result);
+  }
+
+  function chooseExchange(position) {
+    if (state.shop?.phase === "exchange") buyOffer(null, position);
+  }
+
+  function purchased(entry, result) {
+    const game = state.game;
+    const shop = state.shop;
+    audio.effect("shop_buy.mp3");
+    if (game.lastDiscount) {
+      const [listed, paid] = game.lastDiscount;
+      const left = game.vipUsesLeft();
+      log(`VIP会員証を使いました: ${listed}P → ${paid}P` + (left.length ? `（残り${left[0]}回）` : "（使い切りました）"));
+    }
+    if (result === null) {
+      log(`「${entry.name}」を入手しました！（${entry.description}）`, "good");
+    } else {
+      log(`「${entry.name}」を購入し、即時発動しました！（${entry.description}）`, "good");
+      for (const line of result.split("\n")) log(line);
+    }
+    shop.phase = "wait";
+    afterChange();
+    renderShop();
+    if (config.shop_purchase_wait === false) return closeShop();
+    shop.waitUntil = performance.now() + C.PURCHASE_MESSAGE_SECONDS * 1000;
+  }
+
+  function leaveShop() {
+    const shop = state.shop;
+    if (!shop || shop.phase === "wait" || performance.now() < shop.readyAt) return;
+    audio.effect("shop_no.mp3");
+    log(shop.phase === "exchange" ? "購入を諦めました。ポイントは消費されません。" : "ショップを退出しました。");
+    closeShop();
+  }
+
+  function shopTimedOut() {
+    const shop = state.shop;
+    audio.effect("shop_no.mp3");
+    log(shop.phase === "exchange" ? "ショップの制限時間が終了しました。ポイントを消費せず退出します。"
+      : "ショップの制限時間が終了しました。何も買わずに退出します。");
+    closeShop();
+  }
+
+  function closeShop() {
+    const shop = state.shop;
+    if (!shop) return;
+    state.shop = null;
+    state.scene = "play";
+    showShopPanel(false);
+    state.clock.resume(performance.now());
+    afterChange();
+    renderShopLock();
+    $("formula").focus();
+    shop.resolve();
+  }
+
+  // The clock line while the shop is open: the shop's own 20 seconds, then the 5-second wait.
+  function tickShop(now) {
+    const shop = state.shop;
+    const seconds = $("clock-seconds");
+    let remaining;
+    let limit;
+    if (shop.phase === "wait") {
+      remaining = Math.max(0, (shop.waitUntil - now) / 1000);
+      limit = C.PURCHASE_MESSAGE_SECONDS;
+      $("shop-caption").textContent = `残り ${state.game.points}P　${Math.ceil(remaining)}秒後にゲームへ戻ります`;
+      if (remaining <= 0) return closeShop();
+    } else if (shop.deadline === null) {
+      seconds.textContent = "∞";
+      return;
+    } else {
+      remaining = Math.max(0, (shop.deadline - now) / 1000);
+      limit = C.SHOP_TIME_LIMIT;
+      if (remaining <= 0) return shopTimedOut();
+    }
+    seconds.textContent = `${Math.ceil(remaining)} 秒`;
+    seconds.style.color = remaining <= 5 ? COLORS.DANGER : COLORS.GOLD;
+    $("clock-bar").style.width = `${Math.min(100, (remaining / limit) * 100)}%`;
   }
 
   // ---------- one loop for everything that moves (tick) ----------
@@ -721,9 +1218,13 @@
     const dt = Math.min(0.1, (now - (state.lastTick || now)) / 1000);
     state.lastTick = now;
     const game = state.game;
-    const playing = game && !game.gameOver && !$("play-screen").hidden;
+    // While the last-chance shop is open the stack is over its limit, but the game is not over yet.
+    const playing = game && (state.shop || !game.gameOver) && !$("play-screen").hidden;
     let target = 0;
-    if (playing) {
+    if (playing && state.shop) {
+      tickShop(now);
+      if (FX.dangerTint) target = C.dangerTarget({ stackLeft: game.limit - game.stack.length });
+    } else if (playing) {
       const remaining = showClock(now);
       if (FX.dangerTint) {
         target = C.dangerTarget({ stackLeft: game.limit - game.stack.length, remaining: state.busy ? null : remaining });
@@ -759,6 +1260,13 @@
     if (!game) return;
     game.over = reason;
     hideStage();
+    endScratch();
+    closeWildMenu();
+    if (state.shop) {
+      state.shop = null;
+      state.scene = "play";
+      showShopPanel(false);
+    }
     audio.music("gameover.mp3", { loop: false });
     const seconds = (performance.now() - state.started) / 1000;
     const record = C.makeRecord(game, reason, seconds);
@@ -825,6 +1333,39 @@
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
     $("give-up").addEventListener("click", () => state.game && !state.busy && endGame("give_up"));
     $("clear-button").addEventListener("click", clearFormula);
+    $("mode-confirm").addEventListener("click", finishScratch);
+    $("mode-cancel").addEventListener("click", endScratch);
+    $("shop-leave").addEventListener("click", leaveShop);
+    $("shop-lock").addEventListener("click", toggleShopLock);
+    $("shop-wait").checked = config.shop_purchase_wait !== false;
+    $("show-shop-lock").checked = config.show_shop_lock === true;
+    $("shop-wait").addEventListener("change", () => {
+      config.shop_purchase_wait = $("shop-wait").checked;
+      C.saveConfig(storage, config);
+    });
+    $("show-shop-lock").addEventListener("change", () => {
+      config.show_shop_lock = $("show-shop-lock").checked;
+      C.saveConfig(storage, config);
+    });
+    // In the shop, 1-9 buy and Enter / Esc leave. Esc also stops choosing for スクラッチ.
+    window.addEventListener("keydown", (event) => {
+      if (state.shop) {
+        if (/^[1-9]$/.test(event.key)) buyOffer(Number(event.key) - 1);
+        else if (event.key === "Enter" || event.key === "Escape") leaveShop();
+        else return;
+        event.preventDefault();
+      } else if (state.scratch && event.key === "Escape") {
+        endScratch();
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, { capture: true });
+    // A tap anywhere else closes the wild card menu.
+    document.addEventListener("pointerdown", (event) => {
+      if (!$("wild-menu").hidden && !$("wild-menu").contains(event.target) && !event.target.closest(".card.wild")) {
+        closeWildMenu();
+      }
+    });
     $("recall-button").addEventListener("click", recallFormula);
     const input = $("formula");
     if (window.matchMedia("(pointer: coarse)").matches) input.inputMode = "none";
@@ -871,4 +1412,9 @@
   }
 
   setUp();
+  // For the automatic browser checks only (index.html#test): lets them set up a game state.
+  if (location.hash === "#test") {
+    window.CreaTEN.testState = state;
+    window.CreaTEN.testRefresh = () => afterChange();
+  }
 })();

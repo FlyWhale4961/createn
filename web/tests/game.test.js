@@ -31,7 +31,8 @@ test("a draw adds one card; going past the stack limit ends the game", () => {
   assert.equal(game.score, 10);
   assert.equal(game.gameOver, false);
   game.draw();
-  assert.equal(game.over, "stack");
+  assert.equal(game.gameOver, true); // over the limit (the page may still open a last shop)
+  assert.equal(game.stackOver, true);
   assert.throws(() => game.draw());
 });
 

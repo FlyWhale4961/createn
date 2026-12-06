@@ -38,6 +38,8 @@
           <h2>設定</h2>
           <label class="slider">BGM <input id="bgm-volume" type="range" min="0" max="100" step="5"> <span id="bgm-value"></span></label>
           <label class="slider">効果音 <input id="se-volume" type="range" min="0" max="100" step="5"> <span id="se-value"></span></label>
+          <label class="check"><input id="shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
+          <label class="check"><input id="show-shop-lock" type="checkbox"> ショップ縛りボタンを表示する</label>
           <h2 class="space-top">セーブデータ</h2>
           <p class="note">記録はこのブラウザの中に保存されます。ブラウザのデータを消すと消えてしまうので、ときどき書き出しておくと安心です。</p>
           <div class="row">
@@ -85,14 +87,37 @@
               <span class="long">✕ 全解除</span><span class="short">✕</span></button>
           </div>
           <div id="hint" class="hint"></div>
-          <div class="controls">
+          <!-- スクラッチで消すカードを選んでいる間だけ出る -->
+          <div id="mode-bar" class="mode-bar" hidden>
+            <span id="mode-text"></span>
+            <button id="mode-confirm" class="button danger" type="button">選んだカードを消す</button>
+            <button id="mode-cancel" class="button mint" type="button">やめる</button>
+          </div>
+          <div id="controls" class="controls">
             <div id="keypad" class="keypad"></div>
             <div class="big-buttons">
               <button id="draw-button" class="button gold big" type="button">次をドロー</button>
-              <button id="give-up" class="button ghost" type="button">ギブアップ</button>
+              <div class="small-buttons">
+                <button id="give-up" class="button ghost" type="button">ギブアップ</button>
+                <button id="shop-lock" class="button ghost" type="button" hidden>ショップ縛り：OFF</button>
+              </div>
+            </div>
+          </div>
+          <!-- ショップ：開いている間、キーとドローボタンの場所に並ぶ -->
+          <div id="shop" class="shop" hidden>
+            <div class="shop-head">
+              <strong id="shop-title">ショップ</strong>
+              <span id="shop-caption" class="shop-caption"></span>
+            </div>
+            <div id="shop-offers" class="shop-offers"></div>
+            <div class="shop-actions">
+              <button id="shop-leave" class="button gold" type="button">購入を見送る</button>
             </div>
           </div>
         </div>
+
+        <!-- 持っているアイテム（デスクトップ版の右下） -->
+        <div id="items" class="items-area"></div>
 
         <div class="log-area paper-part">
           <div id="log" class="log"></div>
@@ -104,6 +129,8 @@
           </div>
         </div>
       </div>
+      <!-- ワイルドカードをクリックしたとき、何として使うかを選ぶ -->
+      <div id="wild-menu" class="wild-menu" hidden></div>
     </section>
 
     <!-- リザルト -->
@@ -125,6 +152,7 @@
 
   <script src="js/fraction.js"></script>
   <script src="js/expression.js"></script>
+  <script src="js/solver.js"></script>
   <script src="js/game.js"></script>
   <script src="js/save.js"></script>
   <script src="js/audio.js"></script>
