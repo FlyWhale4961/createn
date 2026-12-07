@@ -297,10 +297,125 @@
     }
   }
 
+  // One key in the formula field. Returns true when the page used it (the browser then does nothing).
+  // Editing keys work as in any text field; selections made with the mouse or Shift work too.
+  function formulaKey(event) {
+    const input = $("formula");
+    const key = event.key;
+    if (fieldKey(key)) return true;
+    if (state.busy || input.disabled || !state.game) return false;
+    const start = input.selectionStart;
+    const end = input.selectionEnd;
+    const length = input.value.length;
+    if (event.ctrlKey || event.metaKey) {
+      const lower = key.toLowerCase();
+      if (lower === "x" && start !== end) { // cut (copying a selection works by itself)
+        navigator.clipboard?.writeText(input.value.slice(start, end)).catch(() => {});
+        editFormula("", start, end);
+        return true;
+      }
+      return false; // select all, copy and paste are the browser's
+    }
+    if (key === "Backspace" || key === "Delete") {
+      if (start !== end) editFormula("", start, end);
+      else if (key === "Backspace" && start > 0) editFormula("", start - 1, start);
+      else if (key === "Delete" && start < length) editFormula("", start, start + 1);
+      return true;
+    }
+    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) {
+      const caret = caretOf(input);
+      const step = { ArrowLeft: caret - 1, ArrowRight: caret + 1, Home: 0, End: length }[key];
+      const to = Math.max(0, Math.min(length, step));
+      if (event.shiftKey) { // grow or shrink the selection from its fixed end
+        const anchor = input.selectionDirection === "backward" ? end : start;
+        input.setSelectionRange(Math.min(anchor, to), Math.max(anchor, to), to < anchor ? "backward" : "forward");
+      } else if (start !== end && (key === "ArrowLeft" || key === "ArrowRight")) {
+        const edge = key === "ArrowLeft" ? start : end; // an arrow first collapses a selection
+        input.setSelectionRange(edge, edge);
+      } else {
+        input.setSelectionRange(to, to);
+      }
+      showCaret();
+      return true;
+    }
+    if (key.length === 1) {
+      typeIntoFormula(toHalfWidth(key));
+      return true;
+    }
+    return false;
+  }
+
+  // Where the caret is: the moving end of a selection.
+  function caretOf(input) {
+    return input.selectionDirection === "backward" ? input.selectionStart : input.selectionEnd;
+  }
+
+  function typeIntoFormula(text) {
+    const input = $("formula");
+    editFormula(text, input.selectionStart, input.selectionEnd);
+  }
+
+  function editFormula(text, start, end) {
+    const input = $("formula");
+    input.setRangeText(text, start, end, "end");
+    syncPicks();
+    updatePreview();
+    showCaret();
+  }
+
+  // A read-only field shows no caret of its own, so the page draws one (the formula is in a
+  // fixed-width font, so the place of each character is known).
+  let measure = null;
+  function showCaret() {
+    const input = $("formula");
+    const caret = $("caret");
+    if (!caret) return;
+    const visible = document.activeElement === input && !input.disabled && input.selectionStart === input.selectionEnd;
+    caret.hidden = !visible;
+    if (!visible) return;
+    measure = measure || document.createElement("canvas").getContext("2d");
+    const style = getComputedStyle(input);
+    measure.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const before = input.value.slice(0, input.selectionStart);
+    const x = input.offsetLeft + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+      + measure.measureText(before).width - input.scrollLeft;
+    caret.style.left = `${Math.round(x)}px`;
+    caret.style.top = `${input.offsetTop + (input.offsetHeight - caret.offsetHeight) / 2}px`;
+    caret.style.animation = "none"; // restart the blink, so the caret is on right after a move
+    void caret.offsetWidth;
+    caret.style.animation = "";
+  }
+
+  // Enter, Esc and ↑ in the formula field. Returns true when the key was used.
+  function fieldKey(key) {
+    const input = $("formula");
+    if (key === "Enter") {
+      submitFormula();
+      return true;
+    }
+    if (key === "Escape") {
+      clearFormula();
+      return true;
+    }
+    if (key === "ArrowUp" && !input.value) {
+      recallFormula();
+      return true;
+    }
+    return false;
+  }
+
+  // Full-width letters and symbols (and ー, ×, ÷, −, ’) as the game's own symbols, one for one.
+  function toHalfWidth(text) {
+    const special = { "ー": "-", "−": "-", "‐": "-", "×": "*", "÷": "/", "’": "'", "′": "'", "　": " ", "√": "r" };
+    return text.replace(/[\uFF01-\uFF5Eー−‐×÷’′　√]/g, (char) =>
+      special[char] ?? String.fromCharCode(char.charCodeAt(0) - 0xFEE0));
+  }
+
   function setFormula(text, picks = new Map()) {
     $("formula").value = text;
     state.picks = picks;
     state.lastText = text;
+    showCaret();
   }
 
   // Keep the formula and which cards made it, so ↶ 復元 can bring both back (remember_attempt).
@@ -347,6 +462,7 @@
     const input = $("formula");
     input.setRangeText(text, input.selectionStart, input.selectionEnd, "end");
     input.focus();
+    showCaret();
   }
 
   function isWild(symbol) {
@@ -463,6 +579,7 @@
     // The helpers light up only when they would do something (update_confirm).
     $("clear-button").disabled = state.busy || !text;
     $("recall-button").disabled = state.busy || !state.recall || text === state.recall.text;
+    showCaret();
     const drawButton = $("draw-button");
     drawButton.textContent = typed ? "決定 ↵" : "次をドロー";
     drawButton.classList.toggle("confirm-button", typed);
@@ -518,40 +635,65 @@
   }
 
   // The combo badge under the points (draw_combo).
+  // The badges under the points (draw_combo): the combo, and ポイント増幅器 when it is working.
+  // They stay on one line. When they do not fit, they get shorter words step by step, the combo
+  // badge first but its words last of all (they say what to do next), as in the window version.
+  const BADGE_PLANS = [["full", "full"], ["compact", "full"], ["compact", "compact"],
+    ["compact", "tiny"], ["compact", "gauge"], ["gauge", "gauge"]];
+
   function renderCombo() {
     const game = state.game;
     const box = $("combo");
     box.textContent = "";
     if (!game) return;
-    const badge = C.comboBadge({ combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow,
+    const badges = [];
+    const combo = C.comboBadge({ combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow,
                                  double: game.doubleMakesRemaining });
-    if (badge) box.append(badgePill(badge));
-    // ポイント増幅器: how many more 10s are doubled, as a five-step gauge.
-    const double = game.doubleMakesRemaining;
-    if (double > 0) {
-      box.append(badgePill({ head: "ポイント×2", note: `あと${double}回`, compactHead: "2倍", compactNote: `あと${double}回`,
-                             steps: 5, lit: Math.min(double, 5), last: false, amplifier: true }));
+    if (combo) {
+      badges.push({ kind: "combo-badge", last: combo.last, steps: combo.steps, lit: combo.lit, big: true,
+                    words: { full: [combo.head, combo.note], compact: [combo.compactHead, combo.compactNote],
+                             tiny: [combo.compactHead, combo.compactNote] } });
     }
+    const double = game.doubleMakesRemaining;
+    if (double > 0) { // how many more 10s are doubled, as a five-step gauge emptied by each 10
+      badges.push({ kind: "amplifier", last: false, steps: 5, lit: Math.min(double, 5), big: false,
+                    words: { full: ["ポイント×2", `あと${double}回`], compact: ["2倍", `あと${double}回`], tiny: ["2倍", ""] } });
+    }
+    if (!badges.length) return;
+    for (const plan of BADGE_PLANS) {
+      box.textContent = "";
+      badges.forEach((badge, index) => box.append(badgePill(badge, plan[index])));
+      if (badgesWidth(box) <= box.clientWidth + 1) return;
+    }
+    box.textContent = "";
+    box.append(badgePill(badges[0], "gauge")); // at the very least the first gauge
   }
 
-  function badgePill(badge) {
+  // The width the badges need side by side (measured, since a right-aligned row hides its overflow).
+  function badgesWidth(box) {
+    const pills = [...box.children];
+    const gap = parseFloat(getComputedStyle(box).columnGap) || 0;
+    return pills.reduce((sum, pill) => sum + pill.getBoundingClientRect().width, 0) + gap * (pills.length - 1);
+  }
+
+  function badgePill(badge, level) {
     const pill = document.createElement("div");
-    pill.className = `badge-pill${badge.last ? " last" : ""}${badge.amplifier ? " amplifier" : ""}`;
-    // Narrow screens show the shorter words (the "compact" badge of the window version).
-    const words = (full, compact, className) => {
-      const span = document.createElement("span");
-      span.className = className;
-      for (const [text, size] of [[full, "full"], [compact, "compact"]]) {
-        const part = document.createElement("span");
-        part.className = size;
-        part.textContent = text;
-        span.append(part);
+    pill.className = `badge-pill ${badge.kind}${badge.last ? " last" : ""}`;
+    if (level !== "gauge") {
+      const [head, note] = badge.words[level];
+      const headSpan = document.createElement("span");
+      headSpan.className = "badge-head";
+      headSpan.textContent = head;
+      pill.append(headSpan);
+      if (note) {
+        const noteSpan = document.createElement("span");
+        noteSpan.className = "badge-note";
+        noteSpan.textContent = note;
+        pill.append(noteSpan);
       }
-      return span;
-    };
-    pill.append(words(badge.head, badge.compactHead, "badge-head"), words(badge.note, badge.compactNote, "badge-note"));
+    }
     const gauge = document.createElement("span");
-    gauge.className = "gauge";
+    gauge.className = `gauge${badge.big ? " big" : ""}`;
     for (let step = 0; step < badge.steps; step++) {
       const square = document.createElement("i");
       if (step < badge.lit) square.className = badge.last && step === badge.lit - 1 ? "lit blink" : "lit";
@@ -848,15 +990,17 @@
   }
 
   // ---------- items ----------
+  // The rules give the Python version's messages (so the two can be compared). A few are worded
+  // for the terminal; the page shows them without the parts the screen already shows.
+  function forScreen(text) {
+    return text.replace(/^(現在と今後のスタックを解き放ちました): .*$/m, "$1。");
+  }
   function renderItems() {
     const game = state.game;
-    const box = $("items");
+    const box = $("item-slots");
     box.textContent = "";
     if (!game) return;
-    const head = document.createElement("div");
-    head.className = "items-head";
-    head.textContent = `アイテム（${game.inventory.length}/${game.inventoryLimit}）`;
-    box.append(head);
+    $("items-title").textContent = `アイテム（${game.inventory.length}/${game.inventoryLimit}）`;
     const exchanging = state.shop?.phase === "exchange";
     for (let i = 0; i < game.inventoryLimit; i++) {
       const held = game.inventory[i];
@@ -952,7 +1096,7 @@
       result = "光っているカードで10が作れます。"; // the cards themselves show which ones
     }
     hideStage();
-    for (const [index, line] of result.split("\n").filter(Boolean).entries()) {
+    for (const [index, line] of forScreen(result).split("\n").filter(Boolean).entries()) {
       log(index ? line : `アイテム発動: ${line}`, "item-line");
     }
     afterChange(source || $("items"));
@@ -1060,7 +1204,17 @@
   }
 
   function showShopPanel(open) {
+    // The shop takes the place of the hint line and the keys, at exactly their height,
+    // so the page below it does not move while shopping.
+    if (open && !$("controls").hidden) {
+      const top = $("formula-row-end").getBoundingClientRect().bottom;
+      const bottom = $("controls").getBoundingClientRect().bottom;
+      $("shop").style.height = `${Math.round(bottom - top)}px`;
+    }
+    $("hint").hidden = open;
     $("shop").hidden = !open;
+    $("give-up").disabled = open || state.busy; // as in the window version, not while shopping
+    $("shop-lock").disabled = open;
     $("controls").hidden = open;
     $("formula").disabled = open || state.busy;
     $("rack").classList.toggle("locked", open || state.busy);
@@ -1082,19 +1236,21 @@
       const button = document.createElement("button");
       button.type = "button";
       button.className = "button offer";
-      const parts = [
-        ["offer-name", `${index + 1}. ${entry.name}`],
-        [`offer-price${affordable ? "" : " short"}`, price !== listed ? `${listed}P → ${price}P` : `${price}P`],
-        ["offer-desc", entry.description],
-      ];
+      const span = (className, text) => {
+        const element = document.createElement("span");
+        element.className = className;
+        element.textContent = text;
+        return element;
+      };
+      // Name and price share the first line, so two rows of offers fit without scrolling.
+      const top = document.createElement("span");
+      top.className = "offer-top";
+      top.append(span("offer-name", `${index + 1}. ${entry.name}`),
+                 span(`offer-price${affordable ? "" : " short"}`, price !== listed ? `${listed}→${price}P` : `${price}P`));
+      button.append(top, span("offer-desc", entry.description));
       const status = game.itemStatus(entry);
-      if (status) parts.push(["offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`]);
-      for (const [className, text] of parts) {
-        const span = document.createElement("span");
-        span.className = className;
-        span.textContent = text;
-        button.append(span);
-      }
+      if (status) button.append(span("offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`));
+      button.title = `${entry.name}（${price}P）\n${entry.description}`;
       button.disabled = !(ready && affordable);
       button.addEventListener("click", () => buyOffer(index));
       box.append(button);
@@ -1103,9 +1259,14 @@
     leave.hidden = shop.phase === "wait";
     leave.disabled = performance.now() < shop.readyAt;
     leave.textContent = shop.phase === "exchange" ? "購入を諦める" : "購入を見送る";
+    document.querySelector(".shop-head").classList.toggle("exchange", shop.phase === "exchange");
     $("shop-caption").textContent = shop.phase === "exchange"
       ? "入れ替えるアイテムを右（スマホでは下）から選ぶ"
       : shop.phase === "wait" ? "" : "買う品を選ぶ（1〜9のキーでも選べます）";
+    if (shop.phase === "buy" && !shop.scrolled) {
+      shop.scrolled = true;
+      box.scrollTop = 0; // a new shop starts at the top of its list
+    }
   }
 
   function buyOffer(index, replace = null) {
@@ -1151,7 +1312,7 @@
       log(`「${entry.name}」を入手しました！（${entry.description}）`, "good");
     } else {
       log(`「${entry.name}」を購入し、即時発動しました！（${entry.description}）`, "good");
-      for (const line of result.split("\n")) log(line);
+      for (const line of forScreen(result).split("\n")) log(line);
     }
     shop.phase = "wait";
     afterChange();
@@ -1331,7 +1492,7 @@
       event.target.value = "";
     });
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
-    $("give-up").addEventListener("click", () => state.game && !state.busy && endGame("give_up"));
+    $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop && endGame("give_up"));
     $("clear-button").addEventListener("click", clearFormula);
     $("mode-confirm").addEventListener("click", finishScratch);
     $("mode-cancel").addEventListener("click", endScratch);
@@ -1368,27 +1529,46 @@
     });
     $("recall-button").addEventListener("click", recallFormula);
     const input = $("formula");
-    if (window.matchMedia("(pointer: coarse)").matches) input.inputMode = "none";
-    input.addEventListener("input", () => {
-      syncPicks();
-      updatePreview();
-    });
+    // The field is read-only to the browser: the page types into it itself, from the keys pressed
+    // (as typing games do). A read-only field never starts the Japanese input, so the keys give the
+    // same half-width symbols whether that input is on or off, and phones show no keyboard over the game.
+    input.readOnly = true;
     input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter") {
-        event.preventDefault();
-        submitFormula();
-      } else if (event.key === "Escape") {
-        clearFormula();
-      } else if (event.key === "ArrowUp" && !input.value) {
-        event.preventDefault();
-        recallFormula();
-      }
+      if (event.isComposing || event.keyCode === 229) return;
+      if (formulaKey(event)) event.preventDefault();
+    });
+    for (const type of ["focus", "blur", "select", "keyup", "mouseup", "touchend"]) input.addEventListener(type, showCaret);
+    document.addEventListener("selectionchange", showCaret);
+    // Pasting still works (full-width symbols are turned into the game's own).
+    window.addEventListener("paste", (event) => {
+      if (document.activeElement !== input || input.disabled || state.busy) return;
+      const text = toHalfWidth(event.clipboardData.getData("text")).replace(/[\r\n]/g, "");
+      event.preventDefault();
+      if (text) typeIntoFormula(text);
+    });
+    // Keys pressed while something else has the focus (after clicking a button, say) still reach the
+    // formula. Enter never presses a button by accident.
+    window.addEventListener("keydown", (event) => {
+      if (!state.game || state.shop || $("play-screen").hidden || document.activeElement === input) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      if (event.key === "Enter" || event.key === " ") event.preventDefault();
+      if (state.busy || input.disabled) return;
+      input.focus();
+      if (formulaKey(event)) event.preventDefault();
+    });
+    // Clicking or tapping a button never takes the focus away from the formula.
+    $("play-screen").addEventListener("mousedown", (event) => {
+      if (event.target.closest("button")) event.preventDefault();
     });
     $("again").addEventListener("click", () => startGame(state.lastDifficulty || profile.last_difficulty));
     $("to-title").addEventListener("click", () => {
       audio.stopMusic();
       renderTitle();
       show("title-screen");
+    });
+    // The badges get shorter or longer words with the space they have.
+    window.addEventListener("resize", () => {
+      if (state.game) renderCombo();
     });
     // Turning a phone or resizing the window can change the card size (see renderStack).
     window.matchMedia("(max-width: 600px)").addEventListener("change", () => {

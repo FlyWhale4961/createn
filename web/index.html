@@ -61,6 +61,10 @@
             <span id="clock-seconds" class="clock-seconds">0 秒</span>
             <div id="clock-track" class="clock-track"><div id="clock-bar" class="clock-bar"></div></div>
           </div>
+          <!-- 押し間違えないよう、決定・ドローから離れた右上に置く（デスクトップ版の「操作」の列にあたる） -->
+          <div class="head-actions">
+            <button id="give-up" class="button ghost small" type="button">ギブアップ</button>
+          </div>
         </div>
 
         <div class="score paper-part">
@@ -79,13 +83,15 @@
           <div id="rack" class="rack"></div>
           <div class="formula-row">
             <input id="formula" class="formula" type="text" autocomplete="off" spellcheck="false"
-                   placeholder="式を入力" aria-label="式">
+                   placeholder="式を入力" aria-label="式" readonly>
+            <span id="caret" class="caret" aria-hidden="true" hidden></span>
             <!-- 消した式（間違えた式も）を戻す／式をすべて消す。デスクトップ版の「↶ 復元」「✕ 全解除」 -->
             <button id="recall-button" class="button mint helper" type="button" title="消した式を戻す（↑）">
               <span class="long">↶ 復元</span><span class="short">↶</span></button>
             <button id="clear-button" class="button mint helper" type="button" title="式をすべて消す（Esc）">
               <span class="long">✕ 全解除</span><span class="short">✕</span></button>
           </div>
+          <div id="formula-row-end"></div>
           <div id="hint" class="hint"></div>
           <!-- スクラッチで消すカードを選んでいる間だけ出る -->
           <div id="mode-bar" class="mode-bar" hidden>
@@ -97,27 +103,29 @@
             <div id="keypad" class="keypad"></div>
             <div class="big-buttons">
               <button id="draw-button" class="button gold big" type="button">次をドロー</button>
-              <div class="small-buttons">
-                <button id="give-up" class="button ghost" type="button">ギブアップ</button>
-                <button id="shop-lock" class="button ghost" type="button" hidden>ショップ縛り：OFF</button>
-              </div>
             </div>
           </div>
           <!-- ショップ：開いている間、キーとドローボタンの場所に並ぶ -->
           <div id="shop" class="shop" hidden>
+            <!-- 見出しと「購入を見送る」は固定。商品が多いときは商品の欄だけがスクロールする -->
             <div class="shop-head">
               <strong id="shop-title">ショップ</strong>
               <span id="shop-caption" class="shop-caption"></span>
-            </div>
-            <div id="shop-offers" class="shop-offers"></div>
-            <div class="shop-actions">
               <button id="shop-leave" class="button gold" type="button">購入を見送る</button>
             </div>
+            <div id="shop-offers" class="shop-offers"></div>
           </div>
         </div>
 
         <!-- 持っているアイテム（デスクトップ版の右下） -->
-        <div id="items" class="items-area"></div>
+        <div id="items" class="items-area">
+          <div class="items-head">
+            <span id="items-title"></span>
+            <!-- 設定で表示にしたときだけ出る -->
+            <button id="shop-lock" class="button ghost small" type="button" hidden>ショップ縛り：OFF</button>
+          </div>
+          <div id="item-slots" class="item-slots"></div>
+        </div>
 
         <div class="log-area paper-part">
           <div id="log" class="log"></div>

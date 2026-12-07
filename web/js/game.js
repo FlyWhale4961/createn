@@ -74,7 +74,8 @@
     item("safety_net", "セーフティーネット", 7, "パッシブ：スタックが上限を超えてゲームオーバーになるとき1回だけ発動し、スタックをすべて消去"),
     item("vip_card", "VIP会員証", 5, `パッシブ：持っている間、買い物が半額（切り捨て）。${VIP_USES}回使うとなくなる。`
       + "0Pの品と解き放たれた○○には使われない"),
-    item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去。ターミナルでは a1 3 5 のようにスタックの番号を付ける"),
+    // The Python version adds how to name the cards in the terminal; the page has no terminal.
+    item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去"),
     item("combo_charm", "コンボのお守り", 3, "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
   ]);
   const ITEM_BY_KEY = Object.fromEntries(SHOP_CATALOG.map((entry) => [entry.key, entry]));

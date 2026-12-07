@@ -12,6 +12,7 @@
   --muted: #4d5f66;
   --idle: #34494f;
   --idle-text: #6f8389;
+  --slot-line: #7d949a;
   --wine: #5a1c2a;
   --font: "Noto Sans JP", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", sans-serif;
   --mono: Consolas, "SFMono-Regular", Menlo, "Courier New", monospace;
@@ -93,6 +94,8 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   grid-template-rows: auto 1fr auto;
   column-gap: 18px;
 }
+/* Nothing in a column may widen it (long badges shorten instead). */
+.play-layout > * { min-width: 0; }
 .play-head { grid-area: head; display: flex; align-items: center; gap: 16px; padding-bottom: 10px; }
 .game-title { font: 700 1.9rem var(--mono); color: var(--gold); }
 .clock { display: flex; align-items: center; gap: 12px; flex: 1; }
@@ -111,14 +114,18 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
             display: flex; flex-direction: column; min-height: 260px; }
 
 /* The combo badge (draw_combo): words and a gauge; its last step blinks red before the combo ends. */
-.combo { min-height: 46px; display: flex; align-items: center; }
-.badge-pill { display: inline-flex; align-items: center; gap: 12px; padding: 6px 12px 6px 14px; border-radius: 14px;
+.combo { min-height: 46px; display: flex; align-items: center; gap: 12px; overflow: hidden; }
+.badge-pill { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: 12px; padding: 6px 12px 6px 14px; border-radius: 14px;
               background: color-mix(in srgb, var(--mint), var(--paper) 35%); border: 2px solid color-mix(in srgb, var(--mint), var(--ink) 30%); }
 .badge-pill.last { background: #ffe1da; border-color: var(--danger); color: #9a2a2a; }
 .badge-head { font-weight: 700; }
-.badge-pill .compact { display: none; }
-.gauge { display: inline-flex; gap: 6px; }
-.gauge i { width: 20px; height: 16px; border: 2px solid currentColor; border-radius: 2px; }
+/* ポイント増幅器 is gold, as in the window version. */
+.badge-pill.amplifier { background: color-mix(in srgb, var(--gold), var(--paper) 45%); border-color: color-mix(in srgb, var(--gold), var(--ink) 35%); }
+/* The combo's gauge stays large however many charms add steps; the amplifier's is smaller. */
+.gauge { display: inline-flex; gap: 4px; }
+.gauge i { width: 13px; height: 16px; border: 2px solid currentColor; border-radius: 2px; }
+.gauge.big { gap: 6px; }
+.gauge.big i { width: 20px; }
 .gauge i.lit { background: currentColor; }
 .gauge i.blink { animation: blink 0.7s steps(1) infinite; }
 @keyframes blink { 50% { background: transparent; } }
@@ -160,7 +167,7 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .card.matched { outline: 4px solid var(--pick); outline-offset: -4px; }
 /* A card on its way in (it is flying from the deck), or one that has flown into the formula. */
 .card.arriving { visibility: hidden; }
-.card.gone { background: transparent !important; border: 1px dashed var(--ink-line); box-shadow: none; color: transparent; outline: none; transform: none; }
+.card.gone { background: transparent !important; border: 2px dashed var(--slot-line); box-shadow: none; color: transparent; outline: none; transform: none; }
 .card.gone .corner { display: none !important; }
 .card.flying { transform: none; }
 .rack.locked .card { cursor: default; }
@@ -172,10 +179,16 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   0%, 100% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold), transparent 45%), 0 4px 0 rgba(0, 0, 0, 0.35); }
   50% { box-shadow: 0 0 0 5px #ffe6a8, 0 4px 0 rgba(0, 0, 0, 0.35); }
 }
-.card.empty { background: transparent; border: 1px dashed var(--ink-line); box-shadow: none; cursor: default; }
+/* Free places in the stack: a dashed frame that stands out from the background (even when it turns wine red). */
+.card.empty { background: rgba(246, 243, 232, 0.04); border: 2px dashed var(--slot-line); box-shadow: none; cursor: default; }
 .card.empty:hover { transform: none; }
 
-.formula-row { display: flex; gap: 6px; margin-top: 16px; }
+.formula-row { position: relative; display: flex; gap: 6px; margin-top: 16px; }
+.formula[readonly] { cursor: text; }
+/* The page's own caret (the field is read-only to the browser; see showCaret). */
+.caret { position: absolute; width: 2px; height: 1.6rem; background: var(--ink); pointer-events: none;
+         animation: caret-blink 1.06s steps(1) infinite; }
+@keyframes caret-blink { 50% { opacity: 0; } }
 .formula {
   flex: 1;
   min-width: 0;
@@ -198,12 +211,13 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .keypad .button { font-family: var(--mono); font-size: 1.15rem; padding: 7px 0; }
 .keypad .button.digit { background: var(--paper); }
 .keypad .button.wide { grid-column: span 2; }
-.big-buttons { display: grid; grid-template-rows: 1fr auto; gap: 8px; }
+.big-buttons { display: grid; grid-template-rows: 1fr; }
 .big-buttons .big { font-size: 1.5rem; }
 .button.big.danger-button:not(:disabled) { background: var(--danger); }
 .button.big.confirm-button:not(:disabled) { background: var(--mint); }
-.small-buttons { display: flex; gap: 6px; }
-.small-buttons .button { flex: 1; }
+/* ギブアップ sits at the top right, away from Enter and the draw button. */
+.head-actions { display: flex; gap: 6px; flex: none; }
+.button.small { padding: 5px 12px; font-size: 0.9rem; }
 .button.danger { background: var(--danger); }
 .check { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 0.95rem; }
 
@@ -212,8 +226,10 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .mode-bar span { flex: 1 1 100%; }
 
 /* Items held (the window version's bottom right). Passive ones are beige and cannot be used. */
-.items-area { grid-area: items; margin-top: 10px; display: grid; gap: 5px; align-content: start; }
-.items-head { color: var(--paper-dim); font-size: 0.9rem; }
+.items-area { grid-area: items; margin-top: 10px; }
+.items-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px;
+              color: var(--paper-dim); font-size: 0.9rem; margin-bottom: 4px; }
+.item-slots { display: grid; gap: 5px; align-content: start; }
 .button.item-slot { background: var(--paper); text-align: left; padding: 6px 12px; display: grid; gap: 1px; }
 .item-slot .item-name { font-size: 1.05rem; }
 .item-slot .item-desc { font-size: 0.78rem; font-weight: 400; color: var(--muted); line-height: 1.35;
@@ -226,22 +242,27 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .button.item-slot:disabled .item-desc { color: inherit; opacity: 0.8; }
 
 /* The shop: offers where the keys and the draw button were. */
-.shop { margin-top: 4px; }
-.shop-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 8px; }
-.shop-head strong { font-size: 1.3rem; color: var(--gold); }
-.shop-caption { color: var(--mint); }
-.shop-offers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+/* The shop takes exactly the place of the keys (its height is set when it opens), so nothing below moves;
+   the header and 購入を見送る stay put and only the offers scroll. */
+.shop { display: flex; flex-direction: column; min-height: 200px; }
+.shop-head { display: flex; align-items: center; gap: 6px 12px; margin-bottom: 6px; }
+.shop-head #shop-leave { margin-left: auto; padding: 6px 14px; white-space: nowrap; }
+.shop-head strong { font-size: 1.3rem; color: var(--gold); white-space: nowrap; }
+.shop-caption { color: var(--mint); font-size: 0.9rem; }
+.shop-offers { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+               grid-auto-rows: max-content; gap: 6px; align-content: start; padding-right: 2px; overscroll-behavior: contain; }
 .shop-offers.many { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.button.offer { background: var(--paper); text-align: left; font-weight: 400; padding: 8px 10px;
-                display: flex; flex-direction: column; gap: 3px; min-height: 120px; }
-.offer .offer-name { font-weight: 700; font-size: 1rem; }
-.offer .offer-price { font-weight: 700; color: #a86a00; }
+.button.offer { background: var(--paper); text-align: left; font-weight: 400; padding: 7px 9px;
+                display: flex; flex-direction: column; gap: 2px; }
+.offer .offer-top { display: flex; align-items: baseline; gap: 6px; }
+.offer .offer-name { font-weight: 700; font-size: 0.95rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.offer .offer-price { font-weight: 700; color: #a86a00; white-space: nowrap; }
 .offer .offer-price.short { color: #b3261e; }
-.offer .offer-desc { font-size: 0.8rem; line-height: 1.4; color: var(--muted); }
+.offer .offer-desc { font-size: 0.78rem; line-height: 1.35; color: var(--muted);
+                     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-height: 2.75em; }
 .offer .offer-status { font-size: 0.8rem; color: #2f8a6c; font-weight: 700; }
 .button.offer:disabled { background: color-mix(in srgb, var(--paper), var(--ink) 25%); color: var(--ink); }
 .button.offer:disabled .offer-desc { color: var(--muted); }
-.shop-actions { margin-top: 8px; display: flex; gap: 8px; }
 
 /* Which symbol a wild card stands for. */
 .wild-menu { position: fixed; z-index: 70; background: var(--ink-soft); border: 1px solid var(--mint); border-radius: 8px;
@@ -283,12 +304,11 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 /* Narrow screens (phones, small tablets): one column. Points on top, then the board, then the messages.
    The stage moves to the top of the screen, over the clock and cards, and steps aside when done. */
 @media (max-width: 900px) {
-  .play-layout { grid-template-columns: 1fr; grid-template-areas: "head" "score" "board" "items" "log"; }
-  .items-area { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
-  .items-head { grid-column: 1 / -1; }
+  .play-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "score" "board" "items" "log"; }
+  .item-slots { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
   .score { border-radius: 8px; min-height: 0; padding: 6px 14px; display: flex; align-items: center;
            justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-  .combo { min-height: 0; }
+  .combo { min-height: 0; flex: 1; min-width: 0; justify-content: flex-end; }
   .log-area { border-radius: 8px; margin-top: 14px; min-height: 0; }
   .stage { position: fixed; inset: auto 8px auto 8px; top: 8px; min-height: 190px; z-index: 40; border-radius: 10px;
            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
@@ -301,6 +321,8 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   #app { padding: 10px 10px 20px; }
   .rack { gap: 4px; }
   .game-title { display: none; }
+  .play-head { gap: 10px; }
+  .button.small { padding: 4px 8px; font-size: 0.8rem; }
   .button.helper { padding: 0 12px; font-size: 1.1rem; }
   .button.helper .long { display: none; }
   .button.helper .short { display: inline; }
@@ -309,11 +331,17 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .clock-seconds { font-size: 1.5rem; min-width: 3.6em; }
   .points-value { font-size: 1.7rem; }
   .badge-pill { gap: 8px; padding: 4px 10px; }
-  .badge-pill .full { display: none; }
-  .badge-pill .compact { display: inline; }
-  .gauge i { width: 14px; height: 12px; }
+  /* On a phone the badges get their own line under the points (and none when there is nothing to show). */
+  .score { flex-wrap: wrap; row-gap: 4px; }
+  .combo { flex: 1 1 100%; justify-content: flex-start; gap: 8px; }
+  .combo:empty { display: none; }
+  .gauge i { height: 12px; width: 10px; }
+  .gauge.big i { width: 14px; }
   .shop-offers, .shop-offers.many { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .button.offer { min-height: 0; }
+  .offer .offer-name { white-space: normal; }
+  .shop-caption { display: none; } /* the number keys are for keyboards */
+  .shop-head.exchange .shop-caption { display: inline; }
   .formula { font-size: 1.3rem; }
   .log { max-height: 180px; }
 }
