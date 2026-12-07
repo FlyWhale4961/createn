@@ -278,11 +278,12 @@
     // ---------- making 10 ----------
     // Throws ExpressionError; a fatal one ends the game (the page sets over = "zero").
     // prefer: ids of the cards the player clicked (see matchCards).
-    submit(formula, prefer = null) {
+    // requireAll: every card must be used (一問一答).
+    submit(formula, prefer = null, { requireAll = false } = {}) {
       this.lastAwards = [];
       let checked;
       try {
-        checked = checkFormula(this.stack, formula, { prefer });
+        checked = checkFormula(this.stack, formula, { prefer, requireAll });
       } catch (error) {
         if (error instanceof ExpressionError && error.kind === "zero") this.notify("divided_by_zero", error);
         if (error instanceof ExpressionError && error.fatal) this.over = "zero";

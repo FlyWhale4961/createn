@@ -1307,7 +1307,7 @@ class Board:
         tags = {"section": "rec_section", "line": "body", "formula": "rec_formula", "note": "small"}
         for kind, text in game.statistics_lines(summary):
             self.write(text + "\n", tags[kind])
-        self.write("自己ベスト（裏コマンドなし）\n", "rec_section")
+        self.write("自己ベスト\n", "rec_section")
         for d in game.DIFFICULTIES:
             best = bests.get(d.key)
             if best:

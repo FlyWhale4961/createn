@@ -2248,7 +2248,7 @@ class TerminalPresenter:
         bests, history = summary["bests"], summary["history"]
         for kind, text in statistics_lines(summary):
             print(f"\n──────── {text} ────────" if kind == "section" else ("  " + text if kind != "line" else text))
-        print("\n──────── 自己ベスト（裏コマンドなし） ────────")
+        print("\n──────── 自己ベスト ────────")
         for difficulty in DIFFICULTIES:
             best = bests.get(difficulty.key)
             if best:
@@ -2424,7 +2424,7 @@ def statistics_lines(summary: dict) -> list[tuple[str, str]]:
                           f"獲得ポイント 合計{stats['points']}P"))
     ends = [f"{REASON_TEXT[key]} {stats['reasons'].get(key, 0)}" for key in ("stack", "timeout", "zero", "give_up", "clear")]
     lines.append(("line", "終わり方　" + " / ".join(ends)))
-    lines.append(("section", "難易度別（裏コマンドなし）"))
+    lines.append(("section", "難易度別"))
     for difficulty in DIFFICULTIES:
         per = stats["by_difficulty"].get(difficulty.key)
         if not per or not per["games"]:

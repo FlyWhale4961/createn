@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.4";
+  const WEB_VERSION = "ブラウザ試作版 0.5";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -30,6 +30,7 @@
     "10kansei_gei1.mp3", "10kansei_gei2.mp3", "10kansei_gei3.mp3", "10kansei_gei4.mp3", "10kansei_gei5.mp3",
     "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND];
   let persistenceAsked = false;
+  let welcomeDismissed = false;
 
   // ---------- achievements ----------
   // Unlocks are shown at the top right. While a 10 is being celebrated they wait, so the achievement
@@ -94,7 +95,8 @@
 
   // ---------- screens ----------
   function show(screen) {
-    for (const id of ["title-screen", "play-screen", "result-screen", "achievements-screen", "records-screen"]) {
+    for (const id of ["title-screen", "play-screen", "result-screen", "achievements-screen", "records-screen",
+                      "manual-screen", "quiz-screen", "info-screen"]) {
       $(id).hidden = id !== screen;
     }
     window.scrollTo(0, 0);
@@ -105,6 +107,20 @@
     $("version").textContent = WEB_VERSION;
     const buttons = $("difficulty-buttons");
     buttons.textContent = "";
+    // The tutorial sits above the difficulties, as 0, for whoever has never played (difficulty_menu).
+    const done = tracker.isUnlocked("tutorial");
+    const tutorialButton = document.createElement("button");
+    tutorialButton.type = "button";
+    tutorialButton.className = "button tutorial-button";
+    const tutorialName = document.createElement("span");
+    tutorialName.textContent = "0　チュートリアル" + (done ? "　✓" : "");
+    const tutorialNote = document.createElement("small");
+    tutorialNote.textContent = done ? "クリア済み" : "はじめての方におすすめ";
+    tutorialButton.append(tutorialName, tutorialNote);
+    tutorialButton.addEventListener("click", () => startTutorial());
+    buttons.append(tutorialButton);
+    // On the first visit (no game played, tutorial not done) the tutorial is offered (offer_tutorial).
+    $("welcome").hidden = !(profile.plays === 0 && !done && !welcomeDismissed);
     for (const difficulty of C.DIFFICULTIES) {
       const locked = difficulty.key === "mathematics" && !profile.unlocked.game_clear_hard;
       const button = document.createElement("button");
@@ -209,6 +225,9 @@
     scene: "play", shop: null, shopHeld: false, roundStarted: false,
     scratch: null, // { position, marks: Set of card ids } while choosing cards for スクラッチ
     clearNoted: false,
+    // mode: "game", "tutorial" or "quiz". practice: the tutorial step / quiz problem being played.
+    // next: what Enter (or the big button) does once a tutorial step or a quiz is over.
+    mode: "game", practice: null, next: null,
   };
   const FX = C.EFFECTS;
   const COLORS = C.COLORS;
@@ -586,10 +605,11 @@
     state.lastIds = new Set(game.stack.map((card) => card.id));
     const full = game.stack.length >= game.limit;
     const info = $("stack-info");
-    info.textContent = game.stack.length > game.limit ? `スタック ${game.stack.length}/${game.limit}　上限を超えました！`
+    info.textContent = state.mode !== "game" ? `カード ${game.stack.length}枚`
+      : game.stack.length > game.limit ? `スタック ${game.stack.length}/${game.limit}　上限を超えました！`
       : full ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次のドローでゲームオーバー`
       : `スタック ${game.stack.length}/${game.limit}`;
-    info.classList.toggle("full", full);
+    info.classList.toggle("full", full && state.mode === "game");
     return fresh;
   }
 
@@ -626,14 +646,16 @@
       element.classList.toggle("marked", marks.has(id));
     });
     const typed = Boolean(text.trim());
+    const canDraw = state.mode === "game"
+      || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn);
     const hintLine = $("hint");
     if (typed && preview.missing.length && !/^a\d/i.test(text.trim())) {
       hintLine.textContent = `スタックに「${preview.missing[0]}」がありません`;
       hintLine.className = "hint bad";
     } else {
       const recallKey = touchScreen ? "↶" : "↑";
-      hintLine.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `何も入力せずにEnterでドロー　${recallKey}で復元`
-        : "何も入力せずにEnterでドロー";
+      const empty = canDraw ? "何も入力せずにEnterでドロー" : "式を入力してEnterで決定";
+      hintLine.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `${empty}　${recallKey}で復元` : empty;
       hintLine.className = "hint";
     }
     // Right after a mistake the reason also shows under the field (on a phone the messages are far below).
@@ -648,9 +670,11 @@
     $("recall-button").disabled = state.busy || !state.recall || text === state.recall.text;
     showCaret();
     const drawButton = $("draw-button");
-    drawButton.textContent = typed ? "決定 ↵" : "次をドロー";
-    drawButton.classList.toggle("confirm-button", typed);
-    drawButton.classList.toggle("danger-button", !typed && game.stack.length >= game.limit);
+    if (state.next) return; // a finished step or problem: the button moves on
+    drawButton.textContent = typed || !canDraw ? "決定 ↵" : "次をドロー";
+    drawButton.disabled = state.busy || (!typed && !canDraw);
+    drawButton.classList.toggle("confirm-button", typed || !canDraw);
+    drawButton.classList.toggle("danger-button", state.mode === "game" && !typed && game.stack.length >= game.limit);
   }
 
   // The paper on the right keeps only this draw's messages, as in the window version.
@@ -828,7 +852,7 @@
 
   // The 10 is revealed one character at a time; each used card leaves its place and flies into the
   // formula; then "=10", then each award, each with its sound, points and burst (show_ten_completion).
-  async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1) {
+  async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1, { points = true } = {}) {
     showStage();
     const cards = [...$("rack").children];
     let next = 0;
@@ -854,7 +878,7 @@
     await audio.effect("10kansei_equal.mp3");
     audio.effect("10kansei_last.mp3");
     let shown = pointsBefore + multiplier;
-    setPoints(shown, { pulse: true });
+    if (points) setPoints(shown, { pulse: true });
     const strength = Math.min(combo, 5);
     const box = equal.span.getBoundingClientRect();
     burstAt(box.right - 30, box.top + box.height / 2, 26 + 8 * strength, 1 + 0.12 * strength);
@@ -915,6 +939,7 @@
     state.clearCarry = false;
     state.ending = false;
     proofOptions = null;
+    setMode("game");
     tracker.gameStarted(game);
     game.listener = (event, data) => tracker.handle(game, event, data);
     game.showShopLock = config.show_shop_lock === true;
@@ -938,7 +963,9 @@
   // open the shop first; then the next card is drawn; going over the limit may open a last shop.
   async function drawCard() {
     const game = state.game;
+    if (state.next && !state.busy) return state.next();
     if (!game || game.gameOver || state.busy || state.scene !== "play") return;
+    if (state.mode !== "game") return practiceDraw();
     endScratch();
     closeWildMenu();
     if (state.roundStarted && !state.shopHeld && !game.shopLocked && game.rng.random() < game.shopChance) {
@@ -1017,11 +1044,12 @@
       setFormula("");
       return useItem(Number(activation[1]), activation[2].split(/\s+/).filter(Boolean).map(Number), { typed: true });
     }
-    if (command === "q") return endGame("give_up");
+    if (command === "q") return giveUp();
     if (command === "shop" && game.showShopLock) {
       setFormula("");
       return toggleShopLock();
     }
+    if (state.mode !== "game") return practiceSubmit(formula);
     const before = game.stack.slice();
     const pointsBefore = game.points;
     let result;
@@ -1465,6 +1493,10 @@
     if (playing && state.shop) {
       tickShop(now);
       if (FX.dangerTint) target = C.dangerTarget({ stackLeft: game.limit - game.stack.length });
+    } else if (playing && game.unlimitedTime) {
+      $("clock-seconds").textContent = "∞";
+      $("clock-seconds").style.color = COLORS.MINT;
+      $("clock-bar").style.width = "100%";
     } else if (playing) {
       const remaining = showClock(now);
       if (FX.dangerTint) {
@@ -1573,6 +1605,454 @@
     show("result-screen");
   }
 
+  // ---------- modes: the real game, the tutorial and 一問一答 share the play screen ----------
+  // The practice modes have no clock, shop, items or points; the paper shows what to do.
+  function setMode(mode) {
+    state.mode = mode;
+    state.next = null;
+    const practice = mode !== "game";
+    document.body.classList.toggle("practice", practice);
+    $("mode-label").hidden = !practice;
+    document.querySelector(".points-line").hidden = practice;
+    $("combo").hidden = practice;
+    $("items").hidden = practice;
+    $("give-up").textContent = mode === "tutorial" ? "やめる" : "ギブアップ";
+  }
+
+  // A practice stack: fixed cards, no clock (run_tutorial_step / run_quiz).
+  function startPractice(mode, symbols, limit) {
+    const game = new C.Game({ difficulty: "hard", limit });
+    game.stack = symbols.map((symbol, index) => ({ id: index + 1, symbol }));
+    game.nextId = symbols.length + 1;
+    game.unlimitedTime = true;
+    state.game = game;
+    setBusy(false);
+    state.lastIds = new Set(game.stack.map((card) => card.id)); // a new stack just appears
+    state.clock = new C.Clock(1, 1, performance.now());
+    state.recall = null;
+    state.errorHint = "";
+    state.kick = 0;
+    state.scene = "play";
+    state.shop = null;
+    state.scratch = null;
+    state.ending = false;
+    setMode(mode);
+    showShopPanel(false);
+    hideStage();
+    setFormula("");
+    $("log").textContent = "";
+    $("draw-info").textContent = "";
+    show("play-screen");
+    renderStack();
+    updatePreview();
+    $("formula").focus();
+    return game;
+  }
+
+  // ----- the tutorial (run_tutorial) -----
+  const TUTORIAL = C.CONTENT.tutorial;
+
+  function startTutorial() {
+    welcomeDismissed = true;
+    audio.music("createn.mp3");
+    tutorialStep(0);
+  }
+
+  function tutorialStep(index) {
+    const step = TUTORIAL.steps[index];
+    state.practice = { index, step, drawn: false };
+    startPractice("tutorial", step.symbols, 10);
+    const total = TUTORIAL.steps.length;
+    $("mode-label").textContent = `チュートリアル ${index + 1}/${total}：${step.title}`;
+    $("draw-info").textContent = "チュートリアル";
+    log(step.title, "heading");
+    for (const line of step.lines) log(line);
+    $("log").scrollTop = 0; // the instructions are read from the top
+    updatePreview();
+  }
+
+  function practiceDraw() {
+    const practice = state.practice;
+    const game = state.game;
+    if (state.mode === "tutorial" && practice.step.draw && !practice.drawn) {
+      practice.drawn = true;
+      const card = game.addStackItem(practice.step.draw);
+      audio.effect("draw.mp3");
+      $("draw-info").textContent = `ドロー：${card.symbol}`;
+      const fresh = renderStack();
+      flyIn(fresh, $("draw-button")); // the draw button is the deck
+      log(`${card.symbol} を引きました！ これで10が作れるはずです。`, "good");
+      updatePreview();
+      return;
+    }
+    log("式を入力してください。" + (state.mode === "tutorial" && practice.step.draw
+      ? "このステップでは、もうドローは必要ありません。" : ""));
+  }
+
+  async function practiceSubmit(formula) {
+    const game = state.game;
+    const practice = state.practice;
+    const before = game.stack.slice();
+    let result;
+    try {
+      result = game.submit(formula, new Set(state.picks.keys()), { requireAll: state.mode === "quiz" });
+    } catch (error) {
+      if (!(error instanceof C.ExpressionError)) throw error;
+      game.over = null; // 0除算 included: practice never ends by mistake
+      audio.effect("error.mp3");
+      rememberFormula();
+      setFormula("");
+      log(`${state.mode === "quiz" ? "不正解" : "入力エラー"}: ${error.message}`, "bad");
+      const missing = /「(.+?)」が足りません/.exec(error.message);
+      if (state.mode === "tutorial" && missing && !/^\d$/.test(missing[1]) && practice.step.draw && !practice.drawn) {
+        for (const line of practice.step.missing) log(line);
+      }
+      state.errorHint = `${error.message}（${touchScreen ? "↶" : "↑"}で復元）`;
+      updatePreview();
+      return;
+    }
+    setFormula("");
+    state.recall = null;
+    setBusy(true);
+    const positions = result.used.map((card) => before.indexOf(card));
+    await celebrate(result.source, positions, [], 0, 0, 1, { points: false });
+    setBusy(false);
+    renderStack();
+    if (state.mode === "tutorial") {
+      // What was learnt: under the formula on the paper (and in the messages, which a phone shows).
+      $("log").textContent = "";
+      log("正解！", "heading");
+      log(`${result.source.replace(/r/g, "√")} = 10`, "formula-line");
+      for (const line of practice.step.after) log(line);
+      stageNote("正解！", "stage-heading");
+      for (const line of practice.step.after) stageNote(line);
+      const last = practice.index + 1 >= TUTORIAL.steps.length;
+      awaitNext(last ? "完了 →" : "次へ →", () => (last ? finishTutorial() : tutorialStep(practice.index + 1)));
+    } else {
+      const problem = practice.problem;
+      const first = !(problem.key in tracker.profile.quiz_solved);
+      tracker.quizSolved(problem.key);
+      log(`正解！ ${problem.title}クリア！`, "good");
+      awaitNext("問題一覧へ", showQuizMenu);
+      await quizFanfare(problem, first);
+    }
+  }
+
+  // A line of plain text on the paper under the formula.
+  function stageNote(text, className = "stage-note") {
+    const line = document.createElement("div");
+    line.className = className;
+    line.textContent = text;
+    $("stage-lines").append(line);
+    return line;
+  }
+
+  // 一問一答 solved: a 正解 stamp lands on the paper with the jingle, the paper flashes gold and
+  // fireworks go off; then the problem's name and how many are solved.
+  async function quizFanfare(problem, first) {
+    state.stagePhase = "result"; // stays up, also on a phone, until the next screen
+    audio.stopMusic();
+    audio.effect("quiz_clear.mp3");
+    const solved = Object.keys(tracker.profile.quiz_solved).length;
+    const stamp = stageNote("正解！", "stage-stamp");
+    await sleep(260); // the stamp hits the paper
+    $("stage").classList.add("shake");
+    setTimeout(() => $("stage").classList.remove("shake"), 400);
+    if (FX.particles) state.flash = 1;
+    state.kick = 1.6;
+    const box = stamp.getBoundingClientRect();
+    burstAt(box.left + box.width / 2, box.top + box.height / 2, 44, 1.3);
+    await sleep(380);
+    stageNote(`${problem.title}　クリア！`, "award");
+    await sleep(320);
+    const stage = $("stage").getBoundingClientRect();
+    for (const [x, y] of [[0.2, 0.3], [0.8, 0.25], [0.5, 0.15]]) {
+      if (state.stagePhase !== "result") return;
+      burstAt(stage.left + stage.width * x, stage.top + stage.height * y, 26, 1);
+      await sleep(220);
+    }
+    const all = solved === QUIZ.length;
+    stageNote(all && first ? `全${QUIZ.length}問 正解！ おめでとうございます！`
+      : `${first ? "初クリア！　" : ""}${solved} / ${QUIZ.length} 問 正解`, all && first ? "award all-clear" : "stage-note");
+  }
+
+  // After a step or a problem: the big button (and Enter) moves on.
+  function awaitNext(label, action) {
+    state.next = () => {
+      state.next = null;
+      action();
+    };
+    const button = $("draw-button");
+    button.textContent = label;
+    button.disabled = false;
+    button.classList.remove("danger-button");
+    button.classList.add("confirm-button");
+    $("formula").disabled = true;
+    $("give-up").disabled = true;
+    $("hint").textContent = "Enterで次へ";
+    $("hint").className = "hint";
+    $("hint").hidden = false;
+  }
+
+  function finishTutorial() {
+    audio.music("clear.mp3", { loop: false });
+    tracker.tutorialCleared();
+    state.game = null;
+    showInfo("チュートリアル完了！", TUTORIAL.summary.map((line) => ["p", line]),
+             [["タイトルへ", "gold", () => { renderTitle(); show("title-screen"); }]]);
+  }
+
+  // ギブアップ / やめる.
+  function giveUp() {
+    if (state.mode === "game") return endGame("give_up");
+    if (state.mode === "tutorial") {
+      audio.stopMusic();
+      state.game = null;
+      renderTitle();
+      show("title-screen");
+      $("save-status").textContent = "チュートリアルを中断しました。難易度の一覧の「0 チュートリアル」からいつでも再開できます。";
+      return;
+    }
+    audio.music("gameover.mp3", { loop: false });
+    log(`${state.practice.problem.title}をギブアップしました。`, "bad");
+    awaitNext("問題一覧へ", showQuizMenu);
+  }
+
+  // ----- 一問一答 (quiz_menu / run_quiz) -----
+  const QUIZ = C.CONTENT.quiz;
+  const quizOpen = (problem) => problem.unlock === null || tracker.isUnlocked(problem.unlock);
+
+  function showQuizMenu() {
+    hideStage();
+    state.game = null;
+    setMode("game");
+    const solved = profile.quiz_solved;
+    const list = $("quiz-list");
+    list.textContent = "";
+    const opened = QUIZ.filter(quizOpen).length;
+    $("quiz-count").textContent = `${QUIZ.filter((p) => p.key in solved).length} / ${QUIZ.length} 問 正解（解禁 ${opened} 問）`;
+    QUIZ.forEach((problem, index) => {
+      const open = quizOpen(problem);
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = `quiz-item${open ? (problem.key in solved ? " solved" : "") : " locked"}`;
+      item.disabled = !open;
+      const parts = [["number", `${index + 1}`], ["rarity", problem.rarity],
+        ["title", open ? problem.title + (problem.key in solved ? "　✓" : "") : "？？？"],
+        ["cards", open ? "[ " + problem.symbols.map(cardLabel).join(" | ") + " ]" : `実績「${problem.title}」を達成すると解禁`]];
+      for (const [className, text] of parts) {
+        const span = document.createElement("span");
+        span.className = className;
+        span.textContent = text;
+        if (className === "rarity") span.style.color = RARITY_COLOR[problem.rarity];
+        item.append(span);
+      }
+      item.addEventListener("click", () => startQuiz(problem));
+      list.append(item);
+    });
+    show("quiz-screen");
+  }
+
+  // Enter on the list: the first open problem not solved yet (or the first open one).
+  function startFirstQuiz() {
+    const open = QUIZ.filter(quizOpen);
+    const problem = open.find((p) => !(p.key in profile.quiz_solved)) || open[0];
+    if (problem) startQuiz(problem);
+  }
+
+  function startQuiz(problem) {
+    state.practice = { problem };
+    audio.musicWithIntro("microbot_intro.mp3", "microbot_loop.mp3");
+    startPractice("quiz", problem.symbols, problem.symbols.length);
+    $("mode-label").textContent = `一問一答：${problem.title}`;
+    $("draw-info").textContent = "一問一答";
+    log(problem.title, "heading");
+    log("すべてのカードを使って10を作ってください。");
+    log("制限時間はありません。間違えても何度でもやり直せます。");
+    updatePreview();
+  }
+
+  // ----- the 説明書 (run_manual) -----
+  const MANUAL = C.CONTENT.manual;
+  const manualPlace = { tab: 0, page: 0 };
+
+  function showManual() {
+    show("manual-screen");
+    fitManualHeight();
+    renderManual();
+  }
+
+  // Every page gets the height of the tallest one, so 前へ / 次へ stay put while turning pages.
+  function fitManualHeight() {
+    const box = document.querySelector(".manual-page");
+    const keep = { ...manualPlace };
+    box.style.minHeight = "";
+    let tallest = 0;
+    MANUAL.forEach((tab, tabIndex) => tab.pages.forEach((_, pageIndex) => {
+      manualPlace.tab = tabIndex;
+      manualPlace.page = pageIndex;
+      renderManual();
+      tallest = Math.max(tallest, box.offsetHeight);
+    }));
+    Object.assign(manualPlace, keep);
+    box.style.minHeight = `${tallest}px`;
+  }
+
+  function turnManualPage(step) {
+    const pages = MANUAL[manualPlace.tab].pages;
+    manualPlace.page = Math.max(0, Math.min(pages.length - 1, manualPlace.page + step));
+    renderManual();
+  }
+
+  function renderManual() {
+    const tabs = $("manual-tabs");
+    tabs.textContent = "";
+    MANUAL.forEach((tab, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = tab.title;
+      button.className = index === manualPlace.tab ? "on" : "";
+      button.addEventListener("click", () => {
+        manualPlace.tab = index;
+        manualPlace.page = 0;
+        renderManual();
+      });
+      tabs.append(button);
+    });
+    const pages = MANUAL[manualPlace.tab].pages;
+    const page = pages[manualPlace.page];
+    $("manual-number").textContent = `${manualPlace.page + 1}.`;
+    $("manual-heading").textContent = page.title;
+    $("manual-page-count").textContent = `${manualPlace.page + 1} / ${pages.length}`;
+    $("manual-prev").disabled = manualPlace.page === 0;
+    $("manual-next").disabled = manualPlace.page === pages.length - 1;
+    drawFigure($("manual-figure"), page.figure);
+    const text = $("manual-text");
+    text.textContent = "";
+    for (const line of page.lines) {
+      const paragraph = document.createElement("p");
+      // The page's link: words that unlock an achievement when clicked (a hidden one).
+      if (page.link && line.includes(page.link[0])) {
+        const [before, after] = line.split(page.link[0]);
+        const link = document.createElement("span");
+        link.className = "manual-link";
+        link.textContent = page.link[0];
+        link.addEventListener("click", () => tracker.unlockOutsideGame(page.link[1]));
+        paragraph.append(before, link, after);
+      } else {
+        paragraph.textContent = line;
+      }
+      text.append(paragraph);
+    }
+  }
+
+  // The 説明書's pictures, drawn from game parts (draw_figure).
+  function drawFigure(box, figure) {
+    box.textContent = "";
+    for (const part of figure) {
+      const [kind] = part;
+      const element = document.createElement("div");
+      if (kind === "cards") {
+        const [, symbols, picked, slots] = part;
+        element.className = "fig-cards";
+        for (let i = 0; i < Math.max(symbols.length, slots); i++) {
+          const card = document.createElement("span");
+          const symbol = symbols[i];
+          if (symbol === undefined) {
+            card.className = "fig-card empty";
+          } else {
+            card.className = `fig-card${/^[0-9]$/.test(symbol) ? "" : isWild(symbol) ? " wild" : " operator"}`
+              + `${picked.includes(i) ? " picked" : ""}`;
+            card.textContent = cardLabel(symbol);
+          }
+          element.append(card);
+        }
+      } else if (kind === "formula") {
+        element.className = "fig-formula";
+        element.textContent = part[1].replace(/r(?=[\d(])/g, "√");
+      } else if (kind === "arrow") {
+        element.className = "fig-arrow";
+        element.textContent = "▼";
+      } else if (kind === "note") {
+        element.className = `fig-note ${part[2] || ""}`;
+        element.textContent = part[1];
+      } else if (kind === "timer") {
+        element.className = "fig-timer";
+        const label = document.createElement("strong");
+        label.textContent = part[2];
+        const bar = document.createElement("div");
+        bar.className = "bar";
+        const fill = document.createElement("span");
+        fill.style.width = `${part[1] * 100}%`;
+        bar.append(fill);
+        element.append(label, bar);
+      } else if (kind === "items") {
+        element.className = "fig-items";
+        for (const label of part[1]) {
+          const item = document.createElement("span");
+          item.textContent = label;
+          if (label.includes("◆")) item.className = "passive";
+          element.append(item);
+        }
+      }
+      box.append(element);
+    }
+  }
+
+  // ----- アイテム一覧 (print_item_table + print_item_notes) -----
+  function showItemList() {
+    const table = document.createElement("table");
+    table.className = "item-table";
+    table.innerHTML = "<tr><th>No</th><th>アイテム名</th><th>価格</th><th>効果</th></tr>";
+    // Cheapest first; the same price keeps the shop's order (sorted by price, as the Python version).
+    const items = C.SHOP_CATALOG.map((entry, index) => [entry, index])
+      .sort(([a, i], [b, j]) => a.price - b.price || i - j).map(([entry]) => entry);
+    items.forEach((entry, index) => {
+      const row = document.createElement("tr");
+      for (const [className, text] of [["", `${index + 1}.`], ["name", entry.name], ["price", `${entry.price}P`],
+                                       ["", entry.description]]) {
+        const cell = document.createElement("td");
+        if (className) cell.className = className;
+        cell.textContent = text;
+        row.append(cell);
+      }
+      table.append(row);
+    });
+    const body = [["table", table]];
+    for (const line of C.CONTENT.itemNotes) {
+      if (!line) continue;
+      body.push(line.startsWith("【") ? ["h3", line.replace(/[【】]/g, "")] : ["p", line]);
+    }
+    showInfo("アイテム一覧", body, [["戻る", "mint", () => { renderTitle(); show("title-screen"); }]]);
+  }
+
+  // A page of text: body is [[tag, text or element]], buttons [[label, colour, action]].
+  function showInfo(title, body, buttons) {
+    $("info-title").textContent = title;
+    const box = $("info-body");
+    box.textContent = "";
+    for (const [tag, content] of body) {
+      if (tag === "table") {
+        box.append(content);
+        continue;
+      }
+      const element = document.createElement(tag);
+      element.textContent = content;
+      box.append(element);
+    }
+    const row = $("info-buttons");
+    row.textContent = "";
+    for (const [label, colour, action] of buttons) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `button ${colour} big`;
+      button.textContent = label;
+      button.addEventListener("click", action);
+      row.append(button);
+    }
+    show("info-screen");
+  }
+
   // ---------- the 実績 page (browse_achievements) ----------
   const achievementView = { tab: "normal", sort: "default", show: "all" };
 
@@ -1640,7 +2120,7 @@
       if (kind === "section") add("h3", "", text);
       else add("p", kind === "formula" ? "formula" : kind === "note" ? "note-line" : "", text);
     }
-    add("h3", "", "自己ベスト（裏コマンドなし）");
+    add("h3", "", "自己ベスト");
     for (const difficulty of C.DIFFICULTIES) {
       const best = profile.bests[difficulty.key];
       add("p", "", best
@@ -1668,7 +2148,7 @@
       event.target.value = "";
     });
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
-    $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop && endGame("give_up"));
+    $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop && giveUp());
     $("clear-button").addEventListener("click", clearFormula);
     $("open-achievements").addEventListener("click", showAchievements);
     $("open-records").addEventListener("click", showRecords);
@@ -1698,9 +2178,50 @@
       config.show_shop_lock = $("show-shop-lock").checked;
       C.saveConfig(storage, config);
     });
+    // Pages: Enter on the result starts the same difficulty again; ← → turn the manual's pages.
+    window.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (!$("result-screen").hidden && event.key === "Enter") {
+        event.preventDefault();
+        $("again").click();
+      } else if (!$("manual-screen").hidden && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+        event.preventDefault();
+        turnManualPage(event.key === "ArrowRight" ? 1 : -1);
+      } else if (!$("quiz-screen").hidden && event.key === "Enter") {
+        event.preventDefault();
+        startFirstQuiz();
+      } else if (!$("info-screen").hidden && event.key === "Enter") {
+        event.preventDefault();
+        $("info-buttons").querySelector("button")?.click();
+      }
+    });
+    $("welcome-start").addEventListener("click", () => startTutorial());
+    $("welcome-skip").addEventListener("click", () => {
+      welcomeDismissed = true;
+      $("welcome").hidden = true;
+    });
+    $("open-quiz").addEventListener("click", showQuizMenu);
+    $("open-manual").addEventListener("click", () => showManual());
+    $("open-items").addEventListener("click", showItemList);
+    $("manual-prev").addEventListener("click", () => turnManualPage(-1));
+    $("manual-next").addEventListener("click", () => turnManualPage(1));
+    let manualResize = null;
+    window.addEventListener("resize", () => {
+      clearTimeout(manualResize);
+      manualResize = setTimeout(() => {
+        if (!$("manual-screen").hidden) {
+          fitManualHeight();
+          renderManual();
+        }
+      }, 150);
+    });
     // In the shop, 1-9 buy and Enter / Esc leave. Esc also stops choosing for スクラッチ.
     window.addEventListener("keydown", (event) => {
-      if (state.shop) {
+      if (state.next && event.key === "Enter" && !$("play-screen").hidden && !state.busy) {
+        event.preventDefault();
+        event.stopPropagation();
+        state.next();
+      } else if (state.shop) {
         if (/^[1-9]$/.test(event.key)) buyOffer(Number(event.key) - 1);
         else if (event.key === "Enter" || event.key === "Escape") leaveShop();
         else return;

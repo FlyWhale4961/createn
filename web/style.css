@@ -275,6 +275,15 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .stage-formula .equal { color: #a86a00; }
 .stage-lines .award { font-weight: 700; font-size: 1.6rem; margin-top: 2px; width: fit-content; animation: pop 0.25s ease-out; }
 .stage-lines .award.all-clear { color: #a86a00; }
+.stage-lines .stage-heading { font-weight: 700; font-size: 1.35rem; margin-top: 10px; }
+.stage-lines .stage-note { font-size: 1.05rem; line-height: 1.6; margin-top: 4px; animation: pop 0.25s ease-out; }
+.stage-lines .stage-stamp { display: inline-block; margin: 14px 0 6px 6px; padding: 4px 22px; font-weight: 900; font-size: 3.4rem;
+                            color: #b3261e; border: 5px solid #b3261e; border-radius: 12px; transform: rotate(-7deg);
+                            animation: stamp 0.3s cubic-bezier(0.3, 1.6, 0.6, 1) both; }
+@keyframes stamp { from { transform: scale(2.6) rotate(-16deg); opacity: 0; } to { transform: rotate(-7deg); opacity: 1; } }
+.stage.shake { animation: shake 0.35s ease-out; }
+@keyframes shake { 20% { transform: translate(-4px, 3px); } 40% { transform: translate(4px, -2px); }
+                   60% { transform: translate(-2px, 1px); } 80% { transform: translate(1px, 0); } }
 .stage-particles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 @keyframes pop { from { transform: scale(0.85); opacity: 0; } to { transform: none; opacity: 1; } }
 .log { flex: 1; overflow-y: auto; font-size: 1.05rem; line-height: 1.6; max-height: 420px; }
@@ -313,6 +322,7 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .stage { position: fixed; inset: auto 8px auto 8px; top: 8px; min-height: 190px; z-index: 40; border-radius: 10px;
            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
   .stage-formula { font-size: 44px; }
+  .stage-lines .stage-stamp { font-size: 2.4rem; margin-top: 6px; }
 }
 
 /* Last, so it wins over the rules above. */
@@ -389,4 +399,67 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .page-card { padding: 16px 14px; }
   .toasts { right: 8px; left: 8px; justify-items: stretch; }
   .toast { width: auto; }
+}
+
+/* ---------- 0.5: menus, 説明書, 一問一答, チュートリアル ---------- */
+.menu-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.welcome { margin-bottom: 16px; border: 2px solid var(--gold); }
+.welcome h2 { color: var(--gold); }
+/* The tutorial is not a difficulty: its own calm blue, cleared or not. */
+.button.tutorial-button { background: #a6d6f2; }
+.mode-label { font-weight: 700; font-size: 1.15rem; color: var(--ink); padding: 6px 0; }
+
+.manual-page { margin-top: 14px; }
+.manual-title { display: flex; align-items: baseline; gap: 10px; }
+.manual-title h3 { font-size: 1.35rem; }
+#manual-number { color: var(--muted); font-weight: 700; }
+.manual-figure { background: var(--ink); border-radius: 10px; padding: 14px; margin: 10px 0; display: grid; gap: 8px;
+                 justify-items: center; }
+.manual-figure:empty { display: none; }
+.manual-figure .fig-cards { display: flex; gap: 5px; flex-wrap: wrap; justify-content: center; }
+.manual-figure .fig-card { width: 58px; height: 42px; border-radius: 6px; display: grid; place-items: center;
+                           font: 700 1.3rem var(--mono); background: var(--paper); color: var(--ink); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
+.manual-figure .fig-card.operator { background: var(--mint); }
+.manual-figure .fig-card.wild { background: var(--gold); font-size: 0.9rem; }
+.manual-figure .fig-card.picked { background: var(--pick); }
+.manual-figure .fig-card.empty { background: transparent; border: 2px dashed var(--slot-line); box-shadow: none; }
+.manual-figure .fig-formula { font: 700 2rem var(--mono); color: var(--paper); }
+.manual-figure .fig-arrow { color: var(--mint); font-size: 1.4rem; line-height: 1; }
+.manual-figure .fig-note { color: var(--paper-dim); font-weight: 700; }
+.manual-figure .fig-note.good { color: var(--mint); }
+.manual-figure .fig-note.bad { color: var(--danger); }
+.manual-figure .fig-timer { display: flex; align-items: center; gap: 10px; width: min(460px, 100%); }
+.manual-figure .fig-timer strong { color: var(--mint); font-size: 1.4rem; min-width: 4em; }
+.manual-figure .fig-timer .bar { flex: 1; height: 12px; background: var(--ink-line); border-radius: 6px; overflow: hidden; }
+.manual-figure .fig-timer .bar span { display: block; height: 100%; background: var(--mint); }
+.manual-figure .fig-items { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.manual-figure .fig-items span { background: var(--paper); color: var(--ink); font-weight: 700; padding: 6px 12px; border-radius: 6px; }
+.manual-figure .fig-items span.passive { background: #e9dcc0; }
+.manual-text p { margin: 4px 0; line-height: 1.7; }
+/* The hidden achievement's words look like the rest of the text (as in the desktop version). */
+.manual-text .manual-link { cursor: text; }
+.manual-nav { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+
+.quiz-list { margin-top: 10px; display: grid; gap: 6px; }
+.quiz-item { display: grid; grid-template-columns: 34px 40px 1fr; align-items: center; gap: 4px 10px; text-align: left;
+             padding: 8px 10px; border-radius: 8px; border: none; font: inherit; color: var(--ink); background: var(--gold); cursor: pointer; }
+.quiz-item.solved { background: var(--mint); }
+.quiz-item.locked { background: #e3ddc8; color: #8a8f87; cursor: default; }
+.quiz-item .number { font-weight: 700; text-align: right; }
+.quiz-item .rarity { font-weight: 700; text-align: center; border-radius: 6px; background: var(--ink); padding: 2px 0; }
+.quiz-item .title { font-weight: 700; }
+.quiz-item .cards { grid-column: 3; font-family: var(--mono); font-size: 0.88rem; }
+
+.info-body p { margin: 4px 0; line-height: 1.7; }
+.info-body h3 { font-size: 1.1rem; margin: 14px 0 4px; border-bottom: 2px solid var(--ink); }
+.info-body .formula { font: 700 1.6rem var(--mono); }
+.item-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.item-table th, .item-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #e3ddc8; vertical-align: top; }
+.item-table td.price { text-align: right; white-space: nowrap; font-weight: 700; }
+.item-table td.name { white-space: nowrap; font-weight: 700; }
+@media (max-width: 600px) {
+  .manual-figure .fig-card { width: 44px; height: 36px; font-size: 1.1rem; }
+  .manual-figure .fig-formula { font-size: 1.5rem; }
+  .item-table td.name { white-space: normal; min-width: 6.5em; }
+  .item-table th:first-child, .item-table td:first-child { display: none; }
 }

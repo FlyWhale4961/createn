@@ -185,6 +185,16 @@
       this.suppressed = true;
     }
 
+    tutorialCleared() {
+      this.unlockOutsideGame("tutorial");
+    }
+
+    // A 一問一答 problem solved: kept with the time it was first solved.
+    quizSolved(key) {
+      if (!(key in this.profile.quiz_solved)) this.profile.quiz_solved[key] = this.now();
+      this.save();
+    }
+
     // ----- events from the game (Game.listener) -----
     handle(game, event, data) {
       const method = EVENTS[event];

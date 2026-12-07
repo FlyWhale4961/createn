@@ -21,6 +21,17 @@
         <p class="tagline">数字と演算子のカードを組み合わせて、10を作ろう。</p>
       </header>
 
+      <!-- はじめてのとき：チュートリアルのお誘い -->
+      <div id="welcome" class="panel welcome" hidden>
+        <h2>CreaTEN（クリエイテン）へようこそ！</h2>
+        <p>はじめてのプレイですね。実際に10を作りながら、最低限の遊び方を覚えられるチュートリアルがあります。</p>
+        <p class="note">チュートリアルは、あとから難易度の一覧の「0 チュートリアル」でもいつでも遊べます。</p>
+        <div class="row">
+          <button id="welcome-start" class="button gold" type="button">チュートリアルをはじめる</button>
+          <button id="welcome-skip" class="button mint" type="button">スキップ</button>
+        </div>
+      </div>
+
       <div class="title-body">
         <div class="panel">
           <h2>難易度を選んでスタート</h2>
@@ -32,9 +43,13 @@
         <div class="panel">
           <h2>記録</h2>
           <div id="records"></div>
-          <div class="row space-top">
-            <button id="open-achievements" class="button gold" type="button">実績</button>
-            <button id="open-records" class="button mint" type="button">記録をくわしく見る</button>
+          <h2 class="space-top">メニュー</h2>
+          <div class="menu-buttons">
+            <button id="open-quiz" class="button gold" type="button">一問一答</button>
+            <button id="open-manual" class="button mint" type="button">ルール説明</button>
+            <button id="open-items" class="button mint" type="button">アイテム一覧</button>
+            <button id="open-achievements" class="button mint" type="button">実績</button>
+            <button id="open-records" class="button mint" type="button">記録</button>
           </div>
         </div>
 
@@ -72,6 +87,7 @@
         </div>
 
         <div class="score paper-part">
+          <div id="mode-label" class="mode-label" hidden></div>
           <div class="points-line">
             <span class="points-label">ポイント</span>
             <span id="points" class="points-value">0P</span>
@@ -145,6 +161,52 @@
       <div id="wild-menu" class="wild-menu" hidden></div>
     </section>
 
+    <!-- 説明書 -->
+    <section id="manual-screen" class="screen" hidden>
+      <div class="page-card">
+        <div class="page-head">
+          <h2>ルール説明</h2>
+          <div id="manual-tabs" class="segmented"></div>
+          <button class="button mint back-button" type="button">戻る</button>
+        </div>
+        <div class="manual-page">
+          <div class="manual-title"><span id="manual-number"></span><h3 id="manual-heading"></h3></div>
+          <div id="manual-figure" class="manual-figure"></div>
+          <div id="manual-text" class="manual-text"></div>
+        </div>
+        <div class="manual-nav">
+          <button id="manual-prev" class="button mint" type="button">← 前へ</button>
+          <span id="manual-page-count" class="page-count"></span>
+          <button id="manual-next" class="button gold" type="button">次へ →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 一問一答の問題一覧 -->
+    <section id="quiz-screen" class="screen" hidden>
+      <div class="page-card">
+        <div class="page-head">
+          <h2>一問一答</h2>
+          <span id="quiz-count" class="page-count"></span>
+          <button class="button mint back-button" type="button">戻る</button>
+        </div>
+        <p class="page-note">並んだカードをすべて使って10を作るパズルです。制限時間はなく、間違えても何度でもやり直せます。
+          Enterで、まだ解いていない最初の問題が始まります。</p>
+        <div id="quiz-list" class="quiz-list"></div>
+      </div>
+    </section>
+
+    <!-- 文章のページ（アイテム一覧、チュートリアル完了など） -->
+    <section id="info-screen" class="screen" hidden>
+      <div class="page-card">
+        <div class="page-head">
+          <h2 id="info-title"></h2>
+        </div>
+        <div id="info-body" class="info-body"></div>
+        <div id="info-buttons" class="row center space-top"></div>
+      </div>
+    </section>
+
     <!-- 実績 -->
     <section id="achievements-screen" class="screen" hidden>
       <div class="page-card">
@@ -214,6 +276,7 @@
   <script src="js/effects.js"></script>
   <script src="js/achievements.js"></script>
   <script src="js/records.js"></script>
+  <script src="js/content.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

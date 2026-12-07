@@ -63,7 +63,7 @@
     lines.push(["line", `クリア ${stats.clears}回　10を作った回数 合計${stats.makes}回　獲得ポイント 合計${stats.points}P`]);
     const ends = ["stack", "timeout", "zero", "give_up", "clear"].map((key) => `${REASON_TEXT[key]} ${stats.reasons[key] || 0}`);
     lines.push(["line", "終わり方　" + ends.join(" / ")]);
-    lines.push(["section", "難易度別（裏コマンドなし）"]);
+    lines.push(["section", "難易度別"]);
     for (const difficulty of DIFFICULTIES) {
       const per = stats.by_difficulty[difficulty.key];
       if (!per || !per.games) {
