@@ -98,11 +98,11 @@
 
   // One finished game, as kept in the history (make_record in createn.py).
   // achievements: the names of those unlocked in this game.
-  function makeRecord(game, reason, seconds, date = new Date(), achievements = []) {
+  function makeRecord(game, reason, seconds, date = new Date(), achievements = [], commands = []) {
     const awards = Object.fromEntries(Object.entries(game.artAwardCounts).filter(([, count]) => count));
     const highlight = game.highlight;
     return {
-      time: localTime(date), difficulty: game.difficulty.key, commands: [], reason, cleared: game.clearResult !== null,
+      time: localTime(date), difficulty: game.difficulty.key, commands: [...commands], reason, cleared: game.clearResult !== null,
       score: game.score, makes: game.makes, points: game.points, total: game.totalPoints,
       clear_score: game.clearResult ? game.clearResult.score : null,
       awards, highlight: highlight ? highlight.expression.replace(/r/g, "√") : null,

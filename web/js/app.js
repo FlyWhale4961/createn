@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.5";
+  const WEB_VERSION = "ブラウザ試作版 0.6";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -134,7 +134,7 @@
         ? "ハードをクリアすると解禁"
         : `スタック${difficulty.stackLimit}枚・開始${difficulty.thinkingTime}秒・ドローで+${difficulty.drawBonus}秒`;
       button.append(name, detail);
-      button.addEventListener("click", () => startGame(difficulty.key));
+      button.addEventListener("click", () => startGame(difficulty.key, state.titleCommands || []));
       buttons.append(button);
     }
     renderRecords();
@@ -144,6 +144,106 @@
     $("se-volume").value = audio.seVolume;
     $("bgm-value").textContent = `${audio.bgmVolume}%`;
     $("se-value").textContent = `${audio.seVolume}%`;
+    renderTitleCommands();
+  }
+
+  // ---------- hidden commands (裏コマンド): typed at the title or on the result ----------
+  // Anyone may type them (as in the window version); the achievements only tell what they are.
+  const commandFields = {};
+
+  // With a keyboard, the page types into the field itself (as in the formula), so Japanese input
+  // never starts; on a touch screen it is an ordinary field with the phone's keyboard.
+  function makeCommandField(inputId, formId, onEnter) {
+    const input = $(inputId);
+    if (!touchScreen) input.readOnly = true;
+    const enter = () => {
+      const text = input.value;
+      input.value = "";
+      onEnter(text);
+    };
+    $(formId).addEventListener("submit", (event) => {
+      event.preventDefault();
+      enter();
+    });
+    return {
+      input,
+      clear() { input.value = ""; },
+      // A key pressed on the screen (not in another field). Returns true when it was used.
+      key(event) {
+        const key = event.key;
+        if (key === "Enter") {
+          if (!input.value.trim()) return false;
+          enter();
+          return true;
+        }
+        if (key === "Backspace") {
+          if (!input.value) return false;
+          input.value = input.value.slice(0, -1);
+          return true;
+        }
+        if (key === "Escape") {
+          if (!input.value) return false;
+          input.value = "";
+          return true;
+        }
+        if (key.length === 1) {
+          if (input.value.length < 40) input.value += toHalfWidth(key);
+          return true;
+        }
+        return false;
+      },
+    };
+  }
+
+  // The commands in typed text, in their usual order, or null.
+  function readCommands(text) {
+    const commands = C.modeCommands(toHalfWidth(text));
+    return commands && C.MODE_COMMANDS.filter((command) => commands.includes(command));
+  }
+
+  function commandStatus(id, text, bad = false) {
+    const line = $(id);
+    line.textContent = text;
+    line.classList.toggle("bad", bad);
+  }
+
+  // At the title: the command waits for a difficulty to be chosen (start_menu).
+  function titleCommand(text) {
+    if (!text.trim()) return;
+    const commands = readCommands(text);
+    if (!commands) {
+      audio.effect("error.mp3");
+      commandStatus("title-command-status", "そのコマンドはありません。", true);
+      return;
+    }
+    audio.effect("item.mp3");
+    state.titleCommands = commands;
+    renderTitleCommands();
+  }
+
+  function renderTitleCommands() {
+    const commands = state.titleCommands || [];
+    $("difficulty-buttons").classList.toggle("mode-on", commands.length > 0);
+    commandStatus("title-command-status", commands.length
+      ? `裏コマンド ${commandLabel(commands)}：難易度を選ぶと、このモードで始まります（Escで取り消し）` : "");
+  }
+
+  // On the result: Enter alone plays again in the same mode; a command starts that mode (ask_continue).
+  function resultCommand(text) {
+    if (!text.trim()) {
+      $("again").click();
+      return;
+    }
+    const word = toHalfWidth(text).trim().toLowerCase();
+    if (["y", "yes"].includes(word)) return $("again").click();
+    if (["q", "quit", "n", "no", "m", "menu", "メニュー"].includes(word)) return $("to-title").click();
+    const commands = readCommands(text);
+    if (!commands) {
+      audio.effect("error.mp3");
+      commandStatus("result-command-status", "そのコマンドはありません。", true);
+      return;
+    }
+    startGame(state.lastDifficulty || profile.last_difficulty, commands);
   }
 
   function renderRecords() {
@@ -228,6 +328,8 @@
     // mode: "game", "tutorial" or "quiz". practice: the tutorial step / quiz problem being played.
     // next: what Enter (or the big button) does once a tutorial step or a quiz is over.
     mode: "game", practice: null, next: null,
+    // The hidden commands: waiting at the title, of this game, and of the last game (for もう一度).
+    titleCommands: [], commands: [], lastCommands: [],
   };
   const FX = C.EFFECTS;
   const COLORS = C.COLORS;
@@ -703,6 +805,7 @@
 
   // "+5秒" rises from the end of the timer bar, where the added time just landed (float_time).
   function addTime(seconds, { pulse = false } = {}) {
+    if (state.game && state.game.unlimitedTime) return; // time: no clock to add to
     const added = state.clock.add(seconds, performance.now());
     if (added < 0.5) return;
     showClock(performance.now());
@@ -917,16 +1020,23 @@
   }
 
   // ---------- the game ----------
-  async function startGame(difficultyKey) {
+  // commands: the hidden commands of this game (["time", "operator", "number"], in that order).
+  async function startGame(difficultyKey, commands = []) {
     if (!persistenceAsked) {
       persistenceAsked = true;
       C.requestPersistence(navigator); // ask once, from this click
     }
     const game = new C.Game({ difficulty: difficultyKey });
+    game.unlimitedTime = commands.includes("time");
+    game.operatorsUnleashed = commands.includes("operator");
+    game.numbersUnleashed = commands.includes("number");
+    state.commands = commands;
+    state.titleCommands = [];
     state.game = game;
     setBusy(false);
     state.lastIds = new Set();
     state.started = performance.now();
+    state.awayAtStart = awayTime();
     state.clock = new C.Clock(game.difficulty.thinkingTime, game.difficulty.timeCap, performance.now());
     state.recall = null;
     state.kick = 0;
@@ -936,7 +1046,9 @@
     state.roundStarted = false;
     state.scratch = null;
     state.clearNoted = false;
-    state.clearCarry = false;
+    state.clearOffer = null;
+    state.holdClear = false;
+    state.freePlay = false;
     state.ending = false;
     proofOptions = null;
     setMode("game");
@@ -954,6 +1066,9 @@
     setPoints(0);
     if (game.difficulty.intro) audio.musicWithIntro(game.difficulty.intro, game.difficulty.music);
     else audio.music(game.difficulty.music);
+    // operator and number together clear the game at once: the clear screen comes before the first draw.
+    game.checkClear();
+    if (!(await settleClear()) || state.game !== game) return;
     drawCard();
     log(`${game.difficulty.name}でスタート！ 計算結果が10になる式を作りましょう。`);
     $("formula").focus();
@@ -970,7 +1085,7 @@
     closeWildMenu();
     if (state.roundStarted && !state.shopHeld && !game.shopLocked && game.rng.random() < game.shopChance) {
       await runShop();
-      if (state.game !== game || game.gameOver) return;
+      if (!(await settleClear()) || state.game !== game || game.gameOver) return;
     }
     const card = game.draw();
     state.roundStarted = true;
@@ -980,31 +1095,69 @@
     state.errorHint = "";
     $("log").textContent = "";
     $("draw-info").textContent = `ドロー ${game.score}：${cardLabel(card.symbol)}`;
-    if (state.clearCarry) {
-      state.clearCarry = false;
-      log("GAME CLEAR！ 数字と演算子を解き放ちました！", "good");
-    }
     afterChange($("draw-button"));
     addTime(game.difficulty.drawBonus);
     if (game.stackOver) {
       // Over the limit: the shop may still open once, a last chance for セーフティーネット.
       state.shopHeld = true;
       if (!game.shopLocked && game.rng.random() < game.shopChance) {
+        state.holdClear = true; // a clear bought here is offered after the shop is fully settled
         await runShop();
         if (state.game !== game) return;
         game.catchOverflow(); // a safety net bought in this very shop still saves the run
         afterChange();
         tracker.gameOverShopClosed(game);
+        state.holdClear = false;
+        if (!(await settleClear()) || state.game !== game) return;
       }
       if (game.stackOver) endGame("stack");
     }
   }
 
-  // Until the clear screen exists (a later version), a note in the messages; it stays for one more draw.
-  function noteClear() {
-    log("GAME CLEAR！ 数字と演算子を解き放ちました！", "good");
-    log("（クリアの画面は今後の版で作ります。このまま遊び続けられます）");
-    state.clearCarry = true;
+  // ---------- the clear (offer_clear_reward) ----------
+  // Once both 解き放たれた数字 and 演算子 are on, the clear screen asks whether to play on freely.
+  // Resolves true to play on (or when there is nothing to settle), false when the game ended there.
+  function settleClear() {
+    const game = state.game;
+    if (game && game.clearResult && !state.clearNoted && !state.shop && !state.holdClear) {
+      state.clearNoted = true;
+      state.clearOffer = offerClear(game);
+    }
+    return state.clearOffer || Promise.resolve(true);
+  }
+
+  // The clear comes first with its result and jingle; then 自由プレイ or back to the title.
+  function offerClear(game) {
+    state.clock.pause(performance.now());
+    tracker.cleared(game);
+    endScratch();
+    closeWildMenu();
+    hideStage();
+    audio.music(game.difficulty.clearMusic, { loop: false });
+    showClearScreen(game);
+    return new Promise((resolve) => {
+      state.clearChoice = (playOn) => {
+        state.clearChoice = null;
+        if (state.game !== game) return;
+        state.resultParticles.clear();
+        $("result-stamp").classList.remove("on");
+        if (playOn) {
+          state.freePlay = true;
+          tracker.enterFreePlay(); // nothing more is unlocked once the game is cleared
+          if (game.difficulty.intro) audio.musicWithIntro(game.difficulty.intro, game.difficulty.music);
+          else audio.music(game.difficulty.music);
+          show("play-screen");
+          state.clock.resume(performance.now());
+          log("自由プレイを続けます。", "good");
+          updatePreview();
+          $("formula").focus();
+          resolve(true);
+        } else {
+          resolve(false);
+          endGame("clear", { toTitle: true }); // the clear was the result: straight back to the title
+        }
+      };
+    });
   }
 
   // After the stack, the points or the items changed: show it all again. New cards fly in from `source`.
@@ -1023,12 +1176,7 @@
     renderItems();
     renderCombo();
     updatePreview();
-    if (game.clearResult && !state.clearNoted) {
-      state.clearNoted = true;
-      tracker.cleared(game);
-      tracker.enterFreePlay(); // the page plays on after a clear: nothing more is unlocked (free play)
-      noteClear();
-    }
+    settleClear();
   }
 
   async function submitFormula() {
@@ -1050,6 +1198,14 @@
       return toggleShopLock();
     }
     if (state.mode !== "game") return practiceSubmit(formula);
+    // A hidden command the player has found, typed in play: 任意コード実行？ (command_typed).
+    const typedCommands = C.modeCommands(toHalfWidth(formula));
+    if (typedCommands && tracker.commandTyped(typedCommands)) {
+      setFormula("");
+      state.errorHint = "";
+      updatePreview();
+      return;
+    }
     const before = game.stack.slice();
     const pointsBefore = game.points;
     let result;
@@ -1207,10 +1363,11 @@
     }
     afterChange(source || $("items"));
     if (game.score > scoreBefore) addTime((game.score - scoreBefore) * game.difficulty.drawBonus);
+    if (!(await settleClear()) || state.game !== game) return;
     if (game.shopRequested) {
       game.shopRequested = false;
       await runShop();
-      if (state.game !== game) return;
+      if (!(await settleClear()) || state.game !== game) return;
     }
     if (game.stackOver) endGame("stack");
   }
@@ -1276,6 +1433,7 @@
     const game = state.game;
     if (!game || !game.showShopLock) return;
     game.shopLocked = !game.shopLocked;
+    if (game.shopLocked) tracker.shopLockOn(game); // セールスお断り
     renderShopLock();
     updatePreview();
   }
@@ -1497,6 +1655,7 @@
       $("clock-seconds").textContent = "∞";
       $("clock-seconds").style.color = COLORS.MINT;
       $("clock-bar").style.width = "100%";
+      if (FX.dangerTint && state.mode === "game") target = C.dangerTarget({ stackLeft: game.limit - game.stack.length });
     } else if (playing) {
       const remaining = showClock(now);
       if (FX.dangerTint) {
@@ -1518,6 +1677,7 @@
     const paper = C.mix(COLORS.PAPER, COLORS.GOLD, state.flash * 0.7);
     $("stage").style.backgroundColor = paper;
     if (state.particles.active) state.particles.step(dt, paper);
+    if (state.resultParticles && state.resultParticles.active) state.resultParticles.step(dt, COLORS.PAPER);
     requestAnimationFrame(tick);
   }
 
@@ -1526,14 +1686,16 @@
     timeout: () => ["ゲームオーバー！ 残り時間が0秒になりました。", ""],
     zero: () => ["ゲームオーバー！ 0除算を行おうとしました。", "Guiltyyyyyy!!!!!!!"],
     give_up: () => ["ゲームオーバー！ ギブアップしました。", ""],
-    clear: () => ["GAME CLEAR！ クリア時のリザルト", "（　）内はクリアの後に遊んだ分です"],
+    clear: () => ["GAME CLEAR！ クリア時のリザルト", state.freePlay ? "括弧内はクリア後の自由プレイ分です。" : ""],
   };
 
-  async function endGame(reason) {
+  // reason: how the game stopped. A cleared game is kept as a clear, however its free play ended.
+  async function endGame(reason, { toTitle = false } = {}) {
     const game = state.game;
     if (!game || state.ending) return;
     state.ending = true;
-    if (game.clearResult) reason = "clear"; // a cleared game ends as a clear, however it stopped
+    const shownReason = reason;
+    if (game.clearResult) reason = "clear";
     game.over = reason;
     hideStage();
     endScratch();
@@ -1544,29 +1706,46 @@
       showShopPanel(false);
     }
     setBusy(true);
-    audio.music(reason === "clear" ? game.difficulty.clearMusic : "gameover.mp3", { loop: false });
-    const seconds = (performance.now() - state.started) / 1000;
+    if (toTitle) audio.stopMusic();
+    else audio.music("gameover.mp3", { loop: false }); // the clear had its jingle at the moment of clearing
+    const seconds = (performance.now() - state.started - (awayTime() - state.awayAtStart)) / 1000;
     if (proofOptions) proofOptions.slice = 40; // finish the first-ten proof at full speed
     await tracker.gameEnded(game, reason);
-    const record = C.makeRecord(game, reason, seconds, new Date(), tracker.thisGame.map((entry) => entry.name));
+    const record = C.makeRecord(game, reason, seconds, new Date(), tracker.thisGame.map((entry) => entry.name),
+                                state.commands);
     const beaten = C.recordResult(profile, record);
     const saved = C.saveProfile(storage, profile);
-    showResult(game, reason, seconds, beaten, saved);
+    state.lastDifficulty = game.difficulty.key;
+    state.lastCommands = state.commands;
+    if (toTitle) {
+      state.game = null;
+      state.ending = false;
+      setBusy(false);
+      renderTitle();
+      show("title-screen");
+      $("save-status").textContent = saved ? "クリアの記録を保存しました。" : "このブラウザでは記録を保存できませんでした。";
+      return;
+    }
+    showResult(game, shownReason, seconds, beaten, saved);
     state.game = null;
     state.ending = false;
   }
 
+  // reason: how the game stopped (after a clear, how its free play ended).
   function showResult(game, reason, seconds, beaten, saved) {
+    $("result-card").classList.remove("cleared");
     const [headline, sub] = HEADLINES[reason](game);
     $("result-headline").textContent = headline;
-    $("result-sub").textContent = sub || `難易度: ${game.difficulty.name}`;
+    $("result-sub").textContent = game.clearResult
+      ? `クリア済み（自由プレイ）・難易度: ${game.difficulty.name}${commandLabel(state.commands)}　括弧内はクリア後の自由プレイ分です。`
+      : sub || `難易度: ${game.difficulty.name}${commandLabel(state.commands)}`;
     const stats = $("result-stats");
     stats.textContent = "";
     const minutes = Math.floor(seconds / 60);
     // After a clear the numbers are those of the clear, with what free play added (result_value).
     const cleared = game.clearResult;
-    const value = (base, now, unit = "") => (cleared
-      ? `${base}${unit}（${now - base >= 0 ? "+" : ""}${now - base}）` : `${now}${unit}`);
+    const value = (base, now, unit = "") => (!cleared ? `${now}${unit}`
+      : state.freePlay ? `${base}${unit}（${now - base >= 0 ? "+" : ""}${now - base}）` : `${base}${unit}`);
     for (const [label, text] of [
       ["最終スコア（ドロー回数）", value(cleared?.score, game.score)],
       ["10を作った回数", value(cleared?.makes, game.makes)],
@@ -1601,8 +1780,126 @@
     const unlocked = tracker.thisGame;
     $("result-achievements").textContent = unlocked.length
       ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
-    state.lastDifficulty = game.difficulty.key;
+    setResultMode("result");
+    showTrivia(game, game.clearResult ? "clear" : reason);
     show("result-screen");
+  }
+
+  // 「ちなみに…」 (result_trivia): very lucky or unlucky first draws, or else a 10 that was still
+  // in the stack. The search takes up to five seconds, a little at a time, while the result shows.
+  async function showTrivia(game, reason) {
+    const box = $("result-trivia");
+    box.hidden = reason === "clear";
+    if (reason === "clear") return;
+    const text = $("result-trivia-text");
+    const odds = C.drawTrivia(game.firstTenDraws, game.difficulty);
+    if (odds) {
+      text.textContent = odds;
+      return;
+    }
+    // Over the limit, the card that was one too many is left out of the search.
+    const cards = game.stack.filter((card) => card.id !== game.gameOverDrawnId);
+    const ids = new Set(cards.map((card) => card.id));
+    const proven = tracker.hopelessIds;
+    const run = (state.triviaRun = (state.triviaRun || 0) + 1);
+    let hint = null;
+    if (!(proven && proven.size === ids.size && [...proven].every((id) => ids.has(id))) && cards.length) {
+      text.textContent = "残ったスタックで10を作れたか調べています…";
+      hint = await C.findTenExpressionAsync(cards, { timeLimit: 5 });
+    }
+    if (state.triviaRun === run) text.textContent = C.hintTrivia(hint);
+  }
+
+  function commandLabel(commands) {
+    return commands && commands.length ? `［${commands.join(",")}］` : "";
+  }
+
+  // The result card shows either the end of a game or, mid-game, the clear and its question.
+  function setResultMode(mode) {
+    const offer = mode === "clear-offer";
+    $("result-buttons").hidden = offer;
+    $("result-command").hidden = offer;
+    $("clear-buttons").hidden = !offer;
+    $("result-bests").hidden = offer;
+    $("result-achievements").hidden = offer;
+    if (offer) $("result-trivia").hidden = true;
+    $("result-command-status").textContent = "";
+    commandFields.result.clear();
+  }
+
+  // The clear: the numbers at that moment, and the choice to play on (offer_clear_reward).
+  function showClearScreen(game) {
+    const result = game.clearResult;
+    $("result-headline").textContent = "GAME CLEAR！ 数字と演算子を解き放ちました！";
+    $("result-sub").textContent = "クリア時の成績を確定しました。";
+    const stats = $("result-stats");
+    stats.textContent = "";
+    for (const [label, text] of [
+      ["最終スコア（ドロー回数）", `${result.score}`],
+      ["10を作った回数", `${result.makes}`],
+      ["最終ポイント", `${result.points}P`],
+      ["累計ポイント（今回の総獲得）", `${result.totalPoints}P`],
+    ]) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      stats.append(dt, dd);
+    }
+    const awards = $("result-awards");
+    awards.textContent = "";
+    for (const [title, count] of Object.entries(result.artAwardCounts)) {
+      const chip = document.createElement("span");
+      chip.textContent = `${title} ×${count}`;
+      awards.append(chip);
+    }
+    const highlight = $("result-highlight");
+    highlight.textContent = "";
+    if (game.highlight) {
+      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = 10`);
+      const note = document.createElement("small");
+      note.textContent = `このゲームのハイライト（${game.highlight.awards.join(" / ") || "芸術点なし"}）`;
+      highlight.append(note);
+    }
+    const unlocked = tracker.thisGame;
+    $("result-achievements").textContent = unlocked.length
+      ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
+    $("result-card").classList.add("cleared");
+    setResultMode("clear-offer");
+    $("result-achievements").hidden = !unlocked.length;
+    show("result-screen");
+    $("free-play").focus();
+    clearFanfare();
+  }
+
+  // A Congratulation!! stamp lands on the result with the jingle, and fireworks go off.
+  async function clearFanfare() {
+    const run = (state.fanfareRun = (state.fanfareRun || 0) + 1);
+    const stamp = $("result-stamp");
+    const card = $("result-card");
+    stamp.classList.remove("on");
+    state.resultParticles.clear();
+    await sleep(350);
+    if (state.fanfareRun !== run || !state.clearChoice) return;
+    stamp.classList.add("on");
+    await sleep(260); // the stamp hits the paper
+    if (state.fanfareRun !== run || !state.clearChoice) return;
+    card.classList.add("shake", "flash");
+    setTimeout(() => card.classList.remove("shake", "flash"), 700);
+    state.kick = 1.6;
+    const box = stamp.getBoundingClientRect();
+    resultBurst(box.left + box.width / 2, box.top + box.height / 2, 50, 1.4);
+    const area = card.getBoundingClientRect();
+    for (const [x, y] of [[0.15, 0.25], [0.85, 0.2], [0.5, 0.1], [0.25, 0.6], [0.75, 0.55]]) {
+      await sleep(240);
+      if (state.fanfareRun !== run || !state.clearChoice) return;
+      resultBurst(area.left + area.width * x, area.top + area.height * y, 28, 1.05);
+    }
+  }
+
+  function resultBurst(x, y, count, power) {
+    const canvas = $("result-particles").getBoundingClientRect();
+    state.resultParticles.burst(x - canvas.left, y - canvas.top, count, power);
   }
 
   // ---------- modes: the real game, the tutorial and 一問一答 share the play screen ----------
@@ -2135,9 +2432,27 @@
     show("records-screen");
   }
 
+  // ---------- time spent away (another window or tab in front): left out of the play time ----------
+  // The game clock itself keeps running, as in the window version; only the play time of the record
+  // counts what was spent with the game in front.
+  const away = { total: 0, since: null };
+  function markActive() {
+    const active = !document.hidden && document.hasFocus();
+    const now = performance.now();
+    if (!active && away.since === null) away.since = now;
+    else if (active && away.since !== null) {
+      away.total += now - away.since;
+      away.since = null;
+    }
+  }
+  const awayTime = () => away.total + (away.since === null ? 0 : performance.now() - away.since);
+
   // ---------- wiring ----------
   function setUp() {
     buildKeypad();
+    for (const type of ["blur", "focus"]) window.addEventListener(type, () => setTimeout(markActive, 0));
+    document.addEventListener("visibilitychange", markActive);
+    markActive();
     $("bgm-volume").addEventListener("change", () => setVolume("bgm", $("bgm-volume"), $("bgm-value")));
     $("se-volume").addEventListener("change", () => setVolume("se", $("se-volume"), $("se-value")));
     $("export-save").addEventListener("click", exportSave);
@@ -2179,11 +2494,35 @@
       C.saveConfig(storage, config);
     });
     // Pages: Enter on the result starts the same difficulty again; ← → turn the manual's pages.
+    commandFields.title = makeCommandField("title-command-input", "title-command", titleCommand);
+    commandFields.result = makeCommandField("result-command-input", "result-command", resultCommand);
+    $("free-play").addEventListener("click", () => state.clearChoice && state.clearChoice(true));
+    $("finish-clear").addEventListener("click", () => state.clearChoice && state.clearChoice(false));
     window.addEventListener("keydown", (event) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (!$("result-screen").hidden && event.key === "Enter") {
-        event.preventDefault();
-        $("again").click();
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const typing = document.activeElement && document.activeElement.matches("input:not([readonly]):not([type=range]):not([type=checkbox])");
+      if (!$("result-screen").hidden && state.clearChoice) {
+        // The clear: Enter (or y) plays on, n or q ends here.
+        const choice = { Enter: true, y: true, n: false, q: false }[event.key];
+        if (choice !== undefined) {
+          event.preventDefault();
+          state.clearChoice(choice);
+        }
+      } else if (!$("result-screen").hidden && !typing) {
+        if (commandFields.result.key(event)) event.preventDefault();
+        else if (event.key === "Enter") {
+          event.preventDefault();
+          $("again").click();
+        }
+      } else if (!$("title-screen").hidden && !typing) {
+        const enter = event.key === "Enter";
+        if (commandFields.title.key(event)) {
+          event.preventDefault();
+          if (!enter) renderTitleCommands(); // typing again clears an old message
+        } else if (event.key === "Escape" && state.titleCommands && state.titleCommands.length) {
+          state.titleCommands = [];
+          renderTitleCommands();
+        }
       } else if (!$("manual-screen").hidden && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
         event.preventDefault();
         turnManualPage(event.key === "ArrowRight" ? 1 : -1);
@@ -2271,7 +2610,7 @@
     $("play-screen").addEventListener("mousedown", (event) => {
       if (event.target.closest("button")) event.preventDefault();
     });
-    $("again").addEventListener("click", () => startGame(state.lastDifficulty || profile.last_difficulty));
+    $("again").addEventListener("click", () => startGame(state.lastDifficulty || profile.last_difficulty, state.lastCommands || []));
     $("to-title").addEventListener("click", () => {
       audio.stopMusic();
       renderTitle();
@@ -2297,6 +2636,7 @@
     window.addEventListener("keydown", unlock, { once: true, capture: true });
     state.backdrop = new C.Backdrop($("backdrop"));
     state.particles = new C.Particles($("stage-particles"));
+    state.resultParticles = new C.Particles($("result-particles"));
     requestAnimationFrame(tick);
     renderTitle();
     show("title-screen");

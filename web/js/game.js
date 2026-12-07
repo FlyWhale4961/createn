@@ -249,9 +249,7 @@
         this.drawsSinceMake += 1;
         if (this.drawsSinceMake >= this.comboWindow) this.comboCount = 0;
       }
-      if (this.score === 10 && this.makes === 0 && this.stack.length === 10) {
-        this.notify("first_ten_drawn", [...this.stack]);
-      }
+      this.checkFilled();
       this.catchOverflow();
       if (this.stackOver) this.gameOverDrawnId = card.id;
       return card;
@@ -297,7 +295,8 @@
       const earned = this.gainPoints(base, { madeTen: true });
       this.lastPointsEarned = earned;
       for (const [title] of this.lastAwards) this.artAwardCounts[title] = (this.artAwardCounts[title] || 0) + 1;
-      this.notify("made_ten", { source: checked.source, symbols: consumedSymbols(checked.source) });
+      this.notify("made_ten", { source: checked.source, symbols: consumedSymbols(checked.source),
+                                wild: checked.used.some((card) => card.symbol === WILD_NUMBER || card.symbol === WILD_OPERATOR) });
       const highlightAwards = this.lastAwards.map(([title]) => title).filter((title) => title !== "コンボ！");
       const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length,
                           afterClear: this.clearResult !== null };
@@ -586,6 +585,8 @@
         const expression = cheatExpression === undefined
           ? deps.findTenExpression(this.stack, { timeLimit: this.searchSeconds }) : cheatExpression;
         if (expression === null) {
+          // Which cheat sheet it was: the n-th one held (そこに無ければ無いですね counts presses of one sheet).
+          this.notify("cheat_sheet_missed", this.inventory.slice(0, position - 1).filter((held) => held.key === "cheat_sheet").length);
           return "現在のスタックから作れる10は見つかりませんでした。カンニングペーパーは消費されません。";
         }
         const usedIds = new Set(findItems(this.stack, expression).map((card) => card.id));
@@ -702,9 +703,15 @@
       return "消去しました: " + formatStack(removed);
     }
 
+    // The stack has just become full: whether it can make a 10 at all is checked elsewhere.
+    checkFilled() {
+      if (this.stack.length === this.limit) this.notify("stack_filled", [...this.stack]);
+    }
+
     addStackItem(symbol) {
       const card = { id: this.nextId++, symbol: this.unleashedSymbol(symbol) };
       this.stack.push(card);
+      this.checkFilled();
       this.catchOverflow();
       if (this.stackOver) this.gameOverDrawnId = card.id;
       return card;
@@ -724,7 +731,17 @@
     return highlight.awards.length * 1000 + highlight.consumed;
   }
 
+  // The hidden commands (裏コマンド): typed at the title or the result (mode_commands).
+  const MODE_COMMANDS = ["time", "operator", "number"];
+
+  // The commands in `text` (comma separated), or null if it is not only commands.
+  function modeCommands(text) {
+    const commands = String(text).trim().toLowerCase().split(",").map((part) => part.trim());
+    return commands.every((part) => MODE_COMMANDS.includes(part)) ? commands : null;
+  }
+
   return {
+    MODE_COMMANDS, modeCommands,
     Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL,
     WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
     SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack,

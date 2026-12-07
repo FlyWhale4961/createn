@@ -264,15 +264,47 @@ def snapshot(g):
     }
 
 
+class AwayLog:
+    """When the window was not the active one (another window in front, or minimized).
+
+    The UI thread marks it; the game thread asks how much of it fell after a moment, so the play
+    time of a game leaves out the time nobody was playing it.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.spans = []     # finished (start, end) spans, time.monotonic()
+        self.since = None   # start of the current span, while away
+
+    def mark(self, active, now):
+        with self.lock:
+            if not active and self.since is None:
+                self.since = now
+            elif active and self.since is not None:
+                self.spans.append((self.since, now))
+                self.since = None
+                del self.spans[:-200]  # old spans are of no use
+
+    def seconds_since(self, moment):
+        now = time.monotonic()
+        with self.lock:
+            spans = list(self.spans) + ([(self.since, now)] if self.since is not None else [])
+        return sum(max(0.0, end - max(start, moment)) for start, end in spans)
+
+
 class WindowPresenter(game.TerminalPresenter):
     """Runs on the game thread and turns every presenter call into a UI event."""
 
     window = True  # the tutorial talks about cards, keys and buttons
 
-    def __init__(self, events):
+    def __init__(self, events, away=None):
         self.events = events
         self.game = None
         self.shown_points = 0
+        self.away = away  # AwayLog of the window: time spent in other windows
+
+    def away_seconds(self, since):
+        return self.away.seconds_since(since) if self.away is not None else 0.0
 
     def emit(self, kind, value=None):
         self.events.put((kind, value))
@@ -396,6 +428,7 @@ class Board:
         self.root = root
         self.font = pick_font(root)
         self.events = queue.Queue()
+        self.away = AwayLog()  # time the window spent inactive (left out of the play time)
         self.pending = None
         self.scene = None
         self.symbols, self.capacity, self.tiles = [], 10, []
@@ -2169,7 +2202,14 @@ class Board:
         width = self.track.winfo_width() * min(1, max(0, seconds / max(limit, 1)))
         self.track.coords(self.bar, 0, 0, width, 14)
 
+    def window_active(self):
+        try:
+            return self.root.state() != "iconic" and self.root.focus_get() is not None
+        except (KeyError, tk.TclError):
+            return True
+
     def poll(self):
+        self.away.mark(self.window_active(), time.monotonic())
         while not self.events.empty():
             kind, value = self.events.get_nowait()
             if kind == "done":
@@ -2193,7 +2233,7 @@ class Board:
 
     # ---------- game thread ----------
     def run(self):
-        game.presenter = WindowPresenter(self.events)
+        game.presenter = WindowPresenter(self.events, self.away)
         game.print = lambda *parts, sep=" ", end="\n", **_: self.events.put(
             ("text", sep.join(map(str, parts)) + end))
         try:

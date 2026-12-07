@@ -8,7 +8,7 @@
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this, function (deps) {
   "use strict";
-  const { Fraction, isqrt } = deps;
+  const { Fraction, isqrt, formatGeneral } = deps;
 
   const WILD_NUMBER = "ワイルド数字";
   const WILD_OPERATOR = "ワイルド演算子";
@@ -70,6 +70,239 @@
     throw new ExpressionError("logの結果が対応範囲の有理数になりません。");
   }
 
+  // ---------- numbers with square roots (Surd in createn.py) ----------
+  const ROOT_TRIAL_PRIMES = [];
+  for (let p = 2; p < 10000; p++) {
+    let prime = true;
+    for (let q = 2; q * q <= p; q++) {
+      if (p % q === 0) {
+        prime = false;
+        break;
+      }
+    }
+    if (prime) ROOT_TRIAL_PRIMES.push(BigInt(p));
+  }
+  const ROOT_PRIME_LIMIT = 10000n ** 2n; // a cofactor left below this after trial division is a prime
+  const SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません。";
+  const SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません。";
+  const SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません。";
+  const SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。";
+  const HALF = new Fraction(1, 2);
+
+  // A root part [[p, e], ...] (primes ascending, 0 < e < 1) as text: the key of a term.
+  const keyText = (key) => key.map(([p, e]) => `${p}^${e.n}/${e.d}`).join("*");
+
+  // One term times another: whole powers of a prime move into the coefficient.
+  function times(key1, c1, key2, c2) {
+    const powers = new Map(key1.map(([p, e]) => [p, e]));
+    for (const [p, e] of key2) powers.set(p, (powers.get(p) || new Fraction(0)).add(e));
+    let c = c1.mul(c2);
+    const key = [];
+    for (const p of [...powers.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+      let e = powers.get(p);
+      const whole = e.n / e.d; // e >= 0, so this is the floor
+      if (whole) {
+        c = c.mul(new Fraction(p).pow(whole));
+        e = e.sub(new Fraction(whole));
+      }
+      if (!e.isZero()) key.push([p, e]);
+    }
+    return [key, c];
+  }
+
+  // An exact number with square roots in it: a sum of c * R (see Surd in createn.py).
+  class Surd {
+    constructor(terms = []) {
+      this.terms = new Map(); // key text -> { key, c }
+      for (const { key, c } of terms) this.addTerm(key, c);
+      for (const [text, term] of [...this.terms]) if (term.c.isZero()) this.terms.delete(text);
+    }
+
+    addTerm(key, c) {
+      const text = keyText(key);
+      const old = this.terms.get(text);
+      this.terms.set(text, { key, c: old ? old.c.add(c) : c });
+    }
+
+    static of(value) {
+      if (value instanceof Surd) return value;
+      return new Surd([{ key: [], c: Fraction.of(value) }]);
+    }
+
+    list() {
+      return [...this.terms.values()];
+    }
+
+    isRational() {
+      return this.list().every(({ key }) => !key.length);
+    }
+
+    rational() {
+      const term = this.terms.get("");
+      return term ? term.c : new Fraction(0);
+    }
+
+    isZero() {
+      return this.terms.size === 0;
+    }
+
+    equals(other) {
+      other = Surd.of(other instanceof Surd ? other : Fraction.of(other));
+      if (other.terms.size !== this.terms.size) return false;
+      for (const [text, { c }] of this.terms) {
+        const match = other.terms.get(text);
+        if (!match || !match.c.equals(c)) return false;
+      }
+      return true;
+    }
+
+    add(other) {
+      return new Surd([...this.list(), ...other.list()]);
+    }
+
+    neg() {
+      return new Surd(this.list().map(({ key, c }) => ({ key, c: c.neg() })));
+    }
+
+    sub(other) {
+      return this.add(other.neg());
+    }
+
+    mul(other) {
+      const terms = [];
+      for (const a of this.list()) {
+        for (const b of other.list()) {
+          const [key, c] = times(a.key, a.c, b.key, b.c);
+          terms.push({ key, c });
+        }
+      }
+      return new Surd(terms);
+    }
+
+    inverse() {
+      if (this.isZero()) throw new RangeError("division by zero");
+      const terms = this.list();
+      if (terms.length === 1) {
+        const [{ key, c }] = terms;
+        let newC = new Fraction(1).div(c);
+        const newKey = [];
+        for (const [p, e] of key) { // p^-e = p^(1-e) / p
+          newC = newC.div(new Fraction(p));
+          newKey.push([p, new Fraction(1).sub(e)]);
+        }
+        return new Surd([{ key: newKey, c: newC }]);
+      }
+      // A sum of square roots: times all its conjugates (√p -> -√p) the product is rational.
+      if (terms.some(({ key }) => key.some(([, e]) => !e.equals(HALF)))) throw new ExpressionError(SURD_SUM_ERROR);
+      const primes = [...new Set(terms.flatMap(({ key }) => key.map(([p]) => p)))]
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      if (primes.length > 5) throw new ExpressionError(SURD_SUM_ERROR);
+      let others = Surd.of(1);
+      for (let mask = 1; mask < 1 << primes.length; mask++) {
+        const flipped = new Set(primes.filter((_, i) => (mask >> i) & 1));
+        others = others.mul(new Surd(terms.map(({ key, c }) => ({
+          key, c: key.filter(([p]) => flipped.has(p)).length % 2 ? c.neg() : c,
+        }))));
+      }
+      const norm = this.mul(others);
+      return others.mul(Surd.of(new Fraction(1).div(norm.rational())));
+    }
+
+    div(other) {
+      return this.mul(other.inverse());
+    }
+
+    pow(exponent) {
+      let k = BigInt(exponent);
+      if (k < 0n) return this.inverse().pow(-k);
+      let result = Surd.of(1);
+      let base = this;
+      while (k) {
+        if (k & 1n) result = result.mul(base);
+        k >>= 1n;
+        if (k) base = base.mul(base);
+      }
+      return result;
+    }
+
+    sqrt() {
+      if (this.isZero()) return this;
+      const terms = this.list();
+      if (terms.length > 1) throw new ExpressionError(SURD_ROOT_ERROR);
+      const [{ key, c }] = terms;
+      if (c.cmp(0) < 0) throw new ExpressionError("負の数の平方根は計算できません。");
+      // √(a/b) = √(a*b) / b, and a*b = s^2 * (primes left once each).
+      let n = c.n * c.d;
+      let square = 1n;
+      const once = [];
+      for (const p of ROOT_TRIAL_PRIMES) {
+        if (n === 1n) break;
+        if (n % p) continue;
+        let count = 0n;
+        while (n % p === 0n) {
+          n /= p;
+          count += 1n;
+        }
+        square *= p ** (count / 2n);
+        if (count % 2n) once.push(p);
+      }
+      if (n > 1n) {
+        const root = isqrt(n);
+        if (root * root === n) square *= root;
+        else if (n < ROOT_PRIME_LIMIT) once.push(n);
+        else throw new ExpressionError(SURD_BIG_ERROR);
+      }
+      once.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const [rootKey, rootC] = times(once.map((p) => [p, HALF]), new Fraction(square, c.d),
+                                     key.map(([p, e]) => [p, e.div(new Fraction(2))]), new Fraction(1));
+      return new Surd([{ key: rootKey, c: rootC }]);
+    }
+
+    monomial(error) {
+      const terms = this.list();
+      if (terms.length > 1) throw new ExpressionError(error);
+      return terms[0] || { key: [], c: new Fraction(0) };
+    }
+
+    // A float near the value (for messages only), added up in a fixed order of the roots.
+    approximate() {
+      let total = 0;
+      for (const text of [...this.terms.keys()].sort()) {
+        const { key, c } = this.terms.get(text);
+        let term = c.toNumber();
+        for (const [p, e] of key) term *= Number(p) ** e.toNumber();
+        total += term;
+      }
+      return total;
+    }
+
+    // The result shown for a formula that is not 10 (format_value).
+    toString() {
+      if (this.isRational()) return this.rational().toString();
+      const value = this.approximate();
+      return Number.isFinite(value) ? "約" + formatGeneral(value, 6) : "とても大きな数";
+    }
+  }
+
+  // log with roots allowed: log(√2)_32 = 10. The answer itself is still rational (surd_log).
+  function surdLog(base, argument) {
+    if (base.isRational() && argument.isRational()) return Surd.of(exactLog(base.rational(), argument.rational()));
+    const b = base.monomial(SURD_LOG_ERROR);
+    const a = argument.monomial(SURD_LOG_ERROR);
+    if (b.c.cmp(0) <= 0 || base.equals(1)) throw new ExpressionError("logの底は0より大きく、1以外にしてください。");
+    if (a.c.cmp(0) <= 0) throw new ExpressionError("logの真数は0より大きくしてください。");
+    const ln = ({ key, c }) => key.reduce((sum, [p, e]) => sum + e.toNumber() * Math.log(Number(p)),
+                                          Math.log(c.toNumber()));
+    const approximation = ln(a) / ln(b);
+    if (!Number.isFinite(approximation)) throw new ExpressionError("logを計算できません。");
+    for (let denominator = 1; denominator <= 12; denominator++) {
+      const numerator = roundHalfEven(approximation * denominator);
+      if (Math.abs(numerator) > 100) continue;
+      if (base.pow(numerator).equals(argument.pow(denominator))) return Surd.of(new Fraction(numerator, denominator));
+    }
+    throw new ExpressionError("logの結果が対応範囲の有理数になりません。");
+  }
+
   const isDigit = (char) => char >= "0" && char <= "9";
 
   class ExpressionParser {
@@ -124,8 +357,9 @@
       let value = this.prefix();
       if (this.peek() === "^") {
         this.take();
-        const exponent = this.power();
-        if (!exponent.isInteger()) throw new ExpressionError("累乗の指数は整数にしてください。");
+        const power = this.power();
+        const exponent = power.rational();
+        if (!power.isRational() || !exponent.isInteger()) throw new ExpressionError("累乗の指数は整数にしてください。");
         if ((exponent.n < 0n ? -exponent.n : exponent.n) > 100n) {
           throw new ExpressionError("累乗の指数が大きすぎます。");
         }
@@ -154,21 +388,14 @@
       }
       if (this.peek() === "r") {
         this.take();
-        const value = this.prefix();
-        if (value.cmp(0) < 0) throw new ExpressionError("負の数の平方根は計算できません。");
-        const numerator = isqrt(value.n);
-        const denominator = isqrt(value.d);
-        if (numerator * numerator !== value.n || denominator * denominator !== value.d) {
-          throw new ExpressionError("平方根の結果が有理数になりません。");
-        }
-        return new Fraction(numerator, denominator);
+        return this.prefix().sqrt(); // √2 stays √2 (Surd), √4 is 2
       }
       if (this.source.startsWith("log", this.pos)) {
         this.pos += 3;
         const base = this.power();
         if (this.take() !== "_") throw new ExpressionError("logは log底_真数 の形で入力してください。");
         const argument = this.prefix();
-        return exactLog(base, argument);
+        return surdLog(base, argument);
       }
       return this.postfix();
     }
@@ -178,7 +405,7 @@
       while (this.peek() === "!" || this.peek() === "'") {
         const operator = this.take();
         if (operator === "'") {
-          value = new Fraction(0);
+          value = Surd.of(0);
           continue;
         }
         // k marks in a row are the k-fold factorial: 5!! = 5*3*1.
@@ -187,9 +414,12 @@
           this.take();
           order += 1n;
         }
-        if (!value.isInteger() || value.n < 0n) throw new ExpressionError("階乗には0以上の整数を使ってください。");
-        if (value.cmp(100) > 0) throw new ExpressionError("階乗の値が大きすぎます。");
-        value = new Fraction(multifactorial(value.n, order));
+        const whole = value.rational();
+        if (!value.isRational() || !whole.isInteger() || whole.n < 0n) {
+          throw new ExpressionError("階乗には0以上の整数を使ってください。");
+        }
+        if (whole.cmp(100) > 0) throw new ExpressionError("階乗の値が大きすぎます。");
+        value = Surd.of(new Fraction(multifactorial(whole.n, order)));
       }
       return value;
     }
@@ -203,7 +433,7 @@
         if (digits.length > 1 && digits.startsWith("0")) {
           throw new ExpressionError("多桁の数の先頭を0にはできません。");
         }
-        return new Fraction(BigInt(digits));
+        return Surd.of(new Fraction(BigInt(digits)));
       }
       if (char === "(") {
         this.take();
@@ -317,6 +547,8 @@
     MINUS_RUN_ERROR,
     evaluate,
     exactLog,
+    Surd,
+    surdLog,
     consumedSymbols,
     matchCards,
     findItems,

@@ -123,5 +123,17 @@
     }
   }
 
-  return { Fraction, gcd, isqrt, bitLength };
+  // Python's format(x, ".<precision>g") for a finite float.
+  function formatGeneral(x, precision) {
+    if (x === 0) return Object.is(x, -0) ? "-0" : "0";
+    const strip = (text) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
+    const [mantissa, power] = x.toExponential(precision - 1).split("e");
+    const exponent = Number(power);
+    if (exponent < -4 || exponent >= precision) {
+      return `${strip(mantissa)}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+    }
+    return strip(x.toFixed(Math.max(0, precision - 1 - exponent)));
+  }
+
+  return { Fraction, gcd, isqrt, bitLength, formatGeneral };
 });

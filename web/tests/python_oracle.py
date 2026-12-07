@@ -24,11 +24,11 @@ def answer(case):
     try:
         if "evaluate" in case:
             value = createn.ExpressionParser(case["evaluate"]).parse()
-            return {"ok": True, "value": createn.format_fraction(value)}
+            return {"ok": True, "value": createn.format_value(value)}
         game = createn.Make10Game()
         game.stack = [createn.Item(index, symbol) for index, symbol in enumerate(case["stack"], 1)]
         value, used = game.submit(case["formula"])
-        return {"ok": True, "value": createn.format_fraction(value),
+        return {"ok": True, "value": createn.format_value(value),
                 "used": sorted(item.id - 1 for item in used),
                 "awards": [list(award) for award in game.last_art_awards]}
     except createn.ExpressionError as error:

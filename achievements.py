@@ -119,7 +119,7 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("coincidence", "なんという偶然！", "S",
                     "ビックリ箱からビックリ箱を出現させる"),
         Achievement("hopeless", "どうしようもないよね", "B",
-                    "10を作れる組み合わせが一度もないまま、最初の10回のドローを終える"),
+                    "10を作れる組み合わせが一つもないまま、スタックが満杯になる"),
         Achievement("math_user", "数学の使い手？", "B",
                     "特殊演算子（^ ! √ log '）を2種類以上使って10を作る"),
         Achievement("fighter", "気分は格ゲーマー", "S", "5コンボ以上を達成する"),
@@ -137,6 +137,12 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("major", "メジャー", "B", "5〜9の数字だけを4つ以上使って10を作る"),
         Achievement("even_bet", "丁半博打_丁", "B", "0・2・4・6・8の数字だけを4つ以上使って10を作る"),
         Achievement("odd_bet", "丁半博打_半", "B", "1・3・5・7・9の数字だけを4つ以上使って10を作る"),
+        Achievement("no_sales", "セールスお断り", "B", "ショップ縛りをONにする"),
+        Achievement("grand_release", "大解放", "S",
+                    "解き放たれた○○購入後、他のアイテムを購入せずに解き放たれた○○を購入する"),
+        Achievement("louvre", "アンヴィタシオン・オ・ルーヴル", "SS",
+                    "ワイルド数字・ワイルド演算子なしで10を作り、5種類以上の芸術点を一度に獲得する"),
+        Achievement("nothing_there", "そこに無ければ無いですね", "B", "カンニングペーパーを消費せずに10回連続で使用する"),
     ]
     plays = [Achievement(f"plays_{count}", f"累計プレイ回数{count}回突破！", rarity,
                          f"ゲームを{count}回プレイする")
@@ -151,6 +157,9 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("prepared", "せっかく準備したんだから", "B",
                     "ルール説明にある「ここをクリックすると実績を獲得できます」をクリックする",
                     hint="ルール説明をよく読んでください"),
+        Achievement("arbitrary_code", "任意コード実行？", "S",
+                    "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）",
+                    hint="遊んでいる時に秘密の入力を行うと...？"),
     ]
     return tuple(fixed + plays + items + hidden)
 
@@ -305,9 +314,11 @@ class AchievementTracker:
         self.last_shop_draw: int | None = None
         self.last_formula: str | None = None
         self.hourglasses = 0  # hourglasses gained this play, from the shop or a ビックリ箱
+        self.cheat_streak = (None, 0)  # (which cheat sheet, presses in a row that found nothing)
         # Hidden commands and the free play after a clear make most achievements trivial:
         # while this is set, nothing is unlocked (counts and records still go on).
         self.suppressed = False
+        self.free_play = False  # playing on after a clear
         # prover(items, hurry) -> True when no 10 can be made. It may take seconds, so it runs in
         # a thread, gently while the game goes on, and at full speed once `hurry` is set.
         self.prover = prover
@@ -342,8 +353,10 @@ class AchievementTracker:
         self.last_shop_draw = None
         self.last_formula = None
         self.hourglasses = 0
+        self.cheat_streak = (None, 0)
         self.suppressed = bool(getattr(game, "unlimited_time", False) or getattr(game, "operators_unleashed", False)
                                or getattr(game, "numbers_unleashed", False))  # a hidden command is on
+        self.free_play = False
         self.proof = None
         self.hopeless_ids = None
         difficulty = getattr(game, "difficulty", None)
@@ -352,10 +365,12 @@ class AchievementTracker:
                 self.profile.last_difficulty = difficulty.key
                 self.profile.save()
 
-    def first_ten_drawn(self, game, items) -> None:
-        """Start proving, in the background, that the first ten cards cannot make a 10."""
+    def stack_filled(self, game, items) -> None:
+        """Start proving, in the background, that the stack that just became full cannot make a 10."""
         if self.prover is None or self.is_unlocked("hopeless"):
             return
+        if self.proof is not None and not self.proof["done"].is_set():
+            return  # one proof at a time (the one running is just as good)
         proof = {"done": threading.Event(), "hurry": threading.Event(), "hopeless": False,
                  "ids": frozenset(item.id for item in items)}
 
@@ -393,6 +408,19 @@ class AchievementTracker:
         finally:
             self.suppressed = suppressed
 
+    def command_typed(self, commands) -> bool:
+        """Hidden commands typed into the formula during a game (任意コード実行？).
+
+        Only commands this player has found (their achievement is unlocked) count; then the input is
+        taken as a command (True) and does nothing else. It counts in hidden-command games too
+        (typing it is the whole feat), but not in the free play after a clear.
+        """
+        known = {command for key, (command, _) in COMMAND_REWARDS.items() if self.is_unlocked(key)}
+        if self.free_play or not commands or not set(commands) <= known:
+            return False  # after a clear the commands are as good as on: no reason to type them
+        self.unlock_outside_game("arbitrary_code")
+        return True
+
     def tutorial_cleared(self) -> None:
         self.unlock_outside_game("tutorial")
 
@@ -408,6 +436,11 @@ class AchievementTracker:
 
     def enter_free_play(self) -> None:
         self.suppressed = True
+        self.free_play = True
+
+    def shop_lock_on(self, game) -> None:
+        """The ショップ縛り button turned on (セールスお断り), whether or not a shop came after."""
+        self.unlock("no_sales")
 
     def surprise_chain(self, game, key: str) -> None:
         self.unlock("coincidence")
@@ -444,8 +477,13 @@ class AchievementTracker:
             for key, allowed in DIGIT_SETS.items():
                 if set(digits) <= allowed:
                     self.unlock(key)
+        # アンヴィタシオン・オ・ルーヴル: five art awards at once (each title counts), with no wild card.
+        if not made.get("wild") and len(getattr(game, "last_art_awards", ())) >= 5:
+            self.unlock("louvre")
 
     def discarded_for_purchase(self, game, key: str) -> None:
+        if key == "cheat_sheet":
+            self.cheat_streak = (None, 0)
         self.unlock("heartbreak")
         if key == "vip_card":
             self.unlock("early_cancel")
@@ -477,7 +515,17 @@ class AchievementTracker:
         if offers and all(game.price_of(item) > game.points for item in offers):
             self.unlock("inflation")
 
+    def cheat_sheet_missed(self, game, which: int) -> None:
+        """A cheat sheet found nothing and stays: the same sheet ten times in a row (そこに無ければ無いですね)."""
+        last, count = self.cheat_streak
+        count = count + 1 if last == which else 1
+        self.cheat_streak = (which, count)
+        if count >= 10:
+            self.unlock("nothing_there")
+
     def item_used(self, game, key: str) -> None:
+        if key == "cheat_sheet":
+            self.cheat_streak = (None, 0)  # it found a 10 and was used up
         with self.profile.lock:
             self.profile.items_used[key] = self.profile.items_used.get(key, 0) + 1
             self.profile.save()
@@ -491,6 +539,12 @@ class AchievementTracker:
 
     def purchased_item(self, game, key: str) -> None:
         self.purchased.append(key)
+        if key == "cheat_sheet":
+            self.cheat_streak = (None, 0)  # the sheets held are counted anew
+        unleashed = ("unleashed_number", "unleashed_operator")
+        if key in unleashed and len(self.purchased) >= 2 and self.purchased[-2] in unleashed \
+                and self.purchased[-2] != key:
+            self.unlock("grand_release")  # 大解放: the two 解き放たれた○○ with nothing bought between
         self.check_wild_rates(game)
         self.check_inventory(game)
 

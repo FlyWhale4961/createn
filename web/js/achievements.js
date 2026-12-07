@@ -64,7 +64,7 @@
       achievement("game_master", "ミニマリスト", "SS", "難易度ハード以上で、アイテムを一切購入せずに総獲得ポイント50Pに到達する"),
       achievement("fake_clear", "ゲームクリア...？", "SS", "解き放たれた数字・演算子を購入せず、数字と演算子のワイルド化率を100%にする"),
       achievement("coincidence", "なんという偶然！", "S", "ビックリ箱からビックリ箱を出現させる"),
-      achievement("hopeless", "どうしようもないよね", "B", "10を作れる組み合わせが一度もないまま、最初の10回のドローを終える"),
+      achievement("hopeless", "どうしようもないよね", "B", "10を作れる組み合わせが一つもないまま、スタックが満杯になる"),
       achievement("math_user", "数学の使い手？", "B", "特殊演算子（^ ! √ log '）を2種類以上使って10を作る"),
       achievement("fighter", "気分は格ゲーマー", "S", "5コンボ以上を達成する"),
       achievement("speed_clear", "スピードクリア", "SS", "難易度ハード以上で、300ドロー以内にクリアする", HIDDEN_COMMAND_REWARD),
@@ -80,6 +80,12 @@
       achievement("major", "メジャー", "B", "5〜9の数字だけを4つ以上使って10を作る"),
       achievement("even_bet", "丁半博打_丁", "B", "0・2・4・6・8の数字だけを4つ以上使って10を作る"),
       achievement("odd_bet", "丁半博打_半", "B", "1・3・5・7・9の数字だけを4つ以上使って10を作る"),
+      achievement("no_sales", "セールスお断り", "B", "ショップ縛りをONにする"),
+      achievement("grand_release", "大解放", "S",
+        "解き放たれた○○購入後、他のアイテムを購入せずに解き放たれた○○を購入する"),
+      achievement("louvre", "アンヴィタシオン・オ・ルーヴル", "SS",
+        "ワイルド数字・ワイルド演算子なしで10を作り、5種類以上の芸術点を一度に獲得する"),
+      achievement("nothing_there", "そこに無ければ無いですね", "B", "カンニングペーパーを消費せずに10回連続で使用する"),
     ];
     const plays = PLAY_MILESTONES.map(([count, rarity]) =>
       achievement(`plays_${count}`, `累計プレイ回数${count}回突破！`, rarity, `ゲームを${count}回プレイする`));
@@ -89,6 +95,8 @@
     const hidden = [
       achievement("prepared", "せっかく準備したんだから", "B",
         "ルール説明にある「ここをクリックすると実績を獲得できます」をクリックする", "", "ルール説明をよく読んでください"),
+      achievement("arbitrary_code", "任意コード実行？", "S",
+        "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）", "", "遊んでいる時に秘密の入力を行うと...？"),
     ];
     return [...fixed, ...plays, ...items, ...hidden];
   }
@@ -144,10 +152,12 @@
       this.lastShopDraw = null;
       this.lastFormula = null;
       this.hourglasses = 0;
+      this.cheatStreak = [null, 0]; // (which cheat sheet, presses in a row that found nothing)
       // Hidden commands and the free play after a clear make most achievements trivial:
       // while this is set nothing is unlocked (counts and records still go on).
       this.suppressed = false;
-      this.proof = null; // the promise of the first-ten proof, while it runs
+      this.freePlay = false; // playing on after a clear
+      this.proof = null; // the promise of the full-stack proof, while it runs
       this.hopelessIds = null;
     }
 
@@ -183,6 +193,23 @@
 
     enterFreePlay() {
       this.suppressed = true;
+      this.freePlay = true;
+    }
+
+    // The ショップ縛り button turned on (セールスお断り), whether or not a shop came after.
+    shopLockOn() {
+      this.unlock("no_sales");
+    }
+
+    // Hidden commands typed into the formula during a game (任意コード実行？, command_typed). Only
+    // commands this player has found count; then the input is taken as a command (true).
+    commandTyped(commands) {
+      const known = new Set(Object.entries(COMMAND_REWARDS)
+        .filter(([key]) => this.isUnlocked(key)).map(([, [command]]) => command));
+      // After a clear the commands are as good as on: no reason to type them (no free play).
+      if (this.freePlay || !commands || !commands.length || !commands.every((command) => known.has(command))) return false;
+      this.unlockOutsideGame("arbitrary_code");
+      return true;
     }
 
     tutorialCleared() {
@@ -207,7 +234,9 @@
       this.lastShopDraw = null;
       this.lastFormula = null;
       this.hourglasses = 0;
+      this.cheatStreak = [null, 0]; // (which cheat sheet, presses in a row that found nothing)
       this.suppressed = Boolean(game.unlimitedTime || game.operatorsUnleashed || game.numbersUnleashed);
+      this.freePlay = false;
       this.proof = null;
       this.hopelessIds = null;
       if (game.difficulty.key !== this.profile.last_difficulty) {
@@ -216,16 +245,18 @@
       }
     }
 
-    // Prove, alongside the game, that the first ten cards cannot make a 10.
-    firstTenDrawn(game, cards) {
+    // The stack has just become full: prove beside the game that it cannot make a 10 (stack_filled).
+    stackFilled(game, cards) {
       if (!this.prover || this.isUnlocked("hopeless")) return;
+      if (this.proof && !this.proofDone) return; // one proof at a time (the one running is just as good)
       const ids = new Set(cards.map((card) => card.id));
+      this.proofDone = false;
       this.proof = Promise.resolve(this.prover([...cards])).then((hopeless) => {
         if (hopeless) {
           this.hopelessIds = ids;
           this.unlock("hopeless"); // announced the moment it is proven
         }
-      }, () => {});
+      }, () => {}).finally(() => { this.proofDone = true; });
     }
 
     hourglassObtained() {
@@ -261,9 +292,19 @@
           if (digits.every((digit) => allowed.includes(digit))) this.unlock(key);
         }
       }
+      // アンヴィタシオン・オ・ルーヴル: five art awards at once (each title counts), with no wild card.
+      if (!made.wild && (game.lastAwards || []).length >= 5) this.unlock("louvre");
+    }
+
+    // A cheat sheet found nothing and stays: the same sheet ten times in a row (そこに無ければ無いですね).
+    cheatSheetMissed(game, which) {
+      const [last, count] = this.cheatStreak;
+      this.cheatStreak = [which, last === which ? count + 1 : 1];
+      if (this.cheatStreak[1] >= 10) this.unlock("nothing_there");
     }
 
     discardedForPurchase(game, key) {
+      if (key === "cheat_sheet") this.cheatStreak = [null, 0];
       this.unlock("heartbreak");
       if (key === "vip_card") this.unlock("early_cancel");
       else if (key === "safety_net") this.unlock("no_responsibility");
@@ -300,6 +341,7 @@
     }
 
     itemUsed(game, key) {
+      if (key === "cheat_sheet") this.cheatStreak = [null, 0]; // it found a 10 and was used up
       this.profile.items_used[key] = (this.profile.items_used[key] || 0) + 1;
       this.save();
       this.unlock(`use_${key}`);
@@ -314,6 +356,12 @@
 
     purchasedItem(game, key) {
       this.purchased.push(key);
+      if (key === "cheat_sheet") this.cheatStreak = [null, 0]; // the sheets held are counted anew
+      const unleashed = ["unleashed_number", "unleashed_operator"];
+      const before = this.purchased[this.purchased.length - 2];
+      if (unleashed.includes(key) && unleashed.includes(before) && before !== key) {
+        this.unlock("grand_release"); // 大解放: the two 解き放たれた○○ with nothing bought between
+      }
       this.checkWildRates(game);
       this.checkInventory(game);
     }
@@ -377,7 +425,7 @@
   const EVENTS = {
     item_used: "itemUsed", purchased_item: "purchasedItem", discarded_for_purchase: "discardedForPurchase",
     hourglass_obtained: "hourglassObtained", amplifier_overdose: "amplifierOverdose", surprise_chain: "surpriseChain",
-    only_operator_drawn: "onlyOperatorDrawn", first_ten_drawn: "firstTenDrawn", made_ten: "madeTen",
+    only_operator_drawn: "onlyOperatorDrawn", stack_filled: "stackFilled", cheat_sheet_missed: "cheatSheetMissed", made_ten: "madeTen",
     divided_by_zero: "dividedByZero", item_overflow: "itemOverflow",
   };
 

@@ -383,7 +383,7 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .record-page .formula { font: 700 1.4rem var(--mono); }
 .record-page .note-line { color: var(--muted); font-size: 0.9rem; }
 .record-page .history { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
-.result-achievements { margin-top: 8px; font-weight: 700; color: #a86a00; }
+.result-achievements { margin: 8px 0 14px; font-weight: 700; color: #a86a00; }
 
 /* ---------- 実績の解除のお知らせ（右上から少し降りてきて、しばらくして消える） ---------- */
 .toasts { position: fixed; top: 12px; right: 18px; z-index: 80; display: grid; gap: 10px; justify-items: end; pointer-events: none; }
@@ -462,4 +462,38 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .manual-figure .fig-formula { font-size: 1.5rem; }
   .item-table td.name { white-space: normal; min-width: 6.5em; }
   .item-table th:first-child, .item-table td:first-child { display: none; }
+}
+
+/* ---------- 0.6: hidden commands, the clear, ちなみに ---------- */
+.command-line { margin-top: 12px; }
+.command-input { width: 100%; font: 600 1rem var(--mono); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--ink-line);
+                 background: rgba(0, 0, 0, 0.18); color: var(--paper); outline: none; }
+.command-input::placeholder { color: #8fa3a8; font-family: var(--font); font-weight: 400; }
+.command-input:focus { border-color: var(--mint); }
+.command-status { min-height: 1.2em; margin: 6px 0 0; font-size: 0.9rem; font-weight: 700; color: var(--gold); }
+.command-status.bad { color: #ff9a8a; }
+.difficulty-buttons.mode-on .button:not(.tutorial-button):not(:disabled) { box-shadow: 0 0 0 3px var(--gold); }
+.result-command .command-input { background: #ece6d4; color: var(--ink); border-color: #d6cfb8; }
+.result-command .command-input::placeholder { color: #8a8f87; }
+.result-card .command-status.bad { color: #b3261e; }
+.result-card .command-status { color: #a86a00; }
+.result-trivia { margin: 12px 0 16px; }
+.result-trivia h3 { font-size: 1.05rem; border-bottom: 2px solid var(--ink); margin-bottom: 4px; }
+.result-trivia p { margin: 0; line-height: 1.6; word-break: break-all; }
+.result-card.cleared h2 { color: #a86a00; }
+
+/* ---------- the clear: a Congratulation!! stamp and fireworks on the result ---------- */
+.result-card { position: relative; }
+.result-particles { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; border-radius: 12px; }
+.result-stamp { display: none; margin: 0 auto 14px; padding: 4px 20px; font-weight: 900; font-size: 2.4rem; color: #b3261e;
+                border: 5px solid #b3261e; border-radius: 12px; transform: rotate(-6deg); pointer-events: none; }
+.result-card.cleared .result-stamp { display: table; visibility: hidden; }
+.result-card.cleared .result-stamp.on { visibility: visible; animation: clear-stamp 0.3s cubic-bezier(0.3, 1.6, 0.6, 1) both; }
+@keyframes clear-stamp { from { transform: scale(2.8) rotate(-18deg); opacity: 0; } to { transform: rotate(-6deg); opacity: 1; } }
+.result-card.shake { animation: shake 0.35s ease-out; }
+.result-card.flash { box-shadow: 0 0 0 6px var(--gold), 0 0 40px rgba(255, 200, 106, 0.7); transition: box-shadow 0.15s; }
+#play-screen, .shop-panel, .button, .card, .item-slot, .quiz-item { user-select: none; -webkit-user-select: none; }
+#play-screen .log { user-select: text; -webkit-user-select: text; }
+@media (max-width: 600px) {
+  .result-stamp { font-size: 1.8rem; }
 }

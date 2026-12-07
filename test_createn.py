@@ -190,6 +190,7 @@ class Make10GameTests(unittest.TestCase):
                      patch("createn.tutorial_offer_due", return_value=False), \
                      patch("createn.start_menu", side_effect=[True] * count + [False]), \
                      patch("createn.play_one_game", return_value=True), \
+                     patch("createn.ask_continue", return_value=False), \
                      patch("createn.time.sleep") as sleep, redirect_stdout(output):
                     audio.return_value.cleared_this_session = cleared
                     main()
@@ -665,6 +666,8 @@ class Make10GameTests(unittest.TestCase):
         self.assertIsNone(Make10Game().clear_result)
 
     def test_clear_result_and_optional_free_play_do_not_draw_on_activation(self):
+        # The clear comes first, with its jingle; free play then ends like any game, with the game-over
+        # sound and a result that adds the free play in brackets.
         for selection, commands in [("", ["a1", "a1", "q"]),
                                     ("y", ["a1", "a1", "7+3", "q"])]:
             with self.subTest(selection=selection):
@@ -680,20 +683,40 @@ class Make10GameTests(unittest.TestCase):
                      patch.object(game, "draw", wraps=game.draw) as draw, \
                      patch("createn.find_ten_expression") as hint, \
                      redirect_stdout(output):
-                    play_one_game(audio)
+                    self.assertTrue(play_one_game(audio))
                 draw.assert_called_once()
                 hint.assert_not_called()
-                self.assertIn("GAME CLEAR！", output.getvalue())
-                self.assertIn("累計ポイント（今回の総獲得）: 0（+", output.getvalue())
-                self.assertNotIn("ゲームオーバー！", output.getvalue())
+                text = output.getvalue()
+                self.assertLess(text.index("GAME CLEAR！ 数字と演算子を解き放ちました！"),
+                                text.index("ゲームオーバー！ ギブアップしました。"))
+                self.assertIn("クリア済み：自由プレイが終わりました。", text)
+                self.assertIn("累計ポイント（今回の総獲得）: 0（+", text)
                 if selection == "y":
-                    self.assertIn("累計ポイント（今回の総獲得）: 0（+1）P", output.getvalue())
-                    self.assertIn("10を作った回数: 0（+1）", output.getvalue())
-                    self.assertIn("プリミティブ！: 0（+0）回", output.getvalue())
+                    self.assertIn("累計ポイント（今回の総獲得）: 0（+1）P", text)
+                    self.assertIn("10を作った回数: 0（+1）", text)
+                    self.assertIn("プリミティブ！: 0（+0）回", text)
                     self.assertFalse(game.unlimited_time)
                 self.assertEqual([call.args[0] for call in audio.music.call_args_list],
-                                 ["createn.mp3", "clear.mp3"])
+                                 ["createn.mp3", "clear.mp3", "createn.mp3", "gameover.mp3"])
                 self.assertEqual(audio.music.call_args.kwargs, {"loop": False})
+
+    def test_ending_at_the_clear_screen_goes_straight_back_to_the_menu(self):
+        game = self.game_with("7+3")
+        game.inventory = [next(item for item in SHOP_CATALOG if item.key == key)
+                          for key in ("unleashed_number", "unleashed_operator")]
+        audio = Mock()
+        output = io.StringIO()
+        with patch("createn.Make10Game", return_value=game), \
+             patch("createn.timed_input", side_effect=["a1", "a1"]), \
+             patch("builtins.input", return_value="n"), \
+             patch("createn.time.sleep"), redirect_stdout(output):
+            self.assertFalse(play_one_game(audio))
+        text = output.getvalue()
+        self.assertIn("GAME CLEAR！ 数字と演算子を解き放ちました！", text)
+        self.assertIn("クリアの記録を保存しました。", text)
+        self.assertNotIn("ゲームオーバー！", text)
+        self.assertNotIn("クリア時のリザルト", text)
+        self.assertEqual([call.args[0] for call in audio.music.call_args_list], ["createn.mp3", "clear.mp3"])
 
     def test_unleashed_effects_persist_for_draws_items_and_hacking(self):
         game = Make10Game(limit=30)
@@ -2177,6 +2200,82 @@ class AchievementTests(unittest.TestCase):
         game.listener = lambda event, key: getattr(self.tracker, event)(game, key)
         return game
 
+    def test_louvre_needs_five_kinds_of_award_at_once_and_no_wild_card(self):
+        game = self.wired_game("2*3+8/2-0")
+        game.submit("2*3+8/2-0")  # four kinds
+        self.assertNotIn("louvre", self.keys())
+        game = self.wired_game("100/2/2/5+5*1-0")
+        game.submit("100/2/2/5+5*1-0")  # six kinds
+        self.assertIn("louvre", self.keys())
+        louvre = self.tracker.by_key["louvre"]
+        self.assertEqual((louvre.name, louvre.rarity), ("アンヴィタシオン・オ・ルーヴル", "SS"))
+
+    def test_louvre_is_not_for_formulas_with_a_wild_card(self):
+        symbols = list("100/2/2/5+5*1-0")
+        symbols[1] = WILD_NUMBER
+        game = self.wired_game(symbols)
+        game.submit("100/2/2/5+5*1-0")
+        self.assertGreaterEqual(len(game.last_art_awards), 5)
+        self.assertNotIn("louvre", self.keys())
+
+    def test_louvre_counts_every_award_title(self):
+        # Five award titles at once (the fifth award sound), whatever they are.
+        game = self.wired_game("1*1+2*2+2+2+1")
+        game.submit("1*1+2*2+2+2+1")
+        titles = [title for title, _ in game.last_art_awards]
+        self.assertEqual(len(titles), 5, titles)
+        self.assertIn("louvre", self.keys())
+
+    def test_nothing_there_is_one_cheat_sheet_pressed_ten_times_for_nothing(self):
+        game = self.wired_game("11")
+        game.inventory = [catalog("cheat_sheet"), catalog("cheat_sheet")]
+        for _ in range(9):
+            game.activate_item(1)
+        game.activate_item(2)  # the other sheet breaks the run
+        self.assertNotIn("nothing_there", self.keys())
+        for _ in range(9):
+            game.activate_item(1)
+        self.assertNotIn("nothing_there", self.keys())
+        game.activate_item(1)
+        self.assertIn("nothing_there", self.keys())
+        self.assertEqual(len(game.inventory), 2)  # never used up
+        self.assertNotIn("use_cheat_sheet", self.keys())
+
+    def test_nothing_there_starts_over_when_the_sheet_finds_a_ten(self):
+        game = self.wired_game("11")
+        game.inventory = [catalog("cheat_sheet")] * 3
+        for _ in range(9):
+            game.activate_item(1)
+        game.stack = [Item(1, "7"), Item(2, "+"), Item(3, "3")]
+        game.activate_item(1)  # found: used up
+        game.stack = [Item(4, "1")]
+        game.activate_item(1)
+        self.assertNotIn("nothing_there", self.keys())
+
+    def test_grand_release_is_the_two_unleashed_items_bought_one_after_the_other(self):
+        game = self.wired_game()
+        game.listener("purchased_item", "unleashed_number")
+        game.listener("purchased_item", "unleashed_operator")
+        self.assertIn("grand_release", self.keys())
+
+    def test_grand_release_fails_when_something_is_bought_between(self):
+        game = self.wired_game()
+        for key in ("unleashed_number", "hourglass", "unleashed_operator"):
+            game.listener("purchased_item", key)
+        self.assertNotIn("grand_release", self.keys())
+
+    def test_no_sales_comes_when_the_shop_lock_is_turned_on_in_play(self):
+        game = Make10Game(rng=random.Random(0))
+        game.show_shop_lock = True
+        with patch("createn.Make10Game", return_value=game), patch("createn.tracker", self.tracker), \
+             patch("createn.timed_input", side_effect=["shop", "shop", "q"]), \
+             patch("createn.SHOP_CHANCE", 0.0), patch("createn.time.sleep"), \
+             patch("createn.find_ten_expression", return_value=None), redirect_stdout(io.StringIO()):
+            game.show_shop_lock = True
+            play_one_game(Mock(show_shop_lock=True), SessionOptions())
+        self.assertIn("no_sales", self.keys())
+        self.assertEqual(self.keys().count("no_sales"), 1)
+
     def test_every_item_has_a_use_achievement_and_rarities_are_valid(self):
         keys = {achievement.key for achievement in self.tracker.achievements}
         for item in SHOP_CATALOG:
@@ -2395,6 +2494,18 @@ class AchievementTests(unittest.TestCase):
             for _ in symbols:
                 game.draw()
 
+    def test_hopeless_when_a_bigger_stack_fills_up(self):
+        self.tracker.prover = lambda items, hurry: createn.proves_no_ten(items)
+        game = self.wired_game(limit=14)
+        self.draw_first_ten(game, "2345678992")
+        self.tracker.poll(game, wait=True)
+        self.assertNotIn("hopeless", self.keys())  # ten cards, but room for four more
+        self.draw_first_ten(game, "2299")
+        self.tracker.poll(game, wait=True)
+        self.assertIn("hopeless", self.keys())
+        self.assertEqual(self.tracker.by_key["hopeless"].condition,
+                         "10を作れる組み合わせが一つもないまま、スタックが満杯になる")
+
     def test_hopeless_first_ten_draws(self):
         self.tracker.prover = lambda items, hurry: createn.proves_no_ten(items)
         game = self.wired_game()
@@ -2421,7 +2532,7 @@ class AchievementTests(unittest.TestCase):
         self.tracker.game_ended(game, "give_up")
         self.assertIn("hopeless", self.keys())
 
-    def test_a_ten_made_early_means_the_first_ten_are_not_checked(self):
+    def test_a_stack_that_never_fills_is_never_checked(self):
         calls = []
         self.tracker.prover = lambda items, hurry: calls.append(items) or True
         game = self.wired_game()
@@ -3185,7 +3296,7 @@ class RewardAndNewAchievementTests(unittest.TestCase):
 
     def test_hidden_achievements_show_a_hint_until_unlocked(self):
         hidden = [a for a in self.tracker.achievements if a.hidden]
-        self.assertEqual([a.key for a in hidden], ["prepared"])
+        self.assertEqual([a.key for a in hidden], ["prepared", "arbitrary_code"])
         prepared = self.tracker.by_key["prepared"]
         self.assertEqual((prepared.name, prepared.rarity), ("せっかく準備したんだから", "B"))
         shown = dict((a.key, a) for a, _ in self.tracker.rows())["prepared"]
@@ -3593,6 +3704,46 @@ class MusicGainTests(unittest.TestCase):
         self.assertEqual(createn.MUSIC_GAIN, {"createn.mp3": 0.6})
 
 
+class SquareRootTests(unittest.TestCase):
+    """√ of a non-square stays exact: log(√2)_32 and (√2)^20 are worked out, not refused."""
+
+    def value(self, source):
+        return createn.ExpressionParser(source).parse()
+
+    def test_roots_that_make_ten(self):
+        for source in ("log(r2)_32", "r2*r2+8", "r8-r2-r2+10", "1/(r2-1)-r2+9", "r(r2)^4*5",
+                       "(r2+r3)^2-2*r6+5", "log(r(r2))_2+6", "r99999^2/99999*10", "4/(r2+r3+r5)*0+10"):
+            self.assertEqual(self.value(source), 10, source)
+
+    def test_roots_are_exact_numbers(self):
+        self.assertEqual(self.value("(r2)^20"), 1024)
+        self.assertEqual(self.value("log4_(r2)"), createn.Fraction(1, 4))
+        self.assertEqual(self.value("r12"), self.value("2*r3"))
+        self.assertEqual(self.value("r(2/3)"), self.value("r6/3"))
+        self.assertNotEqual(self.value("r2+r3"), self.value("r5"))
+        self.assertFalse(self.value("r2").is_rational())
+
+    def test_what_is_still_refused(self):
+        for source, message in (("r(3+2*r2)", "平方根は計算できません"), ("2/(r(r2)+1)", "割る計算"),
+                                ("(r2)^(r2)", "指数は整数"), ("log(1+r2)_2", "logの底と真数"),
+                                ("r(-2)", "負の数の平方根"), ("(r2)!", "階乗")):
+            with self.assertRaisesRegex(createn.ExpressionError, message):
+                self.value(source)
+
+    def test_a_root_that_is_not_ten_is_shown_roughly(self):
+        game = Make10Game()
+        game.stack = [Item(1, "√"), Item(2, "2")]
+        with self.assertRaisesRegex(createn.ExpressionError, "計算結果は 約1.41421 です"):
+            game.submit("r2")
+
+    def test_the_formula_from_the_report(self):
+        game = Make10Game()
+        game.stack = [Item(i, s) for i, s in enumerate(["log", "√", "2", "3", "2"], 1)]
+        value, used = game.submit("log(r2)_32")
+        self.assertEqual(value, 10)
+        self.assertEqual(game.stack, [])
+
+
 class HiddenCommandRewardTests(unittest.TestCase):
     def setUp(self):
         import achievements
@@ -3617,6 +3768,53 @@ class HiddenCommandRewardTests(unittest.TestCase):
         self.tracker.game_started(game)
         game.listener = lambda event, data: getattr(self.tracker, event)(game, data)
         return game
+
+    def play_typing(self, *typed):
+        """Play a game where `typed` is entered into the formula, then give up."""
+        game = Make10Game(difficulty=difficulty("hard"), rng=random.Random(0))
+        output = io.StringIO()
+        with patch("createn.Make10Game", return_value=game), patch("createn.tracker", self.tracker), \
+             patch("createn.timed_input", side_effect=[*typed, "q"]), \
+             patch("createn.SHOP_CHANCE", 0.0), patch("createn.time.sleep"), \
+             patch("createn.find_ten_expression", return_value=None), redirect_stdout(output):
+            play_one_game(Mock(), SessionOptions())
+        return output.getvalue()
+
+    def test_typing_a_found_command_in_play_is_arbitrary_code(self):
+        self.tracker.unlock("time_free")  # time is found
+        output = self.play_typing(" Time ")
+        self.assertIn("arbitrary_code", self.keys())
+        self.assertNotIn("入力エラー", output)  # taken as a command, not as a formula
+        achievement = self.tracker.by_key["arbitrary_code"]
+        self.assertEqual((achievement.name, achievement.rarity, achievement.hidden), ("任意コード実行？", "S", True))
+
+    def test_commands_not_found_yet_are_only_wrong_formulas(self):
+        self.tracker.unlock("time_free")  # only time is found
+        for typed in ("number", "time,number", "operator", "time,", "times"):
+            output = self.play_typing(typed)
+            self.assertNotIn("arbitrary_code", self.keys(), typed)
+            self.assertIn("入力エラー", output, typed)
+        self.tracker.unlock("speed_clear")
+        self.play_typing("time,number")
+        self.assertIn("arbitrary_code", self.keys())
+
+    def test_arbitrary_code_counts_in_hidden_command_games_but_not_in_free_play(self):
+        self.tracker.unlock("all_operators")
+        self.tracker.enter_free_play()  # after a clear the commands are as good as on
+        self.assertFalse(self.tracker.command_typed(["operator"]))
+        self.assertNotIn("arbitrary_code", self.keys())
+        game = Make10Game(difficulty=difficulty("hard"))
+        game.operators_unleashed = True  # a hidden-command game
+        self.tracker.game_started(game)
+        self.assertTrue(self.tracker.suppressed)
+        self.assertTrue(self.tracker.command_typed(["operator"]))
+        self.assertIn("arbitrary_code", self.keys())
+        self.assertFalse(self.tracker.command_typed(["number"]))
+
+    def test_mode_commands_are_read_like_the_menu_reads_them(self):
+        self.assertEqual(createn.mode_commands("time, Number"), ["time", "number"])
+        for text in ("", "time,", "time number", "q", "7+3"):
+            self.assertIsNone(createn.mode_commands(text), text)
 
     def test_locked_command_rewards_name_nothing(self):
         for key in ("all_operators", "speed_clear", "time_free"):

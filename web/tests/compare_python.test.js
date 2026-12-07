@@ -75,6 +75,20 @@ function wellFormed(random, depth = 0) {
   return `${wellFormed(random, depth + 1)}${operator}${wellFormed(random, depth + 1)}`;
 }
 
+// Formulas full of square roots of non-squares (√2, √(√2), √8...).
+function withRoots(random, depth = 0) {
+  const roll = random();
+  if (depth > 2 || roll < 0.3) {
+    return pick(random, ["r2", "r3", "r5", "r6", "r8", "r12", "r(r2)", "r(r(2))", "2", "3", "10", "r(2/3)", "r50", "r(99999)"]);
+  }
+  if (roll < 0.4) return `(${withRoots(random, depth + 1)})`;
+  if (roll < 0.47) return `r(${withRoots(random, depth + 1)})`;
+  if (roll < 0.55) return `(${withRoots(random, depth + 1)})^${pick(random, ["2", "3", "4", "-1", "-2", "8", "20"])}`;
+  if (roll < 0.62) return `log(${withRoots(random, depth + 1)})_(${withRoots(random, depth + 1)})`;
+  const operator = pick(random, ["+", "-", "*", "/", "*", "/"]);
+  return `${withRoots(random, depth + 1)}${operator}${withRoots(random, depth + 1)}`;
+}
+
 // Anything the input box accepts, to compare error messages.
 function noise(random) {
   const alphabet = ["0", "1", "2", "5", "9", "+", "-", "*", "/", "^", "!", "r", "'", "(", ")", "_", "log", "l", "o", "g", "x", " "];
@@ -112,9 +126,17 @@ function makeCases(count, seed) {
     }
     cases.push({ stack, formula });
   }
+  // Square roots that stay roots (√2), their sums, products, powers, quotients and logs.
+  for (let i = 0; i < 1500; i++) {
+    const formula = withRoots(random);
+    cases.push(random() < 0.7 ? { evaluate: formula } : { stack: [...formula.replace(/log/g, "L")].filter((c) => !"()_".includes(c))
+      .map((c) => (c === "L" ? "log" : c === "r" ? "√" : c)), formula });
+  }
   // Fixed cases from the rules, checked every time.
   for (const formula of ["7+3", "4--6", "4-(-6)", "2*-3", "2*--3", "9---8", "-2^2", "(-2)^2", "017-7", "10/0", "0^-1",
-    "5!!", "r9+7", "log3_9+8", "log5_(5^7)+3", "7'+10", "(3+7)'", "1/3*30", "0", "", "  ", "10+0", "3+7)"]) {
+    "5!!", "r9+7", "log3_9+8", "log5_(5^7)+3", "7'+10", "(3+7)'", "1/3*30", "0", "", "  ", "10+0", "3+7)",
+    "log(r2)_32", "(r2)^20", "r2*r2+8", "r8-r2-r2+10", "1/(r2-1)-r2+9", "(r2+r3)^2-2*r6+5", "r(3+2*r2)", "2/(r(r2)+1)",
+    "log(r(r2))_2+6", "r(100!)", "(r2)^(r2)", "r2!", "-r2*3", "r(-2)", "log(1+r2)_2"]) {
     cases.push({ evaluate: formula });
     cases.push({ stack: [...formula].filter((c) => !"() _".includes(c)), formula });
   }

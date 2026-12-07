@@ -622,9 +622,7 @@ class Make10Game:
             self.draws_since_make10 += 1
             if self.draws_since_make10 >= self.combo_window:
                 self.combo_count = 0
-        if self.score == 10 and self.make10_count == 0 and len(self.stack) == 10:
-            # The first ten draws, untouched: whether a 10 was possible at all is checked elsewhere.
-            self._notify("first_ten_drawn", list(self.stack))
+        self._check_filled()
         self._catch_overflow()
         if self.game_over:
             self.game_over_drawn_item_id = item.id
@@ -654,7 +652,7 @@ class Make10Game:
         digits = tuple(symbol for symbol in pool if symbol.isdigit())
         return self._pick_operator(operators) if self.rng.random() < share else self.rng.choice(digits)
 
-    def submit(self, expression: str, require_all: bool = False) -> tuple[Fraction, list[Item]]:
+    def submit(self, expression: str, require_all: bool = False) -> tuple[Surd, list[Item]]:
         """Evaluate a direct expression and consume matching stack items.
 
         require_all (一問一答) rejects a formula that leaves any card unused.
@@ -680,7 +678,7 @@ class Make10Game:
                 self._notify("divided_by_zero", exc)  # fatal error, on every difficulty
             raise
         if value != 10:
-            raise ExpressionError(f"計算結果は {format_fraction(value)} です。10ではありません。")
+            raise ExpressionError(f"計算結果は {format_value(value)} です。10ではありません。")
 
         used_ids = {item.id for item in used}
         self.stack = [item for item in self.stack if item.id not in used_ids]
@@ -691,7 +689,8 @@ class Make10Game:
         self.last_points_earned = earned
         for title, _ in self.last_art_awards:
             self.art_award_counts[title] = self.art_award_counts.get(title, 0) + 1
-        self._notify("made_ten", {"source": source, "symbols": self._consumed_symbols(source)})
+        self._notify("made_ten", {"source": source, "symbols": self._consumed_symbols(source),
+                                  "wild": any(item.symbol in (WILD_NUMBER, WILD_OPERATOR) for item in used)})
         highlight_awards = tuple(
             title for title, _ in self.last_art_awards if title != "コンボ！"
         )
@@ -1031,6 +1030,9 @@ class Make10Game:
         elif item.key == "cheat_sheet":
             expression = find_ten_expression(self.stack)
             if expression is None:
+                # Which cheat sheet it was: the n-th one held (そこに無ければ無いですね counts presses of one sheet).
+                self._notify("cheat_sheet_missed",
+                             sum(entry.key == "cheat_sheet" for entry in self.inventory[:position - 1]))
                 return ("現在のスタックから作れる10は見つかりませんでした。"
                         "カンニングペーパーは消費されません。")
             used_ids = {entry.id for entry in self._find_items(expression)}
@@ -1147,17 +1149,23 @@ class Make10Game:
         self.stack = [entry for entry in self.stack if entry not in removed]
         return "消去しました: " + format_stack(removed)
 
+    def _check_filled(self) -> None:
+        """The stack has just become full: whether it can make a 10 at all is checked elsewhere."""
+        if len(self.stack) == self.limit:
+            self._notify("stack_filled", list(self.stack))
+
     def _add_stack_item(self, symbol: str) -> Item:
         item = Item(self._next_id, self._unleashed_symbol(symbol))
         self._next_id += 1
         self.stack.append(item)
+        self._check_filled()
         self._catch_overflow()
         if self.game_over:
             self.game_over_drawn_item_id = item.id
         return item
 
     @staticmethod
-    def _evaluate(source: str) -> Fraction:
+    def _evaluate(source: str) -> "Surd":
         return ExpressionParser(source).parse()
 
 
@@ -1181,6 +1189,222 @@ def exact_log(base: Fraction, argument: Fraction) -> Fraction:
                 return Fraction(numerator, denominator)
         except (OverflowError, ZeroDivisionError):
             continue
+    raise ExpressionError("logの結果が対応範囲の有理数になりません。")
+
+
+ROOT_TRIAL_PRIMES = tuple(p for p in range(2, 10_000) if all(p % q for q in range(2, math.isqrt(p) + 1)))
+ROOT_PRIME_LIMIT = 10_000 ** 2  # a cofactor left below this after trial division is a prime
+SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません。"
+SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません。"
+SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません。"
+SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。"
+
+
+class Surd:
+    """An exact number with square roots in it: a sum of c * R.
+
+    c is a Fraction and R a product of primes to fractional powers 0 < e < 1 (√2 = 2^(1/2),
+    √√2 = 2^(1/4)), kept as a sorted tuple ((p, e), ...); () is the rational part. Distinct R are
+    linearly independent over the rationals, so two numbers are equal exactly when their terms are,
+    and log(√2)_32 = 10 or (√2)^20 = 1024 are seen exactly.
+    """
+
+    __slots__ = ("terms",)
+
+    def __init__(self, terms=None) -> None:
+        self.terms: dict[tuple, Fraction] = {key: c for key, c in (terms or {}).items() if c != 0}
+
+    @staticmethod
+    def of(value) -> "Surd":
+        return value if isinstance(value, Surd) else Surd({(): Fraction(value)})
+
+    def is_rational(self) -> bool:
+        return all(not key for key in self.terms)
+
+    def rational(self) -> Fraction:
+        return self.terms.get((), Fraction(0))
+
+    def is_zero(self) -> bool:
+        return not self.terms
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, (int, Fraction)):
+            other = Surd.of(other)
+        return isinstance(other, Surd) and self.terms == other.terms
+
+    __hash__ = None
+
+    def __add__(self, other: "Surd") -> "Surd":
+        terms = dict(self.terms)
+        for key, c in other.terms.items():
+            terms[key] = terms.get(key, Fraction(0)) + c
+        return Surd(terms)
+
+    def __neg__(self) -> "Surd":
+        return Surd({key: -c for key, c in self.terms.items()})
+
+    def __sub__(self, other: "Surd") -> "Surd":
+        return self + (-other)
+
+    @staticmethod
+    def _times(key1, c1, key2, c2):
+        """One term times another: whole powers of a prime move into the coefficient."""
+        powers = dict(key1)
+        for p, e in key2:
+            powers[p] = powers.get(p, Fraction(0)) + e
+        c = c1 * c2
+        key = []
+        for p in sorted(powers):
+            e = powers[p]
+            whole = e.numerator // e.denominator
+            if whole:
+                c *= Fraction(p) ** whole
+                e -= whole
+            if e:
+                key.append((p, e))
+        return tuple(key), c
+
+    def __mul__(self, other: "Surd") -> "Surd":
+        terms: dict[tuple, Fraction] = {}
+        for key1, c1 in self.terms.items():
+            for key2, c2 in other.terms.items():
+                key, c = Surd._times(key1, c1, key2, c2)
+                terms[key] = terms.get(key, Fraction(0)) + c
+        return Surd(terms)
+
+    def inverse(self) -> "Surd":
+        if not self.terms:
+            raise ZeroDivisionError
+        if len(self.terms) == 1:
+            ((key, c),) = self.terms.items()
+            new_c = 1 / c
+            new_key = []
+            for p, e in key:  # p^-e = p^(1-e) / p
+                new_c /= p
+                new_key.append((p, 1 - e))
+            return Surd({tuple(new_key): new_c})
+        # A sum of square roots: times all its conjugates (√p -> -√p) the product is rational.
+        if any(e != Fraction(1, 2) for key in self.terms for _, e in key):
+            raise ExpressionError(SURD_SUM_ERROR)
+        primes = sorted({p for key in self.terms for p, _ in key})
+        if len(primes) > 5:
+            raise ExpressionError(SURD_SUM_ERROR)
+        others = Surd.of(1)
+        for mask in range(1, 1 << len(primes)):
+            flipped = {primes[i] for i in range(len(primes)) if mask >> i & 1}
+            others = others * Surd({key: -c if sum(p in flipped for p, _ in key) % 2 else c
+                                    for key, c in self.terms.items()})
+        norm = self * others
+        return others * Surd.of(1 / norm.rational())
+
+    def __truediv__(self, other: "Surd") -> "Surd":
+        return self * other.inverse()
+
+    def __pow__(self, exponent: int) -> "Surd":
+        if exponent < 0:
+            return self.inverse() ** -exponent
+        result, base = Surd.of(1), self
+        while exponent:
+            if exponent & 1:
+                result = result * base
+            exponent >>= 1
+            if exponent:
+                base = base * base
+        return result
+
+    def sqrt(self) -> "Surd":
+        if not self.terms:
+            return self
+        if len(self.terms) > 1:
+            raise ExpressionError(SURD_ROOT_ERROR)
+        ((key, c),) = self.terms.items()
+        if c < 0:
+            raise ExpressionError("負の数の平方根は計算できません。")
+        # √(a/b) = √(a*b) / b, and a*b = s^2 * (primes left once each).
+        n = c.numerator * c.denominator
+        square, once = 1, []
+        for p in ROOT_TRIAL_PRIMES:
+            if n == 1:
+                break
+            if n % p:
+                continue
+            count = 0
+            while n % p == 0:
+                n //= p
+                count += 1
+            square *= p ** (count // 2)
+            if count % 2:
+                once.append(p)
+        if n > 1:
+            root = math.isqrt(n)
+            if root * root == n:
+                square *= root
+            elif n < ROOT_PRIME_LIMIT:
+                once.append(n)
+            else:
+                raise ExpressionError(SURD_BIG_ERROR)
+        half = Fraction(1, 2)
+        root_key, root_c = Surd._times(tuple((p, half) for p in sorted(once)), Fraction(square, c.denominator),
+                                       tuple((p, e / 2) for p, e in key), Fraction(1))
+        return Surd({root_key: root_c})
+
+    def monomial(self, error: str) -> tuple[tuple, Fraction]:
+        if len(self.terms) > 1:
+            raise ExpressionError(error)
+        return next(iter(self.terms.items()), ((), Fraction(0)))
+
+    def approximate(self) -> float:
+        """A float near the value (for messages only), added up in a fixed order of the roots."""
+        total = 0.0
+        for key in sorted(self.terms, key=surd_key_text):
+            term = float(self.terms[key])
+            for p, e in key:
+                term *= p ** float(e)
+            total += term
+        return total
+
+
+def surd_key_text(key: tuple) -> str:
+    return "*".join(f"{p}^{e.numerator}/{e.denominator}" for p, e in key)
+
+
+def format_value(value: Surd) -> str:
+    """The result shown for a formula that is not 10: exact, or about so much with roots in it."""
+    if value.is_rational():
+        return format_fraction(value.rational())
+    try:
+        approximate = value.approximate()
+    except OverflowError:
+        approximate = math.inf
+    return "約" + format(approximate, ".6g") if math.isfinite(approximate) else "とても大きな数"
+
+
+def surd_log(base: Surd, argument: Surd) -> Surd:
+    """log with roots allowed: log(√2)_32 = 10. The answer itself is still rational."""
+    if base.is_rational() and argument.is_rational():
+        return Surd.of(exact_log(base.rational(), argument.rational()))
+    base_key, base_c = base.monomial(SURD_LOG_ERROR)
+    argument_key, argument_c = argument.monomial(SURD_LOG_ERROR)
+    if base_c <= 0 or base == 1:
+        raise ExpressionError("logの底は0より大きく、1以外にしてください。")
+    if argument_c <= 0:
+        raise ExpressionError("logの真数は0より大きくしてください。")
+    def ln(key, c):
+        total = math.log(float(c))
+        for p, e in key:
+            total += float(e) * math.log(p)
+        return total
+
+    try:
+        approximation = ln(argument_key, argument_c) / ln(base_key, base_c)
+    except (OverflowError, ValueError, ZeroDivisionError) as exc:
+        raise ExpressionError("logを計算できません。") from exc
+    for denominator in range(1, 13):
+        numerator = round(approximation * denominator)
+        if abs(numerator) > 100:
+            continue
+        if base ** numerator == argument ** denominator:
+            return Surd.of(Fraction(numerator, denominator))
     raise ExpressionError("logの結果が対応範囲の有理数になりません。")
 
 
@@ -1210,7 +1434,7 @@ class ExpressionParser:
         self.pos = 0
         self.inventory_processing = False
 
-    def parse(self) -> Fraction:
+    def parse(self) -> Surd:
         reject_minus_runs(self.source)
         try:
             value = self.expression()
@@ -1222,7 +1446,7 @@ class ExpressionParser:
                 raise
             raise ExpressionError("計算できない式です。") from exc
 
-    def expression(self) -> Fraction:
+    def expression(self) -> Surd:
         value = self.term()
         while self.peek() in ("+", "-"):
             operator = self.take()
@@ -1232,7 +1456,7 @@ class ExpressionParser:
             value = value + right if operator == "+" else value - right
         return value
 
-    def term(self) -> Fraction:
+    def term(self) -> Surd:
         value = self.power()
         while self.peek() in ("*", "/"):
             operator = self.take()
@@ -1244,12 +1468,13 @@ class ExpressionParser:
             value = value * right if operator == "*" else value / right
         return value
 
-    def power(self) -> Fraction:
+    def power(self) -> Surd:
         value = self.prefix()
         if self.peek() == "^":
             self.take()
-            exponent = self.power()
-            if exponent.denominator != 1:
+            power = self.power()
+            exponent = power.rational()
+            if not power.is_rational() or exponent.denominator != 1:
                 raise ExpressionError("累乗の指数は整数にしてください。")
             if abs(exponent.numerator) > 100:
                 raise ExpressionError("累乗の指数が大きすぎます。")
@@ -1258,7 +1483,7 @@ class ExpressionParser:
             value = value ** exponent.numerator
         return value
 
-    def prefix(self) -> Fraction:
+    def prefix(self) -> Surd:
         if self.peek() == "-":
             self.take()
             if self.peek() == "-":
@@ -1273,29 +1498,22 @@ class ExpressionParser:
             return -value
         if self.peek() == "r":
             self.take()
-            value = self.prefix()
-            if value < 0:
-                raise ExpressionError("負の数の平方根は計算できません。")
-            numerator = math.isqrt(value.numerator)
-            denominator = math.isqrt(value.denominator)
-            if numerator**2 != value.numerator or denominator**2 != value.denominator:
-                raise ExpressionError("平方根の結果が有理数になりません。")
-            return Fraction(numerator, denominator)
+            return self.prefix().sqrt()  # √2 stays √2 (Surd), √4 is 2
         if self.source.startswith("log", self.pos):
             self.pos += 3
             base = self.power()
             if self.take() != "_":
                 raise ExpressionError("logは log底_真数 の形で入力してください。")
             argument = self.prefix()
-            return exact_log(base, argument)
+            return surd_log(base, argument)
         return self.postfix()
 
-    def postfix(self) -> Fraction:
+    def postfix(self) -> Surd:
         value = self.primary()
         while self.peek() in ("!", "'"):
             operator = self.take()
             if operator == "'":
-                value = Fraction(0)
+                value = Surd.of(0)
                 continue
             # k marks in a row are the k-fold factorial: 5!! = 5*3*1, 7!!! = 7*4*1.
             # (3!)! needs brackets, as in mathematics.
@@ -1303,14 +1521,15 @@ class ExpressionParser:
             while self.peek() == "!":
                 self.take()
                 order += 1
-            if value.denominator != 1 or value < 0:
+            whole = value.rational()
+            if not value.is_rational() or whole.denominator != 1 or whole < 0:
                 raise ExpressionError("階乗には0以上の整数を使ってください。")
-            if value > 100:
+            if whole > 100:
                 raise ExpressionError("階乗の値が大きすぎます。")
-            value = Fraction(multifactorial(value.numerator, order))
+            value = Surd.of(multifactorial(whole.numerator, order))
         return value
 
-    def primary(self) -> Fraction:
+    def primary(self) -> Surd:
         char = self.peek()
         if char.isdigit():
             start = self.pos
@@ -1319,7 +1538,7 @@ class ExpressionParser:
             digits = self.source[start : self.pos]
             if len(digits) > 1 and digits.startswith("0"):
                 raise ExpressionError("多桁の数の先頭を0にはできません。")
-            return Fraction(int(digits))
+            return Surd.of(int(digits))
         if char == "(":
             self.take()
             value = self.expression()
@@ -2349,6 +2568,17 @@ class TerminalPresenter:
     def result(self, report: ResultReport, *, clear_offer: bool = False) -> None:
         print_result(report)
 
+    def clear_finished(self) -> None:
+        """The player ended the game at the clear screen: it is recorded, and the menu comes next."""
+        print("クリアの記録を保存しました。メニューへ戻ります。")
+
+    def away_seconds(self, since: float) -> float:
+        """Seconds since `since` (time.monotonic()) when the game was not the active window.
+
+        They are left out of the play time. The terminal cannot tell, so nothing is left out there.
+        """
+        return 0.0
+
     def ask(self, kind: str, prompt: str) -> str:
         return input(prompt)
 
@@ -2460,6 +2690,7 @@ def achievement_rows():
 
 def build_result_report(game: Make10Game, reason: str, free_play: bool,
                         trivia: str | None) -> ResultReport:
+    """reason: how the game stopped (after a clear, how its free play ended)."""
     result = game.clear_result or game
 
     def result_value(base: int, current: int) -> str:
@@ -2472,6 +2703,8 @@ def build_result_report(game: Make10Game, reason: str, free_play: bool,
         "give_up": ("ゲームオーバー！ ギブアップしました。",),
         "stack": (f"ゲームオーバー！ スタックが上限の{game.limit}個を超えました。",),
     }[reason]
+    if free_play:
+        headline = (headline[0], "クリア済み：自由プレイが終わりました。")
     stats = (
         ("最終スコア（ドロー回数）", result_value(result.score, game.score)),
         ("10を作った回数", result_value(result.make10_count, game.make10_count)),
@@ -2484,7 +2717,7 @@ def build_result_report(game: Make10Game, reason: str, free_play: bool,
         for title in result_art_award_titles(result.art_award_counts, game.art_award_counts)
     )
     suffix = "（クリア後）" if game.highlight is not None and game.highlight.after_clear else ""
-    return ResultReport(headline, game.clear_result is not None, stats, awards, free_play,
+    return ResultReport(headline, game.clear_result is not None and not free_play, stats, awards, free_play,
                         game.highlight, suffix, False, trivia)  # hidden commands are achievement rewards now
 
 
@@ -2530,7 +2763,11 @@ def extend_main_time(game: Make10Game, deadline: float, seconds: float, reason: 
 
 def play_one_game(audio: GameAudio | None = None,
                   options: SessionOptions | None = None) -> bool:
-    """Play a fresh run through its result screen; always returns True."""
+    """Play a fresh run through its result screen.
+
+    Returns False when the player ended the game at the clear screen: the clear was its result,
+    so the menu comes next instead of the question about the next game.
+    """
     difficulty = DIFFICULTY_BY_KEY.get(options.difficulty if options else "hard", DIFFICULTY_BY_KEY["hard"])
     game = Make10Game(limit=difficulty.stack_limit, difficulty=difficulty)
     audio = audio or GameAudio()
@@ -2627,7 +2864,12 @@ def play_one_game(audio: GameAudio | None = None,
                 break
             if command.lower() == "shop" and game.show_shop_lock:
                 game.shop_locked = not game.shop_locked
+                if game.shop_locked:
+                    tracker.shop_lock_on(game)  # セールスお断り
                 continue
+            typed_commands = mode_commands(command)
+            if typed_commands is not None and tracker.command_typed(typed_commands):
+                continue  # a found hidden command, typed in play: 任意コード実行？
             activation = re.fullmatch(r"a(\d+)((?:\s+\d+)*)", command.lower())
             if activation:
                 score_before = game.score
@@ -2751,25 +2993,26 @@ def play_one_game(audio: GameAudio | None = None,
                     if not free_play:
                         finish_clear = True
 
-    if game.clear_result is None:
+    # A clear had its jingle at the moment of clearing; free play ends like any game.
+    if not finish_clear:
         audio.music("gameover.mp3", loop=False)
-    else:
-        audio.music(first_present(*game.difficulty.clear_music) or "clear.mp3", loop=False)
-    if game.clear_result is not None:
-        reason = "clear"
-    elif timed_out:
-        reason = "timeout"
+    if timed_out:
+        ended = "timeout"
     elif divided_by_zero:
-        reason = "zero"
+        ended = "zero"
     elif gave_up:
-        reason = "give_up"
+        ended = "give_up"
     else:
-        reason = "stack"
+        ended = "stack"
+    reason = "clear" if game.clear_result is not None else ended  # a cleared game is kept as a clear
     tracker.game_ended(game, reason)
-    trivia = None if game.clear_result is not None else result_trivia(game)
-    report = build_result_report(game, reason, free_play, trivia)
-    record = make_record(game, reason, options, time.monotonic() - started)
+    record = make_record(game, reason, options, time.monotonic() - started - presenter.away_seconds(started))
     new_bests = tracker.record_result(record) or ()
+    if finish_clear:
+        presenter.clear_finished()
+        return False
+    trivia = None if game.clear_result is not None else result_trivia(game)
+    report = build_result_report(game, ended, free_play, trivia)
     presenter.result(dataclasses.replace(
         report, achievements=tuple(achievement.name for achievement in tracker.this_game),
         difficulty=game.difficulty.name, new_bests=tuple(new_bests)))
@@ -2777,9 +3020,11 @@ def play_one_game(audio: GameAudio | None = None,
 
 
 def offer_clear_reward(audio: GameAudio, game: Make10Game) -> bool:
+    """The clear comes first: its result and jingle, then 自由プレイ (True) or the end of the game (False)."""
     tracker.cleared(game)
     audio.commands_unlocked = True
     audio.cleared_this_session = True
+    audio.music(first_present(*game.difficulty.clear_music) or "clear.mp3", loop=False)
     headline = ["GAME CLEAR！ 数字と演算子を解き放ちました！", "クリア時の成績を確定しました。"]
     if not audio.save_config():
         headline.append("報酬を保存できませんでした。今回の起動中は記録されます。")
@@ -2793,6 +3038,8 @@ def offer_clear_reward(audio: GameAudio, game: Make10Game) -> bool:
         tuple((title, str(result.art_award_counts.get(title, 0)))
               for title in result_art_award_titles(result.art_award_counts)),
         False, game.highlight, "", False, None,
+        achievements=tuple(achievement.name for achievement in tracker.this_game),
+        difficulty=game.difficulty.name,
     )
     presenter.result(report, clear_offer=True)
     while True:
@@ -2804,6 +3051,11 @@ def offer_clear_reward(audio: GameAudio, game: Make10Game) -> bool:
         except EOFError:
             return False
         if choice in ("", "y", "yes"):
+            intro, loop = game.difficulty.music  # the game's music again, after the jingle
+            if intro:
+                audio.music_with_intro(intro, loop)
+            else:
+                audio.music(loop)
             presenter.status(game, f"\nスタック ({len(game.stack)}/{game.limit}): {format_stack(game.stack)}",
                              f"ポイント: {game.points}P  所持品: {inventory_text(game)}")
             tracker.enter_free_play()  # nothing more is unlocked once the game is cleared
@@ -2859,9 +3111,18 @@ def run_config(audio: GameAudio) -> None:
             return
 
 
+MODE_COMMANDS = ("time", "operator", "number")
+
+
+def mode_commands(choice: str) -> list[str] | None:
+    """The hidden commands in `choice` (comma separated), or None if it is not only commands."""
+    commands = [part.strip() for part in choice.strip().lower().split(",")]
+    return commands if all(part in MODE_COMMANDS for part in commands) else None
+
+
 def apply_mode_commands(choice: str, options: SessionOptions | None) -> bool:
-    commands = [part.strip() for part in choice.split(",")]
-    if options is None or not all(part in ("time", "operator", "number") for part in commands):
+    commands = mode_commands(choice)
+    if options is None or commands is None:
         return False
     options.unlimited_time = "time" in commands
     options.wild_operators = "operator" in commands
@@ -3403,11 +3664,11 @@ def main(profile_path: Path | None = None) -> None:
         keep_going = offer_tutorial(audio) if tutorial_offer_due() else True
         while keep_going and start_menu(audio, options):
             play_count += 1
-            play_one_game(audio, options)
-            # From the result screen the next game can start immediately.
-            while ask_continue(audio, options):
+            next_game = play_one_game(audio, options)
+            # From the result screen the next game can start immediately (not after ending at the clear).
+            while next_game and ask_continue(audio, options):
                 play_count += 1
-                play_one_game(audio, options)
+                next_game = play_one_game(audio, options)
         if play_count == 0:
             print("起動したなら遊んでくださいよ...")
         elif play_count == 1:

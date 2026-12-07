@@ -259,5 +259,5 @@ test("the list of achievements is the Python version's", { skip: python || REQUI
   const answer = askPython({ achievements: true }).achievements;
   const mine = buildAchievements(SHOP_CATALOG, DIFFICULTIES).map((a) => [a.key, a.name, a.rarity, a.condition, a.reward, a.hint]);
   assert.deepEqual(mine, answer);
-  assert.equal(mine.length, 78);
+  assert.equal(mine.length, 83);
 });

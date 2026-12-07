@@ -92,5 +92,47 @@
     return lines;
   }
 
-  return { ART_AWARD_TITLES, REASON_TEXT, resultArtAwardTitles, formatRecord, formatDuration, statisticsLines };
+  // Python's format(x, ".<precision>g").
+  function formatG(x, precision) {
+    if (x === 0) return "0";
+    const strip = (text) => (text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text);
+    const [mantissa, power] = x.toExponential(precision - 1).split("e");
+    const exponent = Number(power);
+    if (exponent < -4 || exponent >= precision) {
+      return `${strip(mantissa)}e${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(2, "0")}`;
+    }
+    return strip(x.toFixed(Math.max(0, precision - 1 - exponent)));
+  }
+
+  function percentText(probability) {
+    const percent = probability * 100;
+    return percent >= 0.01 ? formatG(percent, 3) : formatG(percent, 2);
+  }
+
+  // The chance that a draw is a number (digit_chance).
+  function digitChance(difficulty) {
+    if (difficulty.operatorShare !== null && difficulty.operatorShare !== undefined) return 1 - difficulty.operatorShare;
+    return difficulty.pool.filter((symbol) => /^[0-9]$/.test(symbol)).length / difficulty.pool.length;
+  }
+
+  // The first part of 「ちなみに…」 (result_trivia): a remark on very lucky or unlucky first ten
+  // draws, or null when the stack is to be searched for a 10 instead.
+  function drawTrivia(firstDraws, difficulty) {
+    const digits = digitChance(difficulty);
+    const isDigit = (symbol) => /^[0-9]$/.test(symbol);
+    if (firstDraws.length === 10 && firstDraws.every(isDigit) && !(firstDraws.includes("1") && firstDraws.includes("0"))) {
+      return `最初の10回がすべて数字になる確率は、約${percentText(digits ** 10)}%です。いやぁ、逆に幸運ですね！`;
+    }
+    if (firstDraws.length === 10 && !firstDraws.some(isDigit)) {
+      return `最初の10回がすべて演算子になる確率は、約${percentText((1 - digits) ** 10)}%です。不運すぎて逆にすごい！`;
+    }
+    return null;
+  }
+
+  function hintTrivia(hint) {
+    return hint !== null ? `スタックには10を作れる式が残っていました: ${hint}` : "現在のスタックから作れる10は見つかりませんでした。";
+  }
+
+  return { ART_AWARD_TITLES, REASON_TEXT, resultArtAwardTitles, formatRecord, formatDuration, statisticsLines,
+           formatG, percentText, digitChance, drawTrivia, hintTrivia };
 });

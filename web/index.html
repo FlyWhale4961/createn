@@ -38,6 +38,11 @@
           <div id="difficulty-buttons" class="difficulty-buttons"></div>
           <p class="note">カードをクリック、画面のキー、キーボードのどれでも式を入力できます。<br>
             何も入力せずにEnterを押すとドロー、式を入れてEnterで提出です。</p>
+          <form id="title-command" class="command-line" autocomplete="off">
+            <input id="title-command-input" class="command-input" maxlength="40" spellcheck="false" autocapitalize="off"
+                   aria-label="コマンド" placeholder="コマンド入力">
+          </form>
+          <p id="title-command-status" class="command-status"></p>
         </div>
 
         <div class="panel">
@@ -249,7 +254,9 @@
 
     <!-- リザルト -->
     <section id="result-screen" class="screen" hidden>
-      <div class="result-card">
+      <div id="result-card" class="result-card">
+        <canvas id="result-particles" class="result-particles"></canvas>
+        <div id="result-stamp" class="result-stamp">Congratulation!!</div>
         <h2 id="result-headline"></h2>
         <p id="result-sub" class="result-sub"></p>
         <dl id="result-stats" class="result-stats"></dl>
@@ -257,10 +264,23 @@
         <div id="result-highlight" class="result-highlight"></div>
         <p id="result-bests" class="result-bests"></p>
         <div id="result-achievements" class="result-achievements"></div>
-        <div class="row center">
+        <div id="result-trivia" class="result-trivia" hidden>
+          <h3>ちなみに…</h3>
+          <p id="result-trivia-text"></p>
+        </div>
+        <div id="result-buttons" class="row center">
           <button id="again" class="button gold big" type="button">もう一度（同じ難易度）</button>
           <button id="to-title" class="button mint big" type="button">タイトルへ</button>
         </div>
+        <div id="clear-buttons" class="row center" hidden>
+          <button id="free-play" class="button gold big" type="button">自由プレイを続ける</button>
+          <button id="finish-clear" class="button mint big" type="button">ここで終える</button>
+        </div>
+        <form id="result-command" class="command-line result-command" autocomplete="off">
+          <input id="result-command-input" class="command-input" maxlength="40" spellcheck="false" autocapitalize="off"
+                 aria-label="コマンド" placeholder="コマンド入力（Enterだけでもう一度）">
+        </form>
+        <p id="result-command-status" class="command-status"></p>
       </div>
     </section>
   </main>
