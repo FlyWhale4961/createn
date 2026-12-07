@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.3";
+  const WEB_VERSION = "ブラウザ試作版 0.4";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -28,12 +28,76 @@
   // Sounds of a made 10, read in advance so the first one is not late.
   const EFFECT_FILES = ["draw.mp3", "error.mp3", "10kansei_open.mp3", "10kansei_equal.mp3", "10kansei_last.mp3",
     "10kansei_gei1.mp3", "10kansei_gei2.mp3", "10kansei_gei3.mp3", "10kansei_gei4.mp3", "10kansei_gei5.mp3",
-    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3"];
+    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND];
   let persistenceAsked = false;
+
+  // ---------- achievements ----------
+  // Unlocks are shown at the top right. While a 10 is being celebrated they wait, so the achievement
+  // sound never lands on the scoring sounds; several close together play the sound once (AchievementAnnouncer).
+  const announcer = {
+    held: false,
+    pending: [],
+    lastSound: -Infinity,
+    announce(achievement) {
+      if (this.held) this.pending.push(achievement);
+      else this.show([achievement]);
+    },
+    hold() {
+      this.held = true;
+    },
+    release() {
+      this.held = false;
+      const waiting = this.pending;
+      this.pending = [];
+      if (waiting.length) this.show(waiting);
+    },
+    show(unlocked) {
+      for (const achievement of unlocked) showToast(achievement);
+      const now = performance.now();
+      if (now - this.lastSound < 1200) return;
+      this.lastSound = now;
+      audio.effect(C.ACHIEVEMENT_SOUND);
+    },
+  };
+
+  const RARITY_COLOR = { C: "#a9b8bc", B: "#a8ead2", A: "#8fd0ff", S: "#ffc86a", SS: "#ff8fd8" };
+
+  function showToast(achievement) {
+    const toast = document.createElement("div");
+    toast.className = "toast";
+    toast.style.setProperty("--rarity", RARITY_COLOR[achievement.rarity] || COLORS_PAPER);
+    const parts = [["toast-head", `★ 実績解除　${achievement.rarity}`], ["toast-name", achievement.name],
+                   ["toast-condition", achievement.condition]];
+    if (achievement.reward) parts.push(["toast-reward", "報酬：" + achievement.reward]);
+    for (const [className, text] of parts) {
+      const line = document.createElement("div");
+      line.className = className;
+      line.textContent = text;
+      toast.append(line);
+    }
+    $("toasts").append(toast);
+    setTimeout(() => toast.remove(), 4000);
+  }
+  const COLORS_PAPER = "#f6f3e8";
+
+  // 「どうしようもないよね」's proof runs a little at a time beside the game; at the end it hurries.
+  let proofOptions = null;
+  const tracker = new C.Tracker({
+    profile, catalog: C.SHOP_CATALOG, difficulties: C.DIFFICULTIES,
+    save: () => C.saveProfile(storage, tracker.profile),
+    notify: (achievement) => announcer.announce(achievement),
+    prover: (cards) => {
+      proofOptions = { timeLimit: 20, slice: 4 };
+      return C.provesNoTen(cards, proofOptions);
+    },
+  });
 
   // ---------- screens ----------
   function show(screen) {
-    for (const id of ["title-screen", "play-screen", "result-screen"]) $(id).hidden = id !== screen;
+    for (const id of ["title-screen", "play-screen", "result-screen", "achievements-screen", "records-screen"]) {
+      $(id).hidden = id !== screen;
+    }
+    window.scrollTo(0, 0);
   }
 
   // ---------- title ----------
@@ -58,6 +122,8 @@
       buttons.append(button);
     }
     renderRecords();
+    const rows = tracker.rows();
+    $("open-achievements").textContent = `実績（${rows.filter(([, when]) => when).length} / ${rows.length}）`;
     $("bgm-volume").value = audio.bgmVolume;
     $("se-volume").value = audio.seVolume;
     $("bgm-value").textContent = `${audio.bgmVolume}%`;
@@ -122,6 +188,7 @@
       );
       if (!ok) return;
       profile = imported;
+      tracker.profile = profile;
       C.saveProfile(storage, profile);
       $("save-status").textContent = "セーブデータを読み込みました。";
       renderTitle();
@@ -809,6 +876,7 @@
       }
     }
     state.stagePhase = "done";
+    announcer.release();
     // On a phone the stage covers the cards, so it steps aside once the celebration is over.
     if (narrowScreen()) {
       const run = state.stageRun;
@@ -845,6 +913,10 @@
     state.scratch = null;
     state.clearNoted = false;
     state.clearCarry = false;
+    state.ending = false;
+    proofOptions = null;
+    tracker.gameStarted(game);
+    game.listener = (event, data) => tracker.handle(game, event, data);
     game.showShopLock = config.show_shop_lock === true;
     showShopPanel(false);
     renderItems();
@@ -895,6 +967,7 @@
         if (state.game !== game) return;
         game.catchOverflow(); // a safety net bought in this very shop still saves the run
         afterChange();
+        tracker.gameOverShopClosed(game);
       }
       if (game.stackOver) endGame("stack");
     }
@@ -925,6 +998,8 @@
     updatePreview();
     if (game.clearResult && !state.clearNoted) {
       state.clearNoted = true;
+      tracker.cleared(game);
+      tracker.enterFreePlay(); // the page plays on after a clear: nothing more is unlocked (free play)
       noteClear();
     }
   }
@@ -950,9 +1025,12 @@
     const before = game.stack.slice();
     const pointsBefore = game.points;
     let result;
+    // Achievements unlocked by this 10 wait until its celebration is over.
+    announcer.hold();
     try {
       result = game.submit(formula, new Set(state.picks.keys()));
     } catch (error) {
+      announcer.release();
       if (!(error instanceof C.ExpressionError)) throw error;
       audio.effect("error.mp3");
       if (state.stagePhase === "done") hideStage(); // a new message: back to the log
@@ -1185,6 +1263,7 @@
       closeWildMenu();
       audio.effect("shop_enter.mp3");
       const offers = game.shopOffers();
+      tracker.shopOpened(game, offers);
       state.clock.pause(performance.now()); // the main clock waits while shopping
       state.shop = { offers, phase: "buy", item: null, resolve, readyAt: performance.now() + SHOP_GUARD,
                      deadline: game.unlimitedTime ? null : performance.now() + C.SHOP_TIME_LIMIT * 1000 };
@@ -1292,6 +1371,7 @@
       log(error.message, "bad");
       return;
     }
+    tracker.shopPurchase(game, shop.item.key);
     purchased(shop.item, result);
   }
 
@@ -1414,11 +1494,14 @@
     timeout: () => ["ゲームオーバー！ 残り時間が0秒になりました。", ""],
     zero: () => ["ゲームオーバー！ 0除算を行おうとしました。", "Guiltyyyyyy!!!!!!!"],
     give_up: () => ["ゲームオーバー！ ギブアップしました。", ""],
+    clear: () => ["GAME CLEAR！ クリア時のリザルト", "（　）内はクリアの後に遊んだ分です"],
   };
 
-  function endGame(reason) {
+  async function endGame(reason) {
     const game = state.game;
-    if (!game) return;
+    if (!game || state.ending) return;
+    state.ending = true;
+    if (game.clearResult) reason = "clear"; // a cleared game ends as a clear, however it stopped
     game.over = reason;
     hideStage();
     endScratch();
@@ -1428,13 +1511,17 @@
       state.scene = "play";
       showShopPanel(false);
     }
-    audio.music("gameover.mp3", { loop: false });
+    setBusy(true);
+    audio.music(reason === "clear" ? game.difficulty.clearMusic : "gameover.mp3", { loop: false });
     const seconds = (performance.now() - state.started) / 1000;
-    const record = C.makeRecord(game, reason, seconds);
+    if (proofOptions) proofOptions.slice = 40; // finish the first-ten proof at full speed
+    await tracker.gameEnded(game, reason);
+    const record = C.makeRecord(game, reason, seconds, new Date(), tracker.thisGame.map((entry) => entry.name));
     const beaten = C.recordResult(profile, record);
     const saved = C.saveProfile(storage, profile);
     showResult(game, reason, seconds, beaten, saved);
     state.game = null;
+    state.ending = false;
   }
 
   function showResult(game, reason, seconds, beaten, saved) {
@@ -1444,16 +1531,20 @@
     const stats = $("result-stats");
     stats.textContent = "";
     const minutes = Math.floor(seconds / 60);
-    for (const [label, value] of [
-      ["最終スコア（ドロー回数）", `${game.score}`],
-      ["10を作った回数", `${game.makes}`],
-      ["獲得ポイント", `${game.totalPoints}P`],
+    // After a clear the numbers are those of the clear, with what free play added (result_value).
+    const cleared = game.clearResult;
+    const value = (base, now, unit = "") => (cleared
+      ? `${base}${unit}（${now - base >= 0 ? "+" : ""}${now - base}）` : `${now}${unit}`);
+    for (const [label, text] of [
+      ["最終スコア（ドロー回数）", value(cleared?.score, game.score)],
+      ["10を作った回数", value(cleared?.makes, game.makes)],
+      ["獲得ポイント", value(cleared?.totalPoints, game.totalPoints, "P")],
       ["プレイ時間", minutes ? `${minutes}分${Math.floor(seconds % 60)}秒` : `${Math.floor(seconds)}秒`],
     ]) {
       const dt = document.createElement("dt");
       dt.textContent = label;
       const dd = document.createElement("dd");
-      dd.textContent = value;
+      dd.textContent = text;
       stats.append(dt, dd);
     }
     const awards = $("result-awards");
@@ -1475,8 +1566,93 @@
       beaten.length ? `自己ベスト更新！ ${beaten.join(" / ")}` : "",
       saved ? "" : "このブラウザでは記録を保存できませんでした。",
     ].filter(Boolean).join("　");
+    const unlocked = tracker.thisGame;
+    $("result-achievements").textContent = unlocked.length
+      ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
     state.lastDifficulty = game.difficulty.key;
     show("result-screen");
+  }
+
+  // ---------- the 実績 page (browse_achievements) ----------
+  const achievementView = { tab: "normal", sort: "default", show: "all" };
+
+  function showAchievements() {
+    renderAchievements();
+    show("achievements-screen");
+  }
+
+  function renderAchievements() {
+    const inTab = C.achievementView(tracker.rows(), { tab: achievementView.tab });
+    const done = inTab.filter(([, when]) => when).length;
+    $("achievement-count").textContent = `${done} / ${inTab.length} 達成`;
+    $("achievement-note").textContent = achievementView.tab === "hidden"
+      ? "隠し実績：達成するまで条件は秘密。ヒントを頼りに探してください。" : "";
+    for (const [id, key] of [["achievement-tab", "tab"], ["achievement-sort", "sort"], ["achievement-show", "show"]]) {
+      $(id).querySelectorAll("button").forEach((button) => {
+        button.classList.toggle("on", button.dataset.value === achievementView[key]);
+      });
+    }
+    const rows = C.achievementView(inTab, { sort: achievementView.sort, show: achievementView.show });
+    const list = $("achievement-list");
+    list.textContent = "";
+    if (!rows.length) {
+      const empty = document.createElement("p");
+      empty.className = "page-note";
+      empty.textContent = "該当する実績はありません";
+      list.append(empty);
+    }
+    for (const [entry, when] of rows) {
+      const row = document.createElement("div");
+      row.className = `achievement${when ? "" : " locked"}`;
+      const rarity = document.createElement("span");
+      rarity.className = "rarity";
+      rarity.textContent = entry.rarity;
+      rarity.style.color = RARITY_COLOR[entry.rarity];
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = (when ? "★ " : "") + entry.name;
+      const condition = document.createElement("span");
+      condition.className = "condition";
+      condition.textContent = entry.condition + (when ? `　（${when.slice(0, 10)}）` : "");
+      row.append(rarity, name, condition);
+      if (entry.reward) {
+        const reward = document.createElement("span");
+        reward.className = "reward";
+        reward.textContent = "報酬：" + entry.reward;
+        row.append(reward);
+      }
+      list.append(row);
+    }
+  }
+
+  // ---------- the 記録 page (show_record_list) ----------
+  function showRecords() {
+    const page = $("record-page");
+    page.textContent = "";
+    const add = (tag, className, text) => {
+      const element = document.createElement(tag);
+      if (className) element.className = className;
+      element.textContent = text;
+      page.append(element);
+    };
+    const summary = { stats: profile.stats, plays: profile.plays, items_used: profile.items_used };
+    for (const [kind, text] of C.statisticsLines(summary)) {
+      if (kind === "section") add("h3", "", text);
+      else add("p", kind === "formula" ? "formula" : kind === "note" ? "note-line" : "", text);
+    }
+    add("h3", "", "自己ベスト（裏コマンドなし）");
+    for (const difficulty of C.DIFFICULTIES) {
+      const best = profile.bests[difficulty.key];
+      add("p", "", best
+        ? `${difficulty.name}　ドロー${best.score || 0}回・10作成${best.makes || 0}回・累計${best.total || 0}P`
+          + (best.cleared ? "　★クリア済み" : "")
+        : `${difficulty.name}　まだ記録がありません`);
+    }
+    const history = profile.history;
+    add("h3", "", `最近のプレイ（全${history.length}件のうち最新20件）`);
+    if (!history.length) add("p", "note-line", "まだ記録がありません");
+    for (const entry of history.slice(-20).reverse()) add("p", "history", C.formatRecord(entry));
+    show("records-screen");
   }
 
   // ---------- wiring ----------
@@ -1494,6 +1670,20 @@
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
     $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop && endGame("give_up"));
     $("clear-button").addEventListener("click", clearFormula);
+    $("open-achievements").addEventListener("click", showAchievements);
+    $("open-records").addEventListener("click", showRecords);
+    for (const [id, key] of [["achievement-tab", "tab"], ["achievement-sort", "sort"], ["achievement-show", "show"]]) {
+      $(id).addEventListener("click", (event) => {
+        const button = event.target.closest("button");
+        if (!button) return;
+        achievementView[key] = button.dataset.value;
+        renderAchievements();
+      });
+    }
+    document.querySelectorAll(".back-button").forEach((button) => button.addEventListener("click", () => {
+      renderTitle();
+      show("title-screen");
+    }));
     $("mode-confirm").addEventListener("click", finishScratch);
     $("mode-cancel").addEventListener("click", endScratch);
     $("shop-leave").addEventListener("click", leaveShop);

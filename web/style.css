@@ -345,3 +345,48 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .formula { font-size: 1.3rem; }
   .log { max-height: 180px; }
 }
+
+/* ---------- 実績・記録のページ ---------- */
+.page-card { max-width: 900px; margin: 10px auto; background: var(--paper); color: var(--ink); border-radius: 12px; padding: 22px 26px; }
+.page-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.page-head h2 { font-size: 1.5rem; }
+.page-count { color: var(--muted); font-weight: 700; }
+.page-head .back-button { margin-left: auto; }
+.page-note { color: var(--muted); font-size: 0.9rem; margin: 6px 0 0; min-height: 1em; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 12px; }
+.segmented { display: inline-flex; border: 2px solid var(--ink); border-radius: 8px; overflow: hidden; }
+.segmented button { border: none; background: transparent; color: var(--ink); font: inherit; font-weight: 700;
+                    padding: 6px 12px; cursor: pointer; }
+.segmented button + button { border-left: 2px solid var(--ink); }
+.segmented button.on { background: var(--ink); color: var(--paper); }
+.achievement-list { margin-top: 12px; display: grid; gap: 2px; }
+.achievement { display: grid; grid-template-columns: 46px 1fr; gap: 2px 10px; padding: 8px 4px; border-bottom: 1px solid #e3ddc8; }
+.achievement .rarity { grid-row: span 3; align-self: start; text-align: center; font-weight: 700; border-radius: 6px;
+                       padding: 4px 0; background: var(--ink); }
+.achievement .name { font-weight: 700; font-size: 1.05rem; }
+.achievement.locked .name { color: #8a8f87; }
+.achievement .condition { font-size: 0.9rem; color: var(--muted); }
+.achievement .reward { font-size: 0.9rem; font-weight: 700; color: #a86a00; }
+.record-page { margin-top: 8px; line-height: 1.7; }
+.record-page h3 { font-size: 1.1rem; margin: 16px 0 4px; border-bottom: 2px solid var(--ink); }
+.record-page p { margin: 3px 0; }
+.record-page .formula { font: 700 1.4rem var(--mono); }
+.record-page .note-line { color: var(--muted); font-size: 0.9rem; }
+.record-page .history { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.result-achievements { margin-top: 8px; font-weight: 700; color: #a86a00; }
+
+/* ---------- 実績の解除のお知らせ（右上から少し降りてきて、しばらくして消える） ---------- */
+.toasts { position: fixed; top: 12px; right: 18px; z-index: 80; display: grid; gap: 10px; justify-items: end; pointer-events: none; }
+.toast { width: min(380px, calc(100vw - 36px)); background: #0f2028; border: 2px solid var(--rarity); border-radius: 8px;
+         padding: 8px 14px 10px; color: var(--paper); animation: toast-in 0.25s ease-out, toast-out 0.6s ease-in 3.4s forwards; }
+.toast .toast-head { color: var(--rarity); font-weight: 700; font-size: 0.9rem; }
+.toast .toast-name { font-weight: 700; font-size: 1.2rem; }
+.toast .toast-condition { color: var(--paper-dim); font-size: 0.82rem; }
+.toast .toast-reward { color: var(--gold); font-weight: 700; font-size: 0.88rem; }
+@keyframes toast-in { from { transform: translateY(-30px); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes toast-out { to { opacity: 0; border-color: #0f2028; } }
+@media (max-width: 600px) {
+  .page-card { padding: 16px 14px; }
+  .toasts { right: 8px; left: 8px; justify-items: stretch; }
+  .toast { width: auto; }
+}

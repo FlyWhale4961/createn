@@ -223,20 +223,24 @@
   }
 
   // The same, a slice at a time, so the page keeps animating. Resolves with the formula or null.
-  function findTenExpressionAsync(items, { timeLimit = 5, useAll = false, slice = 12 } = {}) {
+  // options.slice (ms of work between pauses) may be raised while it runs, to hurry it.
+  // With raiseOnTimeout, running out of time rejects (Error "timeout") instead of giving null.
+  function findTenExpressionAsync(items, options = {}) {
+    const { timeLimit = 5, useAll = false, raiseOnTimeout = false } = options;
+    if (options.slice === undefined) options.slice = 12;
     items = [...items];
     if (!items.length) return Promise.resolve(null);
     const run = search(items, { deadline: now() + timeLimit * 1000, useAll });
     return new Promise((resolve, reject) => {
       const work = () => {
-        const until = now() + slice;
+        const until = now() + options.slice;
         try {
           while (now() < until) {
             const step = run.next();
             if (step.done) return resolve(step.value);
           }
         } catch (error) {
-          if (error === TIMEOUT) return resolve(null);
+          if (error === TIMEOUT) return raiseOnTimeout ? reject(new Error("timeout")) : resolve(null);
           return reject(error);
         }
         setTimeout(work, 0);
@@ -245,5 +249,27 @@
     });
   }
 
-  return { findTenExpression, findTenExpressionAsync, MAX_CONCATENATED_DIGITS };
+  // True only when the search finished and found no way to make 10 (proves_no_ten).
+  // Without any operator card the only possible formula is one number, so 10 needs a 1 and a 0
+  // (or wild digits) on two different cards. options as findTenExpressionAsync (slice can hurry it).
+  async function provesNoTen(items, options = {}) {
+    items = [...items];
+    if (!items.length) return true;
+    const digitLike = (item) => (item.symbol.length === 1 && item.symbol >= "0" && item.symbol <= "9")
+      || item.symbol === WILD_NUMBER;
+    if (items.every(digitLike)) {
+      const ones = items.filter((item) => item.symbol === "1" || item.symbol === WILD_NUMBER);
+      const zeros = items.filter((item) => item.symbol === "0" || item.symbol === WILD_NUMBER);
+      return !ones.some((one) => zeros.some((zero) => one !== zero));
+    }
+    try {
+      options.raiseOnTimeout = true; // the same object, so a caller can still raise its slice to hurry
+      return (await findTenExpressionAsync(items, options)) === null;
+    } catch (error) {
+      if (error.message === "timeout") return false;
+      throw error;
+    }
+  }
+
+  return { findTenExpression, findTenExpressionAsync, provesNoTen, MAX_CONCATENATED_DIGITS };
 });

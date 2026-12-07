@@ -32,6 +32,10 @@
         <div class="panel">
           <h2>記録</h2>
           <div id="records"></div>
+          <div class="row space-top">
+            <button id="open-achievements" class="button gold" type="button">実績</button>
+            <button id="open-records" class="button mint" type="button">記録をくわしく見る</button>
+          </div>
         </div>
 
         <div class="panel">
@@ -141,6 +145,46 @@
       <div id="wild-menu" class="wild-menu" hidden></div>
     </section>
 
+    <!-- 実績 -->
+    <section id="achievements-screen" class="screen" hidden>
+      <div class="page-card">
+        <div class="page-head">
+          <h2>実績</h2>
+          <span id="achievement-count" class="page-count"></span>
+          <button class="button mint back-button" type="button">戻る</button>
+        </div>
+        <div class="tabs">
+          <div class="segmented" id="achievement-tab">
+            <button type="button" data-value="normal">通常</button>
+            <button type="button" data-value="hidden">隠し実績</button>
+          </div>
+          <div class="segmented" id="achievement-sort">
+            <button type="button" data-value="default">標準</button>
+            <button type="button" data-value="rarity_up">レア度↑</button>
+            <button type="button" data-value="rarity_down">レア度↓</button>
+          </div>
+          <div class="segmented" id="achievement-show">
+            <button type="button" data-value="all">すべて</button>
+            <button type="button" data-value="done">達成済み</button>
+            <button type="button" data-value="todo">未達成</button>
+          </div>
+        </div>
+        <p id="achievement-note" class="page-note"></p>
+        <div id="achievement-list" class="achievement-list"></div>
+      </div>
+    </section>
+
+    <!-- 記録 -->
+    <section id="records-screen" class="screen" hidden>
+      <div class="page-card">
+        <div class="page-head">
+          <h2>記録</h2>
+          <button class="button mint back-button" type="button">戻る</button>
+        </div>
+        <div id="record-page" class="record-page"></div>
+      </div>
+    </section>
+
     <!-- リザルト -->
     <section id="result-screen" class="screen" hidden>
       <div class="result-card">
@@ -150,6 +194,7 @@
         <div id="result-awards" class="result-awards"></div>
         <div id="result-highlight" class="result-highlight"></div>
         <p id="result-bests" class="result-bests"></p>
+        <div id="result-achievements" class="result-achievements"></div>
         <div class="row center">
           <button id="again" class="button gold big" type="button">もう一度（同じ難易度）</button>
           <button id="to-title" class="button mint big" type="button">タイトルへ</button>
@@ -157,6 +202,8 @@
       </div>
     </section>
   </main>
+  <!-- 実績の解除のお知らせ（右上） -->
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <script src="js/fraction.js"></script>
   <script src="js/expression.js"></script>
@@ -165,6 +212,8 @@
   <script src="js/save.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/effects.js"></script>
+  <script src="js/achievements.js"></script>
+  <script src="js/records.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

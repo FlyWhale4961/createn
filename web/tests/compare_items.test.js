@@ -9,6 +9,9 @@ const path = require("node:path");
 const { Game, SHOP_CATALOG, ITEM_BY_KEY, InventoryFullError, ItemError } = require("../js/game.js");
 const { ExpressionError, WILD_NUMBER, WILD_OPERATOR } = require("../js/expression.js");
 const { findTenExpression } = require("../js/solver.js");
+const { Tracker, buildAchievements } = require("../js/achievements.js");
+const { DIFFICULTIES } = require("../js/game.js");
+const save = require("../js/save.js");
 
 const ORACLE = path.join(__dirname, "item_oracle.py");
 
@@ -34,10 +37,15 @@ function askPython(request) {
   return JSON.parse(run.stdout);
 }
 
+// A small, good-quality generator of numbers in [0, 1) from a seed (mulberry32), so a test
+// gives the same cases every run. (Integer arithmetic only: plain multiplication of large numbers
+// loses digits in JavaScript and would repeat itself after a few dozen cases.)
 function seeded(seed) {
   return () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 const pick = (random, list) => list[Math.floor(random() * list.length)];
@@ -68,6 +76,8 @@ function makeScenario(random) {
     combo: pick(random, [0, 0, 1, 3]),
     since: pick(random, [0, 1, 2]),
     shopLocked: random() < 0.1,
+    plays: pick(random, [0, 9, 19, 49, 99, 999, 3]),
+    unlocked: random() < 0.2 ? ["come_again", "use_scratch"] : [],
   };
   const actions = [];
   for (let i = 0; i < 10; i++) {
@@ -79,9 +89,12 @@ function makeScenario(random) {
       actions.push(["activate", position, targets]);
     } else if (roll < 0.75) actions.push(["draw", pick(random, [null, null, "digit", "operator"])]);
     else if (roll < 0.83) actions.push(["submit", pick(random, FORMULAS)]);
-    else if (roll < 0.93) actions.push(["offers"]);
-    else actions.push(["status", pick(random, KEYS)]);
+    else if (roll < 0.88) actions.push(["offers"]);
+    else if (roll < 0.95) actions.push(["shop", random() < 0.8 ? Math.floor(random() * 4) : null, random() < 0.7 ? null : 1 + Math.floor(random() * 3)]);
+    else if (roll < 0.97) actions.push(["status", pick(random, KEYS)]);
+    else actions.push(pick(random, [["over_shop_closed"], ["cleared"]]));
   }
+  if (random() < 0.3) actions.push(["ended", pick(random, ["stack", "timeout", "give_up", "zero"])]);
   const numbers = Array.from({ length: 97 }, () => random());
   return { difficulty, setup, actions, numbers };
 }
@@ -113,7 +126,12 @@ function snapshot(game) {
   };
 }
 
-function runInJs(scenario) {
+function trackerSnapshot(tracker) {
+  return { unlocked: Object.keys(tracker.profile.unlocked), itemsUsed: tracker.profile.items_used,
+           plays: tracker.profile.plays, thisGame: tracker.thisGame.map((entry) => entry.name) };
+}
+
+async function runInJs(scenario) {
   let index = 0;
   const random = () => scenario.numbers[index++ % scenario.numbers.length];
   const game = new Game({ difficulty: scenario.difficulty, random });
@@ -131,7 +149,14 @@ function runInJs(scenario) {
   game.comboCount = setup.combo;
   game.drawsSinceMake = setup.since;
   game.shopLocked = setup.shopLocked;
-  return scenario.actions.map((action) => {
+  const profile = save.emptyProfile();
+  profile.plays = setup.plays || 0;
+  for (const key of setup.unlocked || []) profile.unlocked[key] = "2026-01-01T00:00:00";
+  const tracker = new Tracker({ profile, catalog: SHOP_CATALOG, difficulties: DIFFICULTIES });
+  tracker.gameStarted(game);
+  game.listener = (event, data) => tracker.handle(game, event, data);
+  const steps = [];
+  for (const action of scenario.actions) {
     game.safetyNetFired = false;
     game.itemAllClear = false;
     game.shopRequested = false;
@@ -146,16 +171,28 @@ function runInJs(scenario) {
       else if (name === "status") {
         const entry = ITEM_BY_KEY[action[1]];
         step.result = [game.itemStatus(entry), game.priceOf(entry)];
-      }
+      } else if (name === "shop") {
+        const offers = game.shopOffers();
+        tracker.shopOpened(game, offers);
+        step.result = offers.map((entry) => entry.key);
+        if (action[1] !== null && action[1] < offers.length) {
+          game.buy(offers[action[1]], action[2]);
+          tracker.shopPurchase(game, offers[action[1]].key);
+        }
+      } else if (name === "over_shop_closed") tracker.gameOverShopClosed(game);
+      else if (name === "cleared") tracker.cleared(game);
+      else if (name === "ended") await tracker.gameEnded(game, action[1]);
     } catch (error) {
       step.error = [errorKind(error), error.message];
     }
     step.game = snapshot(game);
-    return step;
-  });
+    step.tracker = trackerSnapshot(tracker);
+    steps.push(step);
+  }
+  return steps;
 }
 
-test("items, the shop and draws behave exactly like the Python version", { skip: python || REQUIRE_PYTHON ? false : "Python 3 is not installed" }, () => {
+test("items, the shop, draws and achievements behave exactly like the Python version", { skip: python || REQUIRE_PYTHON ? false : "Python 3 is not installed" }, async () => {
   assert.ok(python, "Python 3 is required here (CREATEN_REQUIRE_PYTHON=1)");
   const random = seeded(2026);
   const scenarios = Array.from({ length: 3000 }, () => makeScenario(random));
@@ -176,20 +213,27 @@ test("items, the shop and draws behave exactly like the Python version", { skip:
     // The cheat sheet finds a 10 and lights its cards; a broken card drops the hint.
     { difficulty: "hard", numbers, setup: { ...base, stack: ["7", "+", "3", "5"], inventory: ["cheat_sheet", "scratch"] },
       actions: [["activate", 1, []], ["activate", 1, [1]], ["submit", "7+3"]] },
+    // The achievements about the formula itself.
+    { difficulty: "mathematics", numbers, setup: { ...base, stack: [..."123456789++++++----**//", "^", "!", "√", "'", "log",
+        "1", "0", "1", "0", "1", "0", "9", "5", "5", "5", "5", "2", "2", "2", "2"] },
+      actions: [["submit", "1+2+3+4*5-6+7-8-9"], ["submit", "10"], ["submit", "10"], ["submit", "5+5*5/5"],
+                ["submit", "2*2+2*2+2"], ["submit", "r9!'+10"]] },
+    { difficulty: "hard", numbers, setup: { ...base, stack: [..."13579", "+", "-", ..."02468", "*", "/", ..."12340", "+", ..."56789", "-"] },
+      actions: [["submit", "1+3+5+7-9+3"], ["submit", "2+4+6+8/2"], ["submit", "1+2+3+4"], ["submit", "56789-56779"]] },
     // A combo charm keeps a combo through two draws.
     { difficulty: "normal", numbers, setup: { ...base, stack: ["5", "+", "5", "2", "*", "5"], inventory: ["combo_charm"] },
       actions: [["submit", "5+5"], ["draw", null], ["draw", null], ["submit", "2*5"]] },
   );
   const answers = askPython({ scenarios }).scenarios;
   let compared = 0;
-  scenarios.forEach((scenario, i) => {
-    const mine = runInJs(scenario);
+  for (const [i, scenario] of scenarios.entries()) {
+    const mine = await runInJs(scenario);
     mine.forEach((step, j) => {
       assert.deepEqual(step, answers[i][j],
         `scenario ${i}, step ${j}: ${JSON.stringify(scenario.actions[j])}\n${JSON.stringify(scenario.setup)}`);
       compared += 1;
     });
-  });
+  }
   assert.ok(compared > 30000);
 });
 
@@ -208,4 +252,12 @@ test("カンニングペーパー's search finds the same formula as the Python 
     const mine = findTenExpression(symbols.map((symbol, index) => ({ id: index + 1, symbol })), { timeLimit: 60 });
     assert.equal(mine, answers[i], `cards: ${JSON.stringify(symbols)}`);
   });
+});
+
+test("the list of achievements is the Python version's", { skip: python || REQUIRE_PYTHON ? false : "Python 3 is not installed" }, () => {
+  assert.ok(python, "Python 3 is required here (CREATEN_REQUIRE_PYTHON=1)");
+  const answer = askPython({ achievements: true }).achievements;
+  const mine = buildAchievements(SHOP_CATALOG, DIFFICULTIES).map((a) => [a.key, a.name, a.rarity, a.condition, a.reward, a.hint]);
+  assert.deepEqual(mine, answer);
+  assert.equal(mine.length, 78);
 });

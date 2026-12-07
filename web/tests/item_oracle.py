@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository root holds createn.py
 
+import achievements  # noqa: E402
 import createn  # noqa: E402
 
 # The cheat sheet's search gets enough time to finish, so the result never depends on speed.
@@ -71,6 +72,12 @@ def snapshot(game):
     }
 
 
+def tracker_snapshot(tracker):
+    profile = tracker.profile
+    return {"unlocked": list(profile.unlocked), "itemsUsed": profile.items_used, "plays": profile.plays,
+            "thisGame": [achievement.name for achievement in tracker.this_game]}
+
+
 def error_kind(error):
     if isinstance(error, createn.InventoryFullError):
         return "full"
@@ -98,6 +105,14 @@ def run(scenario):
     game.combo_count = setup["combo"]
     game.draws_since_make10 = setup["since"]
     game.shop_locked = setup["shopLocked"]
+    profile = achievements.Profile(None)
+    profile.plays = setup.get("plays", 0)
+    for key in setup.get("unlocked", []):
+        profile.unlocked[key] = "2026-01-01T00:00:00"
+    tracker = achievements.AchievementTracker(profile, createn.SHOP_CATALOG, createn.DIFFICULTIES)
+    createn.tracker = tracker
+    tracker.game_started(game)
+    game.listener = lambda event, key: getattr(tracker, event)(game, key)
     steps = []
     for action in scenario["actions"]:
         game.safety_net_fired = False
@@ -120,11 +135,31 @@ def run(scenario):
             elif name == "status":
                 item = CATALOG[action[1]]
                 step["result"] = [game.item_status(item), game.price_of(item)]
+            elif name == "shop":  # a shop opens and the player buys one of its offers (or none)
+                offers = game.shop_offers()
+                tracker.shop_opened(game, offers)
+                step["result"] = [item.key for item in offers]
+                if action[1] is not None and action[1] < len(offers):
+                    item = offers[action[1]]
+                    game.buy(item, action[2])
+                    tracker.shop_purchase(game, item.key)
+            elif name == "over_shop_closed":
+                tracker.game_over_shop_closed(game)
+            elif name == "cleared":
+                tracker.cleared(game)
+            elif name == "ended":
+                tracker.game_ended(game, action[1])
         except Exception as error:  # noqa: BLE001 - every kind is reported and compared
             step["error"] = [error_kind(error), str(error)]
         step["game"] = snapshot(game)
+        step["tracker"] = tracker_snapshot(tracker)
         steps.append(step)
     return steps
+
+
+def achievement_list():
+    return [[a.key, a.name, a.rarity, a.condition, a.reward, a.hint]
+            for a in achievements.build_achievements(createn.SHOP_CATALOG, createn.DIFFICULTIES)]
 
 
 def search(symbols):
@@ -136,4 +171,5 @@ request = json.load(sys.stdin)
 print(json.dumps({
     "scenarios": [run(scenario) for scenario in request.get("scenarios", [])],
     "searches": [search(symbols) for symbols in request.get("searches", [])],
+    "achievements": achievement_list() if request.get("achievements") else None,
 }, ensure_ascii=False))

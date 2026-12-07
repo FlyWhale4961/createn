@@ -4,10 +4,15 @@ const assert = require("node:assert/strict");
 const { Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY } = require("../js/game.js");
 const { ExpressionError } = require("../js/expression.js");
 
+// A small, good-quality generator of numbers in [0, 1) from a seed (mulberry32), so a test
+// gives the same cases every run. (Integer arithmetic only: plain multiplication of large numbers
+// loses digits in JavaScript and would repeat itself after a few dozen cases.)
 function seeded(seed) {
   return () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
@@ -128,7 +133,7 @@ test("every sound the page plays is in the game folder", () => {
   const path = require("node:path");
   const root = path.join(__dirname, "..", "..");
   const names = new Set();
-  for (const file of ["app.js", "game.js", "audio.js"]) {
+  for (const file of ["app.js", "game.js", "audio.js", "achievements.js"]) {
     const text = fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
     for (const match of text.matchAll(/[\w-]+\.mp3/g)) names.add(match[0]);
   }

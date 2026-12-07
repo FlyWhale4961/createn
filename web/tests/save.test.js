@@ -52,7 +52,7 @@ test("a finished game is recorded, and beating a best is reported", () => {
   const better = save.makeRecord(finishedGame("123-113", "123-113"), "timeout", 30);
   better.score = 20;
   assert.deepEqual(save.recordResult(profile, better), ["ドロー回数", "累計ポイント"]);
-  assert.equal(profile.plays, 2);
+  assert.equal(profile.history.length, 2); // the play count is the tracker's (gameEnded)
   assert.equal(profile.bests.hard.score, 20);
   assert.ok(save.saveProfile(storage, profile));
   assert.deepEqual(save.loadProfile(storage), profile);

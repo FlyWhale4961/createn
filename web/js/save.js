@@ -97,19 +97,22 @@
   }
 
   // One finished game, as kept in the history (make_record in createn.py).
-  function makeRecord(game, reason, seconds, date = new Date()) {
+  // achievements: the names of those unlocked in this game.
+  function makeRecord(game, reason, seconds, date = new Date(), achievements = []) {
     const awards = Object.fromEntries(Object.entries(game.artAwardCounts).filter(([, count]) => count));
     const highlight = game.highlight;
     return {
-      time: localTime(date), difficulty: game.difficulty.key, commands: [], reason, cleared: false,
-      score: game.score, makes: game.makes, points: game.points, total: game.totalPoints, clear_score: null,
+      time: localTime(date), difficulty: game.difficulty.key, commands: [], reason, cleared: game.clearResult !== null,
+      score: game.score, makes: game.makes, points: game.points, total: game.totalPoints,
+      clear_score: game.clearResult ? game.clearResult.score : null,
       awards, highlight: highlight ? highlight.expression.replace(/r/g, "√") : null,
       highlight_awards: highlight ? highlight.awards : [], highlight_consumed: highlight ? highlight.consumed : 0,
-      seconds: Math.round(seconds * 10) / 10, achievements: [],
+      seconds: Math.round(seconds * 10) / 10, achievements: [...achievements],
     };
   }
 
   // Keep a finished game; returns the personal bests it beat (AchievementTracker.record_result).
+  // The play count goes up at the end of the game, with the achievements (Tracker.gameEnded).
   function recordResult(profile, record) {
     const beaten = [];
     profile.history.push(record);
@@ -125,7 +128,6 @@
       }
       if (record.cleared) best.cleared = true;
     }
-    profile.plays += 1;
     return beaten;
   }
 
@@ -204,7 +206,7 @@
 
   return {
     PROFILE_KEY, CONFIG_KEY, BEST_FIELDS, HISTORY_LIMIT, emptyProfile, emptyStats, accumulate, normalizeProfile,
-    makeRecord, recordResult, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
+    makeRecord, recordResult, localTime, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
     requestPersistence,
   };
 });
