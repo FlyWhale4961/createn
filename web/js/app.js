@@ -1592,8 +1592,10 @@
   }
 
   setUp();
-  // For the automatic browser checks only (index.html#test): lets them set up a game state.
-  if (location.hash === "#test") {
+  // For the automatic browser checks only (index.html#test opened from a folder or this computer):
+  // lets them set up a game state. Never on the published site.
+  const local = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (location.hash === "#test" && local) {
     window.CreaTEN.testState = state;
     window.CreaTEN.testRefresh = () => afterChange();
   }
