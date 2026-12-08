@@ -225,13 +225,23 @@ test("びっくりするほど10: 5!!! and nothing more, in Make10モード and 
 
 test("天衣無縫: no pass, 200P and five kinds of 芸術点 (コンボ！ aside), ten in all", () => {
   const { tracker, shown } = setUp();
-  const awardCounts = { "コンボ！": 30, "演算たくさん！": 2, "1，総出動！": 1, "算数ではなく数学！": 2,
-                        "在庫処理の鬼！": 2, "-愛好家！": 1, "All Clear！": 2 };
+  const awardCounts = { "コンボ！": 30, "演算たくさん！": 2, "1愛好家！": 1, "算数ではなく数学！": 2,
+                        "在庫処理の鬼！": 2, "-収集家！": 1, "All Clear！": 2 };
   tracker.speedFinished(209, { passes: 1, awardCounts });
   tracker.speedFinished(199, { awardCounts });
   tracker.speedFinished(209, { awardCounts: { ...awardCounts, "All Clear！": 1 } }); // nine in all
   tracker.speedFinished(209, { awardCounts: { "コンボ！": 30, "演算たくさん！": 6, "在庫処理の鬼！": 6 } });
+  // Five kinds and ten in all, but no All Clear！.
+  tracker.speedFinished(209, { awardCounts: { ...awardCounts, "All Clear！": 0, "演算たくさん！": 4 } });
   assert.ok(!shown.includes("天衣無縫"));
   tracker.speedFinished(209, { passes: 0, awardCounts });
   assert.ok(shown.includes("天衣無縫"));
+});
+
+test("迸るニューロン: fifty 10s in one スピードモード play", () => {
+  const { tracker, shown } = setUp();
+  tracker.speedFinished(120, { makes: 49 });
+  assert.ok(!shown.includes("迸るニューロン"));
+  tracker.speedFinished(120, { makes: 50 });
+  assert.ok(shown.includes("迸るニューロン"));
 });

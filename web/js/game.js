@@ -397,12 +397,12 @@
       if (["+", "-", "*", "/"].every((s) => operators.includes(s))) awards.push(["四則混合演算！！", 3]);
       for (const operator of new Set(operators)) {
         if (operators.filter((s) => s === operator).length >= 3) {
-          awards.push([`${operator === "r" ? "√" : operator}愛好家！`, 2]);
+          awards.push([`${operator === "r" ? "√" : operator}収集家！`, 2]);
         }
       }
       const digits = consumed.filter(isDigit); // each digit of 222 counts
       for (const digit of new Set(digits)) {
-        if (digits.filter((s) => s === digit).length >= 4) awards.push([`${digit}，総出動！`, 2]);
+        if (digits.filter((s) => s === digit).length >= 4) awards.push([`${digit}愛好家！`, 2]);
       }
       if (/[\^!r']/.test(source) || source.includes("log")) awards.push(["算数ではなく数学！", this.difficulty.mathAward]);
       if (inventoryProcessing) awards.push(["在庫処理の鬼！", 1]);

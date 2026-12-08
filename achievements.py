@@ -26,6 +26,7 @@ SERIOUS_POINTS = 100  # 今から本気出す
 SURPRISE_TEN = "5!!!"  # びっくりするほど10: 5!!! = 5×2
 # 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
 FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS = 200, 5, 10
+NEURON_MAKES = 50  # 迸るニューロン: this many 10s in one play
 CLEAR_RARITY = {"easy": "B", "normal": "A", "hard": "S", "mathematics": "SS"}
 MASTER_DIFFICULTIES = ("hard", "mathematics")
 HISTORY_LIMIT = 200
@@ -166,7 +167,8 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("serious_now", "今から本気出す", "S",
                     "［スピード］10枚のカードを1つの式ですべて使って10を作り、そのプレイを100P以上で終える"),
         Achievement("flawless", "天衣無縫", "SS",
-                    "［スピード］1プレイで次の3つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上"),
+                    "［スピード］1プレイで次の4つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上／All Clear！を1回以上"),
+        Achievement("neuron_burst", "迸るニューロン", "SS", "［スピード］1プレイで10を50回以上作る"),
     ]
     plays = [Achievement(f"plays_{count}", f"累計プレイ回数{count}回突破！", rarity,
                          f"ゲームを{count}回プレイする")
@@ -190,6 +192,36 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
     # Opening a 一問一答 problem is a reward too (after the others an achievement has).
     return tuple(replace(a, reward=f"{a.reward}／{QUIZ_REWARD}" if a.reward else QUIZ_REWARD)
                  if a.key in QUIZ_REWARD_KEYS else a for a in every)
+
+
+def renamed_award(title: str) -> str:
+    """An art award's title as it is now: the old ○○愛好家！ (an operator) became ○○収集家！,
+    and the old ●，総出動！ (a digit) became ●愛好家！. A title already new is left as it is."""
+    if title.endswith("，総出動！"):
+        return title[: -len("，総出動！")] + "愛好家！"
+    if title.endswith("愛好家！") and not title[: -len("愛好家！")].isdigit():
+        return title[: -len("愛好家！")] + "収集家！"
+    return title
+
+
+def rename_awards(profile_data: dict) -> None:
+    """Bring the art award titles kept in the history and the statistics up to date (in place)."""
+    for entry in profile_data.get("history", []):
+        if isinstance(entry.get("awards"), dict):
+            entry["awards"] = {renamed_award(str(t)): c for t, c in entry["awards"].items()}
+        if isinstance(entry.get("highlight_awards"), list):
+            entry["highlight_awards"] = [renamed_award(str(t)) for t in entry["highlight_awards"]]
+    stats = profile_data.get("stats")
+    if isinstance(stats, dict):
+        if isinstance(stats.get("awards"), dict):
+            merged: dict[str, int] = {}
+            for title, count in stats["awards"].items():
+                new = renamed_award(str(title))
+                merged[new] = merged.get(new, 0) + int(count)
+            stats["awards"] = merged
+        best = stats.get("best_formula")
+        if isinstance(best, dict) and isinstance(best.get("awards"), list):
+            best["awards"] = [renamed_award(str(t)) for t in best["awards"]]
 
 
 def empty_stats() -> dict:
@@ -295,6 +327,7 @@ class Profile:
             else:  # statistics are newer than the history: rebuild them once from what is kept
                 for entry in profile.history:
                     accumulate(profile.stats, entry)
+            rename_awards({"history": profile.history, "stats": profile.stats})
             # Before difficulties existed every game was Hard: the old clear becomes Hard's.
             if "game_clear" in profile.unlocked:
                 profile.unlocked.setdefault("game_clear_hard", profile.unlocked["game_clear"])
@@ -453,10 +486,11 @@ class AchievementTracker:
         return True
 
     def speed_finished(self, points: int, ten_cards: bool = False, passes: int = 0,
-                       award_counts: dict[str, int] | None = None) -> None:
+                       award_counts: dict[str, int] | None = None, makes: int = 0) -> None:
         """A スピードモード play that ran to the end: judged only then, so nothing pops up mid-play.
         ten_cards: a 10 was made from all the cards of a 10-card stack (今から本気出す).
-        award_counts: 芸術点 title -> how many times, as on the result (天衣無縫)."""
+        award_counts: 芸術点 title -> how many times, as on the result (天衣無縫).
+        makes: how many 10s were made (迸るニューロン)."""
         for goal, _name, _rarity in SPEED_SCORES:
             if points >= goal:
                 self.unlock_outside_game(f"speed_{goal}")
@@ -464,8 +498,10 @@ class AchievementTracker:
             self.unlock_outside_game("serious_now")
         awards = {title: count for title, count in (award_counts or {}).items() if title != "コンボ！" and count > 0}
         if (passes == 0 and points >= FLAWLESS_POINTS and len(awards) >= FLAWLESS_KINDS
-                and sum(awards.values()) >= FLAWLESS_AWARDS):
+                and sum(awards.values()) >= FLAWLESS_AWARDS and awards.get("All Clear！", 0) >= 1):
             self.unlock_outside_game("flawless")
+        if makes >= NEURON_MAKES:
+            self.unlock_outside_game("neuron_burst")
 
     def mallet_full(self, game, _data=None) -> None:
         """An 打ち出の小槌 came round with no room for its item (お腹いっぱい)."""

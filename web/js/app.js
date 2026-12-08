@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.7";
+  const WEB_VERSION = "ブラウザ試作版 0.7.1";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -138,6 +138,16 @@
       button.append(name, detail);
       button.addEventListener("click", () => startGame(difficulty.key, state.titleCommands || []));
       buttons.append(button);
+    }
+    // スピードモード opens with a clear of Make10モード, on any difficulty.
+    const speedOpen = speedUnlocked();
+    const speedButton = $("open-speed");
+    speedButton.disabled = !speedOpen;
+    speedButton.replaceChildren(speedOpen ? "スピードモード" : "🔒 スピードモード");
+    if (!speedOpen) {
+      const note = document.createElement("small");
+      note.textContent = "Make10モードをクリアすると解禁";
+      speedButton.append(note);
     }
     renderRecords();
     const rows = tracker.rows();
@@ -2138,7 +2148,11 @@
 
   const speedStackText = (cards) => "[ " + cards.map((card) => cardLabel(card.symbol)).join(" | ") + " ]";
 
+  // Any difficulty will do.
+  const speedUnlocked = () => C.DIFFICULTIES.some((difficulty) => tracker.isUnlocked(`game_clear_${difficulty.key}`));
+
   function startSpeed() {
+    if (!speedUnlocked()) return;
     welcomeDismissed = true;
     const game = new C.Game({ difficulty: "hard", limit: 10 }); // the rack shows the largest stack
     game.comboCap = SPEED_COMBO_CAP;
@@ -2342,7 +2356,8 @@
     }
     const saved = C.saveProfile(storage, profile);
     // スピードの師・王・神, 今から本気出す and 天衣無縫: judged only now, not during the play.
-    tracker.speedFinished(game.points, { tenCards: speed.tenCards, passes: speed.passes, awardCounts: game.artAwardCounts });
+    tracker.speedFinished(game.points, { tenCards: speed.tenCards, passes: speed.passes, awardCounts: game.artAwardCounts,
+                                         makes: speed.makes });
     // The result card, for this mode.
     $("result-card").classList.remove("cleared");
     $("result-headline").textContent = `タイムアップ！ スコア ${game.points}P`;
@@ -2628,7 +2643,7 @@
     const cards = (symbols, picked = []) => ["cards", symbols, picked, 0];
     return { key: "speed", title: "スピードモード", pages: [
       { title: "スピードモードとは", link: null, lines: [
-        `${SPEED_SECONDS}秒で、できるだけ多くのポイントを稼ぐモードです。メインメニューの「スピードモード」から遊べます。`,
+        `${SPEED_SECONDS}秒で、できるだけ多くのポイントを稼ぐモードです。メインメニューの「スピードモード」から遊べます（Make10モードをどれかの難易度で一度クリアすると解禁されます）。`,
         "ドローはありません。10を作るたびに、スタックがまるごと新しいカードに入れ替わります。",
         "並ぶのは、必ず10を作れるスタックだけです。カードは全部使わなくても構いません。",
         "式の書き方は、Make10モードと同じです。",
@@ -2644,7 +2659,7 @@
         "10を作ると1Pもらえます。芸術点は、スピードモードでは次のように変わります。",
         ...SPEED_AWARDS.map(([title, points, normal]) =>
           `・${title}：${points ? `+${points}P` : "芸術点なし"}（Make10モードでは+${normal}P）`),
-        `・そのほかの芸術点：Make10モードより+${SPEED_AWARD_BONUS}P（例：演算たくさん！ +2P、○○愛好家！ +3P）`,
+        `・そのほかの芸術点：Make10モードより+${SPEED_AWARD_BONUS}P（例：演算たくさん！ +2P、○○収集家！ +3P）`,
         "そのまま10と入力するより、工夫した式のほうがずっと稼げます。",
       ], figure: [cards(["2", "*", "3", "+", "8", "/", "2", "-", "0"], [0, 1, 2, 3, 4, 5, 6, 7, 8]),
                   ["formula", "2*3+8/2-0 = 10"],

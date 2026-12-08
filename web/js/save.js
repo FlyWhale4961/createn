@@ -94,6 +94,37 @@
     }
   }
 
+  // An art award's title as it is now: the old ○○愛好家！ (an operator) became ○○収集家！, and the old
+  // ●，総出動！ (a digit) became ●愛好家！. A title already new is left as it is (achievements.renamed_award).
+  function renamedAward(title) {
+    title = String(title);
+    if (title.endsWith("，総出動！")) return title.slice(0, -"，総出動！".length) + "愛好家！";
+    const head = title.slice(0, -"愛好家！".length);
+    if (title.endsWith("愛好家！") && !/^\d+$/.test(head)) return head + "収集家！";
+    return title;
+  }
+
+  function renameAwards(profile) {
+    for (const entry of profile.history) {
+      if (isObject(entry.awards)) {
+        entry.awards = Object.fromEntries(Object.entries(entry.awards).map(([t, c]) => [renamedAward(t), c]));
+      }
+      if (Array.isArray(entry.highlight_awards)) entry.highlight_awards = entry.highlight_awards.map(renamedAward);
+    }
+    const stats = profile.stats;
+    if (isObject(stats.awards)) {
+      const merged = {};
+      for (const [title, count] of Object.entries(stats.awards)) {
+        const now = renamedAward(title);
+        merged[now] = (merged[now] || 0) + toInt(count);
+      }
+      stats.awards = merged;
+    }
+    if (isObject(stats.best_formula) && Array.isArray(stats.best_formula.awards)) {
+      stats.best_formula.awards = stats.best_formula.awards.map(renamedAward);
+    }
+  }
+
   // Check and complete a profile read from storage or a file (achievements.Profile.load).
   // Throws an Error with a message for the player when it is not a profile at all.
   function normalizeProfile(data) {
@@ -113,6 +144,7 @@
       profile.stats = emptyStats();
       for (const entry of profile.history) accumulate(profile.stats, entry);
     }
+    renameAwards(profile);
     // Before difficulties existed every game was Hard: the old clear becomes Hard's.
     if ("game_clear" in profile.unlocked) {
       profile.unlocked.game_clear_hard ??= profile.unlocked.game_clear;

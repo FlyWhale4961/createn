@@ -12,11 +12,11 @@
     "在庫処理の鬼！", "ダイナミック！", "コンボ！", "All Clear！"];
   const REASON_TEXT = { clear: "クリア", timeout: "時間切れ", zero: "0除算", give_up: "ギブアップ", stack: "スタック超過" };
 
-  // The fixed award titles, then the ○○愛好家！ / ○，総出動！ ones that occurred (result_art_award_titles).
+  // The fixed award titles, then the ○○収集家！ / ●愛好家！ ones that occurred (result_art_award_titles).
   function resultArtAwardTitles(...counts) {
     const titles = [...ART_AWARD_TITLES];
     const dynamic = [...new Set(counts.flatMap((c) => Object.keys(c))
-      .filter((title) => title.endsWith("愛好家！") || title.endsWith("総出動！")))].sort(codePointOrder);
+      .filter((title) => title.endsWith("収集家！") || title.endsWith("愛好家！")))].sort(codePointOrder);
     titles.push(...dynamic.filter((title) => !titles.includes(title)));
     return titles;
   }

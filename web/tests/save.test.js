@@ -150,3 +150,16 @@ test("the key map keeps only keys that can stand for a symbol, one key each", ()
   const old = { getItem: () => JSON.stringify({ key_map: { "+": ";", "*": ":", "(": "[", ")": "]" } }) };
   assert.deepEqual(save.loadConfig(old).key_map, {});
 });
+
+test("old art award titles are renamed: ○○愛好家！ to ○○収集家！, ●，総出動！ to ●愛好家！", () => {
+  const old = { version: 1, history: [{ awards: { "+愛好家！": 2, "7，総出動！": 1, "コンボ！": 3 },
+                                         highlight: "x", highlight_awards: ["+愛好家！", "7，総出動！"] }],
+                stats: { ...save.emptyProfile().stats, awards: { "+愛好家！": 2, "+収集家！": 1, "7，総出動！": 1 },
+                         best_formula: { expression: "x", awards: ["√愛好家！", "3，総出動！"], consumed: 1 } } };
+  const profile = save.normalizeProfile(JSON.parse(JSON.stringify(old)));
+  assert.deepEqual(profile.history[0].awards, { "+収集家！": 2, "7愛好家！": 1, "コンボ！": 3 });
+  assert.deepEqual(profile.history[0].highlight_awards, ["+収集家！", "7愛好家！"]);
+  assert.deepEqual(profile.stats.awards, { "+収集家！": 3, "7愛好家！": 1 });
+  assert.deepEqual(profile.stats.best_formula.awards, ["√収集家！", "3愛好家！"]);
+  assert.deepEqual(save.normalizeProfile(JSON.parse(JSON.stringify(profile))), profile); // twice: no change
+});

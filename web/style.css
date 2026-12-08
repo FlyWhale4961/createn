@@ -511,3 +511,4 @@ body.speed-double #clock-bar { background: var(--gold); }
 .key-table td:last-child { white-space: nowrap; }
 .button.small { padding: 4px 12px; font-size: 0.9rem; }
 .key-cell .key-why { display: block; color: #b3261e; font-weight: 700; font-size: 0.85rem; margin-top: 2px; }
+#open-speed small { display: block; font-weight: 400; font-size: 0.75rem; }

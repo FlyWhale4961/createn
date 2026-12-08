@@ -793,11 +793,11 @@ class Make10Game:
         for operator in dict.fromkeys(operators):
             if operators.count(operator) >= 3:
                 display_operator = "√" if operator == "r" else operator
-                awards.append((f"{display_operator}愛好家！", 2))
+                awards.append((f"{display_operator}収集家！", 2))
         digits = [symbol for symbol in consumed if symbol.isdigit()]  # each digit of 222 counts
         for digit in dict.fromkeys(digits):
             if digits.count(digit) >= 4:
-                awards.append((f"{digit}，総出動！", 2))
+                awards.append((f"{digit}愛好家！", 2))
         if any(symbol in source for symbol in "^!r'") or "log" in source:
             awards.append(("算数ではなく数学！", self.difficulty.math_award))
         if inventory_processing:
@@ -2019,8 +2019,8 @@ ART_AWARD_ROWS = (
     ("プリミティブ！", "+1P", "演算子を使わず、そのまま10と入力して10を作る"),
     ("演算たくさん！", "+1P", "演算子を3個以上使って10を作る（-も1個ずつ数える）"),
     ("四則混合演算！！", "+3P", "+、-、*、/をすべて1回以上使って10を作る"),
-    ("○○愛好家！", "+2P", "同じ演算子を3個以上使って10を作る（特殊演算子も対象）"),
-    ("●，総出動！", "+2P", "同じ数字を4回以上使って10を作る（222は2を3回と数える）"),
+    ("○○収集家！", "+2P", "同じ演算子を3個以上使って10を作る（特殊演算子も対象）"),
+    ("●愛好家！", "+2P", "同じ数字を4回以上使って10を作る（222は2を3回と数える）"),
     ("算数ではなく数学！", "+1P", "^、!、√（入力はr）、log、'のいずれかを使って10を作る"),
     ("在庫処理の鬼！", "+1P", "0の加減算・掛け算、1の掛け算・割り算を使って10を作る"),
     ("ダイナミック！", "+1P", "3桁以上の数字を使って10を作る"),
@@ -2422,7 +2422,7 @@ def result_art_award_titles(*counts: dict[str, int]) -> list[str]:
         title
         for award_counts in counts
         for title in award_counts
-        if title.endswith(("愛好家！", "総出動！"))
+        if title.endswith(("収集家！", "愛好家！"))
     })
     titles.extend(title for title in dynamic_titles if title not in titles)
     return titles

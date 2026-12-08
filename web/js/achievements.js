@@ -18,6 +18,7 @@
   const SURPRISE_TEN = "5!!!"; // びっくりするほど10: 5!!! = 5×2
   // 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
   const [FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS] = [200, 5, 10];
+  const NEURON_MAKES = 50; // 迸るニューロン: this many 10s in one play
   const CLEAR_RARITY = { easy: "B", normal: "A", hard: "S", mathematics: "SS" };
   const MASTER_DIFFICULTIES = ["hard", "mathematics"];
   const DIGIT_WILD = "ワイルド数字";
@@ -109,7 +110,8 @@
       achievement("serious_now", "今から本気出す", "S",
         "［スピード］10枚のカードを1つの式ですべて使って10を作り、そのプレイを100P以上で終える"),
       achievement("flawless", "天衣無縫", "SS",
-        "［スピード］1プレイで次の3つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上"),
+        "［スピード］1プレイで次の4つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上／All Clear！を1回以上"),
+      achievement("neuron_burst", "迸るニューロン", "SS", "［スピード］1プレイで10を50回以上作る"),
     ];
     const plays = PLAY_MILESTONES.map(([count, rarity]) =>
       achievement(`plays_${count}`, `累計プレイ回数${count}回突破！`, rarity, `ゲームを${count}回プレイする`));
@@ -242,15 +244,17 @@
     // A スピードモード play that ran to the end (not one given up): judged only then, so nothing
     // pops up while the player is busy.
     // tenCards: a 10 was made from all the cards of a 10-card stack (今から本気出す).
-    // awardCounts: 芸術点 title -> how many times, as on the result (天衣無縫).
-    speedFinished(points, { tenCards = false, passes = 0, awardCounts = {} } = {}) {
+    // awardCounts: 芸術点 title -> how many times, as on the result (天衣無縫). makes: 10s made (迸るニューロン).
+    speedFinished(points, { tenCards = false, passes = 0, awardCounts = {}, makes = 0 } = {}) {
       for (const [goal] of SPEED_SCORES) if (points >= goal) this.unlockOutsideGame(`speed_${goal}`);
       if (tenCards && points >= SERIOUS_POINTS) this.unlockOutsideGame("serious_now");
       const awards = Object.entries(awardCounts).filter(([title, count]) => title !== "コンボ！" && count > 0);
       if (passes === 0 && points >= FLAWLESS_POINTS && awards.length >= FLAWLESS_KINDS
-          && awards.reduce((sum, [, count]) => sum + count, 0) >= FLAWLESS_AWARDS) {
+          && awards.reduce((sum, [, count]) => sum + count, 0) >= FLAWLESS_AWARDS
+          && (awardCounts["All Clear！"] || 0) >= 1) {
         this.unlockOutsideGame("flawless");
       }
+      if (makes >= NEURON_MAKES) this.unlockOutsideGame("neuron_burst");
     }
 
     // A 10 made in スピードモード (no game events there): びっくりするほど10 counts there too.

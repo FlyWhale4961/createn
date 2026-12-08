@@ -1394,8 +1394,8 @@ class Make10GameTests(unittest.TestCase):
     def test_same_operator_three_times_awards_enthusiast_bonus(self):
         game = self.game_with("4/14/7/5")
         game.submit("4/((14/7)/5)")
-        self.assertIn(("/愛好家！", 2), game.last_art_awards)
-        self.assertEqual(game.points, 6)  # 基本1 + 演算たくさん1 + 愛好家2 + All Clear 2
+        self.assertIn(("/収集家！", 2), game.last_art_awards)
+        self.assertEqual(game.points, 6)  # 基本1 + 演算たくさん1 + 収集家2 + All Clear 2
 
     def test_all_four_basic_operators_award_mixed_arithmetic_bonus(self):
         game = self.game_with("8*2-6+0/1")
@@ -1405,7 +1405,7 @@ class Make10GameTests(unittest.TestCase):
     def test_special_operator_can_award_enthusiast_bonus(self):
         game = self.game_with("7'''+10")
         game.submit("7'''+10")
-        self.assertIn(("'愛好家！", 2), game.last_art_awards)
+        self.assertIn(("'収集家！", 2), game.last_art_awards)
 
     def test_special_operator_art_award(self):
         game = self.game_with("3!+4")
@@ -1915,7 +1915,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(game.lucky_number_percent, 100)  # 20 purchases reach the cap
 
     def test_same_digit_four_times_is_an_all_out_award(self):
-        cases = [("2+2+2+2+2", "2，総出動！"), ("222/2-101", "2，総出動！")]
+        cases = [("2+2+2+2+2", "2愛好家！"), ("222/2-101", "2愛好家！")]
         for expression, title in cases:
             game = Make10Game(rng=random.Random(0))
             game.stack = [Item(i, symbol) for i, symbol in enumerate(expression, 1)]
@@ -1926,14 +1926,14 @@ class ReviewFixTests(unittest.TestCase):
         game.stack = [Item(i, symbol) for i, symbol in enumerate("22-12", 1)]
         game._next_id = 100
         game.submit("22-12")  # three 2s only
-        self.assertFalse(any("総出動" in title for title, _ in game.last_art_awards))
+        self.assertFalse(any(title[0].isdigit() and title.endswith("愛好家！") for title, _ in game.last_art_awards))
 
     def test_all_out_award_appears_in_rules_and_results(self):
         output = io.StringIO()
         with redirect_stdout(output):
             print_rules(10)
-        self.assertIn("●，総出動！", output.getvalue())
-        self.assertIn("7，総出動！", createn.result_art_award_titles({"7，総出動！": 1}))
+        self.assertIn("●愛好家！", output.getvalue())
+        self.assertIn("7愛好家！", createn.result_art_award_titles({"7愛好家！": 1}))
 
     def test_subscription_plan_raises_shop_chance_up_to_its_cap(self):
         game = Make10Game()
@@ -2155,7 +2155,7 @@ class PassiveItemTests(unittest.TestCase):
     def test_all_clear_is_last_even_if_another_award_is_added_after_it(self):
         game = Make10Game(rng=random.Random(0))
         game.stack = [Item(i, symbol) for i, symbol in enumerate("2+2+2+2+2", 1)]
-        game.submit("2+2+2+2+2")  # 演算たくさん, +愛好家, 2，総出動, All Clear
+        game.submit("2+2+2+2+2")  # 演算たくさん, +収集家, 2愛好家, All Clear
         self.assertEqual(game.last_art_awards[-1][0], "All Clear！")
 
     def test_breaker_all_clear_plays_the_all_clear_sound(self):
@@ -3061,6 +3061,22 @@ class RecordTests(unittest.TestCase):
         profile = self.achievements.Profile.load(self.path)
         self.assertEqual((profile.stats["games"], profile.stats["draws"]), (2, 16))
 
+    def test_old_art_award_titles_are_renamed_on_loading(self):
+        old = self.record(awards={"+愛好家！": 2, "7，総出動！": 1, "コンボ！": 3},
+                          highlight="7+7+7-7-7+3", highlight_awards=["+愛好家！", "7，総出動！"])
+        stats = {**self.achievements.empty_stats(), "awards": {"+愛好家！": 2, "+収集家！": 1, "7，総出動！": 1},
+                 "best_formula": {"expression": "x", "awards": ["√愛好家！", "3，総出動！"], "consumed": 1}}
+        self.path.write_text(json.dumps({"version": 1, "history": [old], "stats": stats}), encoding="utf-8")
+        profile = self.achievements.Profile.load(self.path)
+        entry = profile.history[0]
+        self.assertEqual(entry["awards"], {"+収集家！": 2, "7愛好家！": 1, "コンボ！": 3})
+        self.assertEqual(entry["highlight_awards"], ["+収集家！", "7愛好家！"])
+        self.assertEqual(profile.stats["awards"], {"+収集家！": 3, "7愛好家！": 1})
+        self.assertEqual(profile.stats["best_formula"]["awards"], ["√収集家！", "3愛好家！"])
+        # Loading again changes nothing: a digit's 愛好家！ is the new name.
+        self.assertEqual(self.achievements.renamed_award("7愛好家！"), "7愛好家！")
+        self.assertEqual(self.achievements.renamed_award("+収集家！"), "+収集家！")
+
     def test_record_page_shows_the_statistics(self):
         self.tracker.profile.plays = 3
         self.tracker.profile.items_used = {"breaker": 4, "time": 1}
@@ -3922,16 +3938,25 @@ class HiddenCommandRewardTests(unittest.TestCase):
 
     def test_flawless_needs_no_pass_200_points_and_five_kinds_ten_times(self):
         # The play of the screenshot: 209P, no pass, six kinds and ten in all besides コンボ！.
-        counts = {"コンボ！": 30, "演算たくさん！": 2, "1，総出動！": 1, "算数ではなく数学！": 2,
-                  "在庫処理の鬼！": 2, "-愛好家！": 1, "All Clear！": 2}
+        counts = {"コンボ！": 30, "演算たくさん！": 2, "1愛好家！": 1, "算数ではなく数学！": 2,
+                  "在庫処理の鬼！": 2, "-収集家！": 1, "All Clear！": 2}
         self.tracker.speed_finished(209, passes=1, award_counts=counts)
         self.tracker.speed_finished(199, award_counts=counts)
         self.tracker.speed_finished(209, award_counts={**counts, "All Clear！": 1})  # nine in all
         self.tracker.speed_finished(209, award_counts={"コンボ！": 30, "演算たくさん！": 6, "在庫処理の鬼！": 6})
+        no_all_clear = {**counts, "All Clear！": 0, "演算たくさん！": 4}  # still 5 kinds, 10 in all
+        self.tracker.speed_finished(209, award_counts=no_all_clear)
         self.assertNotIn("flawless", self.keys())
         self.tracker.speed_finished(209, award_counts=counts)
         self.assertIn("flawless", self.keys())
         self.assertEqual(self.tracker.by_key["flawless"].rarity, "SS")
+
+    def test_neuron_burst_needs_fifty_tens_in_a_play(self):
+        self.tracker.speed_finished(120, makes=49)
+        self.assertNotIn("neuron_burst", self.keys())
+        self.tracker.speed_finished(120, makes=50)
+        self.assertIn("neuron_burst", self.keys())
+        self.assertEqual(self.tracker.by_key["neuron_burst"].rarity, "SS")
 
     def wired(self, key="hard"):
         game = Make10Game(difficulty=difficulty(key))

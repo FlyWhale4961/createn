@@ -29,7 +29,7 @@ const pick = (random, list) => list[Math.floor(random() * list.length)];
 
 function randomRecord(random, index) {
   const awards = {};
-  for (const title of ["プリミティブ！", "コンボ！", "All Clear！", "+愛好家！", "7，総出動！", "√愛好家！"]) {
+  for (const title of ["プリミティブ！", "コンボ！", "All Clear！", "+収集家！", "7愛好家！", "√収集家！"]) {
     if (random() < 0.4) awards[title] = 1 + Math.floor(random() * 4);
   }
   const cleared = random() < 0.15;
