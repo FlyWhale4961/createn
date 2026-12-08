@@ -521,10 +521,25 @@
     return used;
   }
 
+  // ( left open at the end are closed there: 7-(1-4 is 7-(1-4). A ) too many is left to the parser.
+  function closeParentheses(source) {
+    let depth = 0;
+    for (const char of source) {
+      if (char === "(") depth += 1;
+      else if (char === ")") {
+        depth -= 1;
+        if (depth < 0) return source;
+      }
+    }
+    return source + ")".repeat(depth);
+  }
+
   // Everything Make10Game.submit checks before it changes the game. Throws ExpressionError.
   // Returns { value, used, source, inventoryProcessing } for a formula that makes 10.
-  function checkFormula(stack, expression, { requireAll = false, prefer = null } = {}) {
-    const source = expression.split(" ").join("");
+  // closeOpen (スピードモード only): ( left open at the end are closed there.
+  function checkFormula(stack, expression, { requireAll = false, prefer = null, closeOpen = false } = {}) {
+    const spaced = expression.split(" ").join("");
+    const source = closeOpen ? closeParentheses(spaced) : spaced;
     if (!source) throw new ExpressionError("式を入力してください。");
     if (/[^0-9+\-*/()^!r_log']/.test(source)) throw new ExpressionError("使用できない文字が含まれています。");
     rejectMinusRuns(source);
@@ -553,6 +568,7 @@
     matchCards,
     findItems,
     checkFormula,
+    closeParentheses,
     multifactorial,
   };
 });

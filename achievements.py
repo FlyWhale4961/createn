@@ -20,6 +20,12 @@ from pathlib import Path
 PROFILE_VERSION = 1
 RARITIES = ("C", "B", "A", "S", "SS")
 PLAY_MILESTONES = ((10, "C"), (20, "B"), (50, "A"), (100, "S"), (1000, "SS"))
+# ［スピード］ scores: スピードの師・王・神 (スピードモード is in the browser version for now).
+SPEED_SCORES = ((100, "スピードの師", "B"), (150, "スピードの王", "A"), (200, "スピードの神", "S"))
+SERIOUS_POINTS = 100  # 今から本気出す
+SURPRISE_TEN = "5!!!"  # びっくりするほど10: 5!!! = 5×2
+# 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
+FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS = 200, 5, 10
 CLEAR_RARITY = {"easy": "B", "normal": "A", "hard": "S", "mathematics": "SS"}
 MASTER_DIFFICULTIES = ("hard", "mathematics")
 HISTORY_LIMIT = 200
@@ -49,6 +55,13 @@ COMMAND_REWARDS = {
     "time_free": ("time", "制限時間がなくなる"),
 }
 HIDDEN_COMMAND_REWARD = "裏コマンドがひとつ判明する"  # shown until the achievement is unlocked
+QUIZ_REWARD = "一問一答の問題が1問解禁される"
+# The achievements that open a 一問一答 problem (createn.QUIZ_PROBLEMS; a test keeps the two in step).
+QUIZ_REWARD_KEYS = frozenset({
+    "use_power_operator", "use_factorial_operator", "use_root_operator", "use_log_operator", "use_prime_operator",
+    "fatal_error", "math_user", "minor", "major", "even_bet", "odd_bet", "game_clear_easy", "super_dynamic",
+    "game_clear_normal", "operator_feast", "game_clear_hard", "flower_colors", "game_clear_mathematics",
+})
 
 
 def command_reward(key: str, unlocked_in_order) -> str:
@@ -143,6 +156,17 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("louvre", "アンヴィタシオン・オ・ルーヴル", "SS",
                     "ワイルド数字・ワイルド演算子なしで10を作り、5種類以上の芸術点を一度に獲得する"),
         Achievement("nothing_there", "そこに無ければ無いですね", "B", "カンニングペーパーを消費せずに10回連続で使用する"),
+        Achievement("mallet_hoarder", "止まらない物欲", "A", "打ち出の小槌を2個以上所持する"),
+        Achievement("full_belly", "お腹いっぱい", "B", "アイテム欄が満杯の時に打ち出の小槌の効果が発動する"),
+        # スピードモード (the browser version for now): ［スピード］ marks the mode.
+        Achievement("speed_all_clear", "無駄に洗練された無駄のない動き", "B", "［スピード］All Clear！を達成する"),
+        Achievement("speed_reroll", "リセマラ", "B", "［スピード］3回連続でパスをする"),
+        *(Achievement(f"speed_{points}", name, rarity, f"［スピード］1プレイで{points}Pを達成する")
+          for points, name, rarity in SPEED_SCORES),
+        Achievement("serious_now", "今から本気出す", "S",
+                    "［スピード］10枚のカードを1つの式ですべて使って10を作り、そのプレイを100P以上で終える"),
+        Achievement("flawless", "天衣無縫", "SS",
+                    "［スピード］1プレイで次の3つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上"),
     ]
     plays = [Achievement(f"plays_{count}", f"累計プレイ回数{count}回突破！", rarity,
                          f"ゲームを{count}回プレイする")
@@ -160,8 +184,12 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("arbitrary_code", "任意コード実行？", "S",
                     "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）",
                     hint="遊んでいる時に秘密の入力を行うと...？"),
+        Achievement("surprise_ten", "びっくりするほど10", "A", "5!!!で10を作る", hint="もっともっと驚こう！"),
     ]
-    return tuple(fixed + plays + items + hidden)
+    every = fixed + plays + items + hidden
+    # Opening a 一問一答 problem is a reward too (after the others an achievement has).
+    return tuple(replace(a, reward=f"{a.reward}／{QUIZ_REWARD}" if a.reward else QUIZ_REWARD)
+                 if a.key in QUIZ_REWARD_KEYS else a for a in every)
 
 
 def empty_stats() -> dict:
@@ -243,6 +271,7 @@ class Profile:
         self.stats: dict = empty_stats()     # lifetime totals; unlike the history they never drop games
         self.last_difficulty = "hard"
         self.quiz_solved: dict[str, str] = {}  # 一問一答 problem key -> ISO time of the first correct answer
+        self.speed: dict = {}  # スピードモード records (played in the browser version), kept as they are
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Profile":
@@ -259,6 +288,8 @@ class Profile:
             profile.bests = {str(k): dict(v) for k, v in dict(data.get("bests", {})).items()}
             profile.last_difficulty = str(data.get("last_difficulty", "hard"))
             profile.quiz_solved = {str(k): str(v) for k, v in dict(data.get("quiz_solved", {})).items()}
+            if isinstance(data.get("speed"), dict):
+                profile.speed = dict(data["speed"])
             if isinstance(data.get("stats"), dict):
                 profile.stats = {**empty_stats(), **data["stats"]}
             else:  # statistics are newer than the history: rebuild them once from what is kept
@@ -274,7 +305,7 @@ class Profile:
         return {"version": PROFILE_VERSION, "plays": self.plays, "last_difficulty": self.last_difficulty,
                 "items_used": self.items_used, "unlocked": self.unlocked,
                 "bests": self.bests, "stats": self.stats, "history": self.history,
-                "quiz_solved": self.quiz_solved}
+                "quiz_solved": self.quiz_solved, "speed": self.speed}
 
     def save(self) -> bool:
         if self.path is None:
@@ -421,6 +452,25 @@ class AchievementTracker:
         self.unlock_outside_game("arbitrary_code")
         return True
 
+    def speed_finished(self, points: int, ten_cards: bool = False, passes: int = 0,
+                       award_counts: dict[str, int] | None = None) -> None:
+        """A スピードモード play that ran to the end: judged only then, so nothing pops up mid-play.
+        ten_cards: a 10 was made from all the cards of a 10-card stack (今から本気出す).
+        award_counts: 芸術点 title -> how many times, as on the result (天衣無縫)."""
+        for goal, _name, _rarity in SPEED_SCORES:
+            if points >= goal:
+                self.unlock_outside_game(f"speed_{goal}")
+        if ten_cards and points >= SERIOUS_POINTS:
+            self.unlock_outside_game("serious_now")
+        awards = {title: count for title, count in (award_counts or {}).items() if title != "コンボ！" and count > 0}
+        if (passes == 0 and points >= FLAWLESS_POINTS and len(awards) >= FLAWLESS_KINDS
+                and sum(awards.values()) >= FLAWLESS_AWARDS):
+            self.unlock_outside_game("flawless")
+
+    def mallet_full(self, game, _data=None) -> None:
+        """An 打ち出の小槌 came round with no room for its item (お腹いっぱい)."""
+        self.unlock("full_belly")
+
     def tutorial_cleared(self) -> None:
         self.unlock_outside_game("tutorial")
 
@@ -465,6 +515,8 @@ class AchievementTracker:
             self.unlock("flower_colors")
         if symbols == ["1", "0"]:
             self.unlock("literal_ten")
+        if made["source"] == SURPRISE_TEN:
+            self.unlock("surprise_ten")
         if len(symbols) >= 10:
             self.unlock("stock_sweep")
         if self.last_formula == made["source"]:
@@ -549,8 +601,10 @@ class AchievementTracker:
         self.check_inventory(game)
 
     def check_inventory(self, game) -> None:
-        """マキシマリスト: every inventory slot holds a passive item."""
+        """マキシマリスト: every inventory slot holds a passive item. 止まらない物欲: two 打ち出の小槌."""
         inventory = getattr(game, "inventory", [])
+        if sum(1 for item in inventory if item.key == "magic_mallet") >= 2:
+            self.unlock("mallet_hoarder")
         if (inventory and len(inventory) >= game.inventory_limit
                 and all(item.description.startswith("パッシブ") for item in inventory)):
             self.unlock("passive_full")

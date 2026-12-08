@@ -368,6 +368,7 @@ SHOP_CHANCE = 0.05
 LUCKY_STEP = 5         # % added to a wild chance by each 幸運の数字 / 幸運の演算子
 VIP_STEP = 5           # % added to the shop chance by each 定期購入プラン
 VIP_USES = 5           # purchases one VIP会員証 halves before it is used up
+MALLET_DRAWS = 10      # draws between two items from one 打ち出の小槌
 VIP_MAX_CHANCE = 30    # the shop chance never goes above this % through VIP会員証
 SHOP_TIME_LIMIT = 20
 PURCHASE_MESSAGE_SECONDS = 5
@@ -487,10 +488,13 @@ SHOP_CATALOG = (
              "使用時に選んだカードを1〜3枚消去。ターミナルでは a1 3 5 のようにスタックの番号を付ける"),
     ShopItem("combo_charm", "コンボのお守り", 3,
              "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
+    ShopItem("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
+    ShopItem("magic_mallet", "打ち出の小槌", 10,
+             f"パッシブ：持っていると{MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない"),
 )
 
 # Passive items work just by being owned; they cannot be activated.
-PASSIVE_ITEM_KEYS = frozenset({"safety_net", "vip_card", "combo_charm"})
+PASSIVE_ITEM_KEYS = frozenset({"safety_net", "vip_card", "combo_charm", "magic_mallet"})
 NO_DISCOUNT_KEYS = frozenset({"unleashed_number", "unleashed_operator"})
 
 IMMEDIATE_ITEM_KEYS = frozenset({
@@ -576,6 +580,10 @@ class Make10Game:
         self.item_all_clear = False  # set when a breaker empties the stack
         self.listener = None  # listener(event, data): reports item use, purchases... (achievements)
         self.vip_charges: list[int] = []  # uses left on each VIP会員証 held, oldest first
+        self.mallet_counts: list[int] = []  # draws so far towards the next item, per 打ち出の小槌 held
+        self.time_frozen = False  # 近未来の懐中時計: the main time stands still until the next draw
+        self.notices: list[str] = []  # messages from passive effects (打ち出の小槌), for the loop to show
+        self.last_reward_key: str | None = None  # what the last ビックリ箱 / 打ち出の小槌 gave
         self.last_discount: tuple[int, int] | None = None  # (list price, paid) of the last VIP purchase
         self.last_points_earned = 0
         self.shop_slots = 3
@@ -616,6 +624,8 @@ class Make10Game:
             self.first_ten_draws.append(drawn_symbol)
         self.last_drawn_item_id = item.id
         self.score += 1
+        if kind is None:
+            self.time_frozen = False  # 近未来の懐中時計 holds the time only until the next draw
         if self.score % 50 == 0:
             self.shop_slots += 1
         if kind is None:  # draws from 数字/演算子ドローボタン are item use: they never break a combo
@@ -626,7 +636,63 @@ class Make10Game:
         self._catch_overflow()
         if self.game_over:
             self.game_over_drawn_item_id = item.id
+        self._mallet_tick()
         return item
+
+    def _sync_mallets(self) -> None:
+        """One counter per 打ち出の小槌 held: a new mallet starts from 0, one given away drops its count."""
+        held = sum(1 for entry in self.inventory if entry.key == "magic_mallet")
+        while len(self.mallet_counts) < held:
+            self.mallet_counts.append(0)
+        del self.mallet_counts[held:]
+
+    def mallet_counts_held(self) -> list[int]:
+        self._sync_mallets()
+        return list(self.mallet_counts)
+
+    def _mallet_tick(self) -> None:
+        """Each 打ち出の小槌 counts the draws since it came; at the tenth it makes an item (if there is room)."""
+        self._sync_mallets()
+        for index in range(len(self.mallet_counts)):
+            self.mallet_counts[index] += 1
+            if self.mallet_counts[index] < MALLET_DRAWS:
+                continue
+            self.mallet_counts[index] = 0
+            if len(self.inventory) >= self.inventory_limit:
+                self.notices.append("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした。")
+                self._notify("mallet_full", None)
+                continue
+            self.notices.append(self._grant_random_item(exclude="magic_mallet", source="打ち出の小槌"))
+            self._notify("item_used", "magic_mallet")
+            self.check_clear()
+        self._sync_mallets()
+
+    def _grant_random_item(self, exclude: str | None = None, source: str = "ビックリ箱") -> str:
+        """An item as from a ビックリ箱: 解き放たれた○○ at 0.1% each, any other item equally likely."""
+        rare_keys = ("unleashed_number", "unleashed_operator")
+        roll = self.rng.randrange(1000)
+        if roll < 2:
+            reward = next(candidate for candidate in SHOP_CATALOG if candidate.key == rare_keys[roll])
+        else:
+            candidates = [candidate for candidate in SHOP_CATALOG
+                          if candidate.key not in rare_keys and candidate.key != exclude
+                          and self._item_can_appear(candidate)]
+            reward = self.rng.choice(candidates)
+        if reward.key in rare_keys:
+            self._notify("purchased_item", reward.key)  # counts like paying 100P in the shop
+        if reward.key in IMMEDIATE_ITEM_KEYS:
+            immediate_result = self._apply_immediate_item(reward)
+            result = (f"{source}から「{reward.name}」を入手し、即時発動しました！"
+                      f"\n{immediate_result}")
+        else:
+            self.inventory.append(reward)
+            result = f"{source}から「{reward.name}」を入手しました！"
+        self.last_reward_key = reward.key
+        return result
+
+    def take_notices(self) -> list[str]:
+        notices, self.notices = self.notices, []
+        return notices
 
     @property
     def draw_pool(self) -> tuple[str, ...]:
@@ -877,6 +943,9 @@ class Make10Game:
             if discarded.key == "vip_card":
                 vip_index = sum(entry.key == "vip_card" for entry in self.inventory[:index])
                 self.vip_charges.pop(vip_index)
+            if discarded.key == "magic_mallet":
+                self._sync_mallets()
+                self.mallet_counts.pop(sum(entry.key == "magic_mallet" for entry in self.inventory[:index]))
             self.inventory[index] = item
             self._notify("discarded_for_purchase", discarded.key)
             self._notify("purchased_item", item.key)
@@ -1058,26 +1127,14 @@ class Make10Game:
                 raise ValueError("ショップ縛り中は呼び鈴を使えません。")
             self.shop_requested = True
             result = "呼び鈴でショップを呼び出しました。"
+        elif item.key == "pocket_watch":
+            self.time_frozen = True
+            result = "次にドローをするまで、残り時間が減らなくなりました。"
         elif item.key == "surprise":
-            rare_keys = ("unleashed_number", "unleashed_operator")
-            roll = self.rng.randrange(1000)
-            if roll < 2:
-                reward = next(candidate for candidate in SHOP_CATALOG if candidate.key == rare_keys[roll])
-            else:
-                candidates = [candidate for candidate in SHOP_CATALOG
-                              if candidate.key not in rare_keys and self._item_can_appear(candidate)]
-                reward = self.rng.choice(candidates)
-            if reward.key in rare_keys:
-                self._notify("purchased_item", reward.key)  # counts like paying 100P in the shop
-            if reward.key in IMMEDIATE_ITEM_KEYS:
-                immediate_result = self._apply_immediate_item(reward)
-                result = (f"ビックリ箱から「{reward.name}」を入手し、即時発動しました！"
-                          f"\n{immediate_result}")
-            else:
-                self.inventory.append(reward)
-                result = f"ビックリ箱から「{reward.name}」を入手しました！"
-            if reward.key == "surprise":
-                self._notify("surprise_chain", reward.key)
+            result = self._grant_random_item()
+            reward_key = self.last_reward_key
+            if reward_key == "surprise":
+                self._notify("surprise_chain", reward_key)
                 earned = self._gain_points(1)
                 result += f"\nなんという偶然！ +{earned}P  ポイント: {self.points}P"
         elif item.key == "hacking":
@@ -1832,8 +1889,12 @@ def _timed_input_windows(prompt: str, seconds: float, recall_text: str = "") -> 
 
 
 def item_label(game: Make10Game, index: int) -> str:
-    """The name shown for inventory slot `index` (0-based): VIP会員証 shows its uses left."""
+    """The name shown for inventory slot `index` (0-based): VIP会員証 shows its uses left,
+    打ち出の小槌 its draws towards the next item."""
     item = game.inventory[index]
+    if item.key == "magic_mallet":
+        nth = sum(1 for entry in game.inventory[:index] if entry.key == "magic_mallet")
+        return f"{item.name}（{game.mallet_counts_held()[nth]}/{MALLET_DRAWS}）"
     if item.key != "vip_card":
         return item.name
     nth = sum(1 for entry in game.inventory[:index] if entry.key == "vip_card")
@@ -1996,6 +2057,14 @@ def print_item_notes() -> None:
     print("残り99.8%は、ビックリ箱自身を含む他のアイテムで均等に分けます。")
     print("ビックリ箱からビックリ箱が出ると「なんという偶然！」として1Pを獲得します。")
     print("ビックリ箱の偶然報酬は累計ポイントにも加算され、ポイント増幅器の効果中は2Pになります。")
+    print("\n【近未来の懐中時計の補足】")
+    print("使うと、次にドローするまで残り時間が止まります。ショップに入っても、アイテムを使っても止まったままです。")
+    print("数字ドローボタンなどアイテムによるドローでは、止まった時間は動き出しません。")
+    print("\n【打ち出の小槌の補足】")
+    print(f"持ってから{MALLET_DRAWS}回ドローするごとに、ビックリ箱と同じ確率でアイテムを1個生成します（打ち出の小槌自身は出ません）。")
+    print(f"アイテム欄には、次の生成までのドロー回数が「打ち出の小槌（3/{MALLET_DRAWS}）」のように表示されます。")
+    print("生成するときにアイテム欄が満杯だと、その回は生成されません。アイテムによるドローも1回と数えます。")
+    print("複数持つと、それぞれが別々に数えて生成します。")
 
 
 @dataclass(frozen=True)
@@ -2236,14 +2305,14 @@ def _build_manual() -> tuple[ManualTab, ...]:
             ("並んだカードを、すべて使って10を作るパズルです。",
              "1枚でも使わずに残すと、正解になりません。",
              "制限時間はありません。間違えても、何度でもやり直せます。",
-             "式の書き方は、通常ゲームと同じです。",
+             "式の書き方は、Make10モードと同じです。",
              "あきらめるときは q を入力します（ギブアップ）。"),
             (_cards("23+2*", picked=(0, 1, 2, 3, 4)), ("arrow",), ("formula", "(2+3)*2 = 10"),
              ("note", "すべてのカードを使えば正解", "good")),
             ("並んだカードを、すべて使って10を作るパズルです。",
              "1枚でも使わずに残すと、正解になりません。",
              "制限時間はありません。間違えても、何度でもやり直せます。",
-             "式の書き方は、通常ゲームと同じです。",
+             "式の書き方は、Make10モードと同じです。",
              "あきらめるときは「ギブアップ」ボタン（または q）です。"),
         ),
         ManualPage(
@@ -2254,7 +2323,7 @@ def _build_manual() -> tuple[ManualTab, ...]:
              "ワイルドのカードや特殊演算子が出てくる問題もあります。"),
         ),
     )
-    return (ManualTab("game", "通常ゲーム", game_pages), ManualTab("quiz", "一問一答", quiz_pages))
+    return (ManualTab("game", "Make10モード", game_pages), ManualTab("quiz", "一問一答", quiz_pages))
 
 
 MANUAL = _build_manual()
@@ -2582,7 +2651,10 @@ class TerminalPresenter:
     def ask(self, kind: str, prompt: str) -> str:
         return input(prompt)
 
-    def ask_timed(self, kind: str, prompt: str, seconds: float | None, *recall: str) -> str | None:
+    def ask_timed(self, kind: str, prompt: str, seconds: float | None, *recall: str,
+                  held: float | None = None) -> str | None:
+        """seconds: the time to answer in (None: no limit). held: the time left while 近未来の懐中時計
+        holds it (shown, but it does not run out)."""
         return timed_input(prompt, seconds, *recall)
 
 
@@ -2797,8 +2869,20 @@ def play_one_game(audio: GameAudio | None = None,
         free_play = offer_clear_reward(audio, game)
         deadline += time.monotonic() - pause_started
         finish_clear = not free_play
+    frozen_since = time.monotonic()  # 近未来の懐中時計: from when the held time was last settled
+
+    def settle_held(deadline: float) -> float:
+        """While the watch holds the time, the deadline moves on with the clock."""
+        nonlocal frozen_since
+        now = time.monotonic()
+        if game.time_frozen:
+            deadline += now - frozen_since
+        frozen_since = now
+        return deadline
+
     while not game.game_over and not finish_clear:
         shop_held_this_round = False
+        deadline = settle_held(deadline)  # the draw ends the watch's hold
         drawn = game.draw()
         audio.effect("draw_w.mp3" if drawn.symbol in (WILD_NUMBER, WILD_OPERATOR) else "draw.mp3")
         deadline = extend_main_time(game, deadline, game.draw_time_bonus, "draw")
@@ -2810,6 +2894,15 @@ def play_one_game(audio: GameAudio | None = None,
                          f"ポイント: {game.points}P  所持品: {inventory_text(game)}")
         if len(game.stack) == game.limit:
             print("満杯です。次のドローで上限を超えるとゲームオーバーです。")
+        for notice in game.take_notices():  # 打ち出の小槌 made an item
+            print(notice)
+        if game.clear_result is not None and not free_play and not game.game_over:
+            clear_started = time.monotonic()  # a 解き放たれた○○ from 打ち出の小槌 completed the clear
+            free_play = offer_clear_reward(audio, game)
+            deadline += time.monotonic() - clear_started
+            if not free_play:
+                finish_clear = True
+                break
 
         if game.game_over:
             shop_held_this_round = True
@@ -2839,8 +2932,12 @@ def play_one_game(audio: GameAudio | None = None,
         round_ended = False
         while True:
             tracker.poll(game)  # results found in the background are announced while the player thinks
-            remaining = None if game.unlimited_time else deadline - time.monotonic()
+            deadline = settle_held(deadline)
+            held = game.time_frozen and not game.unlimited_time
+            remaining = None if game.unlimited_time or held else deadline - time.monotonic()
             prompt = "式/コマンドを入力（Enterで次へ、qでギブアップ"
+            if held:
+                prompt += f"、懐中時計で時間停止中：残り{math.ceil(deadline - time.monotonic())}秒"
             if game.show_shop_lock:
                 lock_status = "ON" if game.shop_locked else "OFF"
                 prompt += f"、shopでショップ縛り切替：{lock_status}"
@@ -2851,7 +2948,9 @@ def play_one_game(audio: GameAudio | None = None,
                 prompt + "）",
                 remaining,
                 failed_expression,
+                held=deadline - time.monotonic() if held else None,
             )
+            deadline = settle_held(deadline)
             if command_input is None:
                 timed_out = True
                 break
@@ -2902,6 +3001,9 @@ def play_one_game(audio: GameAudio | None = None,
                     (game.score - score_before) * game.draw_time_bonus, "draw",
                 )
                 presenter.item_result(game, activated_key, result)
+                for notice in game.take_notices():  # an item's draws can wake 打ち出の小槌
+                    print(notice)
+                frozen_since = time.monotonic()  # a watch just used holds the time from now
                 if game.safety_net_fired:
                     game.safety_net_fired = False
                     presenter.safety_net(game)
@@ -3647,10 +3749,15 @@ def ask_continue(audio: GameAudio | None = None,
         print("Enterまたはyで次のゲーム、qまたはnでメニューへ戻ってください。")
 
 
+HURRY_SOUND = "hurry.mp3"  # each of the last five seconds of the main time (the window plays it)
+current_audio: "GameAudio | None" = None  # the running game's sounds, for the window's clock
+
+
 def main(profile_path: Path | None = None) -> None:
-    global tracker, announcer
+    global tracker, announcer, current_audio
     previous_tracker = tracker
     audio = GameAudio()
+    current_audio = audio
     announcer = AchievementAnnouncer(audio)
     tracker = achievements.AchievementTracker(
         achievements.Profile.load(profile_path), SHOP_CATALOG, DIFFICULTIES,
@@ -3683,6 +3790,7 @@ def main(profile_path: Path | None = None) -> None:
     finally:
         tracker = previous_tracker  # recording belongs to this run only
         announcer = None
+        current_audio = None
         audio.close()
 
 

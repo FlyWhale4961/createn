@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.6";
+  const WEB_VERSION = "ブラウザ試作版 0.7";
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -26,9 +26,10 @@
   const audio = C.createAudio({ folder: audioFolder, config, protocol: location.protocol,
                                 hasWebAudio: Boolean(window.AudioContext || window.webkitAudioContext) });
   // Sounds of a made 10, read in advance so the first one is not late.
+  const HURRY_SOUND = "hurry.mp3"; // each of the last five seconds
   const EFFECT_FILES = ["draw.mp3", "error.mp3", "10kansei_open.mp3", "10kansei_equal.mp3", "10kansei_last.mp3",
     "10kansei_gei1.mp3", "10kansei_gei2.mp3", "10kansei_gei3.mp3", "10kansei_gei4.mp3", "10kansei_gei5.mp3",
-    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND];
+    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND, HURRY_SOUND];
   let persistenceAsked = false;
   let welcomeDismissed = false;
 
@@ -61,6 +62,7 @@
     },
   };
 
+  const HELD_COLOR = "#8fd0ff"; // the clock while 近未来の懐中時計 holds the time
   const RARITY_COLOR = { C: "#a9b8bc", B: "#a8ead2", A: "#8fd0ff", S: "#ffc86a", SS: "#ff8fd8" };
 
   function showToast(achievement) {
@@ -270,7 +272,11 @@
     const caption = document.createElement("p");
     caption.className = "note";
     caption.textContent = "自己ベスト（難易度ごと）";
-    box.append(plays, caption, table);
+    const speedLine = document.createElement("p");
+    speedLine.className = "note";
+    speedLine.textContent = profile.speed && profile.speed.plays
+      ? `スピードモード　自己ベスト ${profile.speed.best || 0}P（${profile.speed.plays}回プレイ）` : "スピードモード　まだ記録がありません";
+    box.append(plays, caption, table, speedLine);
   }
 
   function setVolume(channel, input, label) {
@@ -527,7 +533,9 @@
       return true;
     }
     if (key.length === 1) {
-      typeIntoFormula(toHalfWidth(key));
+      const mapped = mappedKey(key);
+      if (mapped === "Enter") return fieldKey("Enter"); // a key set to 決定
+      typeIntoFormula(mapped ?? toHalfWidth(key));
       return true;
     }
     return false;
@@ -590,6 +598,88 @@
       return true;
     }
     return false;
+  }
+
+  // A key the player set to type a symbol (キー割り当て), or null.
+  function mappedKey(key) {
+    for (const [symbol, assigned] of Object.entries(config.key_map || {})) if (assigned === key) return symbol;
+    return null;
+  }
+
+  // ---------- キー割り当て: another key for a symbol ----------
+  const KEY_LABELS = { r: "√（r）", log: "log", "'": "'（プライム）", _: "_（logの区切り）", "*": "*（×）", "/": "/（÷）",
+                       Enter: "決定（Enter）", q: "ギブアップ（q）" };
+
+  function showKeyMap() {
+    state.keyCapture = null;
+    const table = document.createElement("table");
+    table.className = "item-table key-table";
+    table.innerHTML = "<tr><th>記号</th><th>別のキー</th><th></th></tr>";
+    for (const symbol of C.KEY_MAP_SYMBOLS) {
+      const row = document.createElement("tr");
+      const name = document.createElement("td");
+      name.className = "name";
+      name.textContent = KEY_LABELS[symbol] || symbol;
+      const key = document.createElement("td");
+      key.className = "key-cell";
+      key.dataset.symbol = symbol;
+      const assigned = config.key_map[symbol];
+      key.textContent = state.keyCapture === symbol ? "キーを押してください…" : assigned ? `［ ${assigned === " " ? "スペース" : assigned} ］` : "なし";
+      const actions = document.createElement("td");
+      const change = document.createElement("button");
+      change.type = "button";
+      change.className = "button mint small";
+      change.textContent = "変更";
+      change.addEventListener("click", () => {
+        state.keyCapture = symbol;
+        key.textContent = "キーを押してください…（Escで解除）";
+        change.blur();
+      });
+      actions.append(change);
+      row.append(name, key, actions);
+      table.append(row);
+    }
+    showInfo("キー割り当て", [
+      ["p", "式の欄で、数字・記号・決定・ギブアップを別のキーでも入力できるようにします（元のキーもそのまま使えます）。"],
+      ["p", "はじめは何も割り当てていません。たとえば日本語キーボードなら、; を + に、: を * に、[ と ] を ( と ) にすると、Shiftなしで打てます。"],
+      ["p", "「変更」を押してからキーを押すと割り当て、Escで解除します。数字・ゲームの記号のキーと、"
+        + "式で使う英字（a g h l o p q r s：アイテムの a1、q、shop、log、√の r）は割り当てに使えません。"
+        + "割り当てた英字は、式の欄ではその文字として打てなくなります。スペースも割り当てられます（そのときはアイテムを打って使うときの「a1 2」のような区切りが打てなくなるので、アイテムはボタンで使ってください）。ギブアップは q と同じく、式の欄に q が入り、Enterで決まります。"],
+      ["table", table],
+    ], [["初期設定に戻す", "mint", () => {
+      config.key_map = { ...C.DEFAULT_KEY_MAP };
+      C.saveConfig(storage, config);
+      showKeyMap();
+    }], ["戻る", "gold", () => { state.keyCapture = null; renderTitle(); show("title-screen"); }]]);
+  }
+
+  const KEY_MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "OS", "CapsLock", "NumLock", "Fn"];
+
+  // The key pressed while a symbol waits for one.
+  function captureKey(event) {
+    const symbol = state.keyCapture;
+    event.preventDefault();
+    event.stopImmediatePropagation(); // not Enter on the page's buttons, nor anything else
+    if (event.key === "Escape") delete config.key_map[symbol];
+    else if (KEY_MODIFIERS.includes(event.key)) return; // Shift and the like: wait for the key itself
+    else if (C.keyMapAllowed(event.key)) {
+      for (const [other, key] of Object.entries(config.key_map)) if (key === event.key) delete config.key_map[other];
+      config.key_map[symbol] = event.key;
+    } else {
+      audio.effect("error.mp3");
+      // That key cannot stand for a symbol: say why, and keep waiting.
+      const cell = [...document.querySelectorAll(".key-cell")].find((each) => each.dataset.symbol === symbol);
+      if (cell) {
+        const why = document.createElement("span");
+        why.className = "key-why";
+        why.textContent = C.keyMapRefusal(event.isComposing ? "Process" : event.key);
+        cell.replaceChildren("キーを押してください…（Escで解除）", why);
+      }
+      return;
+    }
+    state.keyCapture = null;
+    C.saveConfig(storage, config);
+    showKeyMap();
   }
 
   // Full-width letters and symbols (and ー, ×, ÷, −, ’) as the game's own symbols, one for one.
@@ -748,7 +838,8 @@
       element.classList.toggle("marked", marks.has(id));
     });
     const typed = Boolean(text.trim());
-    const canDraw = state.mode === "game"
+    if (typed && state.mode === "speed" && state.speed) state.speed.passArmed = false; // typing calls the pass off
+    const canDraw = state.mode === "game" || state.mode === "speed"
       || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn);
     const hintLine = $("hint");
     if (typed && preview.missing.length && !/^a\d/i.test(text.trim())) {
@@ -756,7 +847,9 @@
       hintLine.className = "hint bad";
     } else {
       const recallKey = touchScreen ? "↶" : "↑";
-      const empty = canDraw ? "何も入力せずにEnterでドロー" : "式を入力してEnterで決定";
+      const empty = state.mode === "speed"
+        ? (state.speed && state.speed.passArmed ? "もう一度Enterでパス（新しいスタック）" : "何も入力せずにEnterを2回でパス")
+        : canDraw ? "何も入力せずにEnterでドロー" : "式を入力してEnterで決定";
       hintLine.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `${empty}　${recallKey}で復元` : empty;
       hintLine.className = "hint";
     }
@@ -773,7 +866,8 @@
     showCaret();
     const drawButton = $("draw-button");
     if (state.next) return; // a finished step or problem: the button moves on
-    drawButton.textContent = typed || !canDraw ? "決定 ↵" : "次をドロー";
+    drawButton.textContent = typed || !canDraw ? "決定 ↵"
+      : state.mode === "speed" ? (state.speed && state.speed.passArmed ? "もう一度でパス" : "パス（2回押す）") : "次をドロー";
     drawButton.disabled = state.busy || (!typed && !canDraw);
     drawButton.classList.toggle("confirm-button", typed || !canDraw);
     drawButton.classList.toggle("danger-button", state.mode === "game" && !typed && game.stack.length >= game.limit);
@@ -819,11 +913,18 @@
     }
   }
 
+  // The main clock goes on again after a pause (shop, search, clear), unless 近未来の懐中時計 holds it.
+  function resumeClock() {
+    if (state.game && state.game.timeFrozen) return;
+    state.clock.resume(performance.now());
+  }
+
   function showClock(now) {
     const remaining = state.clock.remaining(now);
     const seconds = $("clock-seconds");
     seconds.textContent = `${Math.ceil(remaining)} 秒`;
-    seconds.style.color = state.clockFlash ? COLORS.GOLD : remaining <= 10 ? COLORS.DANGER : COLORS.MINT;
+    seconds.style.color = state.game && state.game.timeFrozen ? HELD_COLOR
+      : state.clockFlash ? COLORS.GOLD : remaining <= 10 ? COLORS.DANGER : COLORS.MINT;
     $("clock-bar").style.width = `${Math.min(100, (remaining / state.clock.cap) * 100)}%`;
     return remaining;
   }
@@ -1080,6 +1181,7 @@
     const game = state.game;
     if (state.next && !state.busy) return state.next();
     if (!game || game.gameOver || state.busy || state.scene !== "play") return;
+    if (state.mode === "speed") return speedPass();
     if (state.mode !== "game") return practiceDraw();
     endScratch();
     closeWildMenu();
@@ -1087,7 +1189,9 @@
       await runShop();
       if (!(await settleClear()) || state.game !== game || game.gameOver) return;
     }
+    const held = game.timeFrozen;
     const card = game.draw();
+    if (held && !game.timeFrozen) resumeClock(); // the draw ends the watch's hold
     state.roundStarted = true;
     state.shopHeld = false;
     audio.effect(isWild(card.symbol) ? "draw_w.mp3" : "draw.mp3");
@@ -1147,7 +1251,7 @@
           if (game.difficulty.intro) audio.musicWithIntro(game.difficulty.intro, game.difficulty.music);
           else audio.music(game.difficulty.music);
           show("play-screen");
-          state.clock.resume(performance.now());
+          resumeClock();
           log("自由プレイを続けます。", "good");
           updatePreview();
           $("formula").focus();
@@ -1170,6 +1274,8 @@
       state.kick = 1.6; // the backdrop surges, like a narrow escape
     }
     state.clock.cap = game.mainTimeCap;
+    if (game.timeFrozen) state.clock.pause(performance.now()); // 近未来の懐中時計 holds the time
+    for (const notice of game.takeNotices()) log(notice, "item-line"); // 打ち出の小槌 made an item
     const fresh = renderStack();
     if (source) flyIn(fresh.slice(-2), source); // one or two new cards fly; a whole new stack just appears
     setPoints(game.points, { pulse: game.points > state.shownPoints });
@@ -1197,6 +1303,7 @@
       setFormula("");
       return toggleShopLock();
     }
+    if (state.mode === "speed") return speedSubmit(formula);
     if (state.mode !== "game") return practiceSubmit(formula);
     // A hidden command the player has found, typed in play: 任意コード実行？ (command_typed).
     const typedCommands = C.modeCommands(toHalfWidth(formula));
@@ -1241,7 +1348,7 @@
     log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${result.earned}P）`, "good");
     await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
-    state.clock.resume(performance.now());
+    resumeClock();
     addTime(C.MAKE_TIME_BONUS, { pulse: true });
     setBusy(false);
     renderStack();
@@ -1325,7 +1432,7 @@
       state.clock.pause(performance.now());
       $("hint").textContent = "カンニングペーパー：10を作れるカードを探しています…";
       options.cheatExpression = await C.findTenExpressionAsync(game.stack, { timeLimit: 5 });
-      state.clock.resume(performance.now());
+      resumeClock();
       setBusy(false);
       if (state.game !== game || game.gameOver) return;
     }
@@ -1609,7 +1716,7 @@
     state.shop = null;
     state.scene = "play";
     showShopPanel(false);
-    state.clock.resume(performance.now());
+    resumeClock();
     afterChange();
     renderShopLock();
     $("formula").focus();
@@ -1659,9 +1766,17 @@
     } else if (playing) {
       const remaining = showClock(now);
       if (FX.dangerTint) {
-        target = C.dangerTarget({ stackLeft: game.limit - game.stack.length, remaining: state.busy ? null : remaining });
+        const stackLeft = state.mode === "speed" ? 99 : game.limit - game.stack.length; // no stack to fill there
+        target = C.dangerTarget({ stackLeft, remaining: state.busy ? null : remaining });
       }
-      if (remaining <= 0 && !state.busy) endGame("timeout");
+      hurry(remaining);
+      if (state.mode === "speed") tickSpeed(remaining);
+      if (remaining <= 0 && !state.busy) {
+        if (state.mode === "speed") endSpeed();
+        else endGame("timeout");
+      }
+    } else {
+      state.hurryAt = null;
     }
     // The background breathes towards wine red, faster as danger grows.
     state.danger += (target - state.danger) * Math.min(1, dt * 3);
@@ -1690,7 +1805,8 @@
   };
 
   // reason: how the game stopped. A cleared game is kept as a clear, however its free play ended.
-  async function endGame(reason, { toTitle = false } = {}) {
+  // restart (Ctrl+R): recorded as usual, then the same game again at once, with no result in between.
+  async function endGame(reason, { toTitle = false, restart = false } = {}) {
     const game = state.game;
     if (!game || state.ending) return;
     state.ending = true;
@@ -1706,7 +1822,7 @@
       showShopPanel(false);
     }
     setBusy(true);
-    if (toTitle) audio.stopMusic();
+    if (toTitle || restart) audio.stopMusic();
     else audio.music("gameover.mp3", { loop: false }); // the clear had its jingle at the moment of clearing
     const seconds = (performance.now() - state.started - (awayTime() - state.awayAtStart)) / 1000;
     if (proofOptions) proofOptions.slice = 40; // finish the first-ten proof at full speed
@@ -1717,6 +1833,14 @@
     const saved = C.saveProfile(storage, profile);
     state.lastDifficulty = game.difficulty.key;
     state.lastCommands = state.commands;
+    state.lastMode = "game";
+    if (restart) {
+      state.game = null;
+      state.ending = false;
+      setBusy(false);
+      startGame(game.difficulty.key, state.commands);
+      return;
+    }
     if (toTitle) {
       state.game = null;
       state.ending = false;
@@ -1733,6 +1857,7 @@
 
   // reason: how the game stopped (after a clear, how its free play ended).
   function showResult(game, reason, seconds, beaten, saved) {
+    $("again").textContent = "もう一度（同じ難易度）";
     $("result-card").classList.remove("cleared");
     const [headline, sub] = HEADLINES[reason](game);
     $("result-headline").textContent = headline;
@@ -1907,13 +2032,14 @@
   function setMode(mode) {
     state.mode = mode;
     state.next = null;
-    const practice = mode !== "game";
+    const practice = mode === "tutorial" || mode === "quiz";
     document.body.classList.toggle("practice", practice);
-    $("mode-label").hidden = !practice;
+    document.body.classList.toggle("speed-mode", mode === "speed");
+    $("mode-label").hidden = !practice && mode !== "speed";
     document.querySelector(".points-line").hidden = practice;
-    $("combo").hidden = practice;
-    $("items").hidden = practice;
-    $("give-up").textContent = mode === "tutorial" ? "やめる" : "ギブアップ";
+    $("combo").hidden = mode !== "game";
+    $("items").hidden = mode !== "game";
+    $("give-up").textContent = mode === "tutorial" || mode === "speed" ? "やめる" : "ギブアップ";
   }
 
   // A practice stack: fixed cards, no clock (run_tutorial_step / run_quiz).
@@ -1944,6 +2070,327 @@
     updatePreview();
     $("formula").focus();
     return game;
+  }
+
+  // ---------- the last five seconds: a warning each second (hurry.mp3) ----------
+  function hurry(remaining) {
+    const second = Math.ceil(remaining);
+    if (second > 5 || second < 1 || state.busy) {
+      if (second > 5) state.hurryAt = null;
+      return;
+    }
+    if (state.hurryAt === null || state.hurryAt === undefined || second < state.hurryAt) {
+      state.hurryAt = second;
+      audio.effect(HURRY_SOUND);
+    }
+  }
+
+  // ---------- スピードモード: as many points as possible in 120 seconds ----------
+  // A fresh stack for every 10 (no draws). It starts at 10 cards and loses one every 20 seconds;
+  // from 42 seconds left (with the music) every point counts double. Enter twice on an empty field passes.
+  const SPEED_SECONDS = 120;
+  const SPEED_DOUBLE_FROM = 42; // seconds left
+  // seconds played -> cards. Fewer cards leave fewer ways to 10, so the stacks shrink as time goes on.
+  const SPEED_SIZES = [[0, 10], [20, 9], [40, 8], [60, 7], [80, 6], [100, 5]]; // one fewer every 20 s: 5 for the last 20 s
+  const SPEED_DIGIT_SHARE = 0.58;
+  const SPEED_SPECIAL_SHARE = 0.08; // of the operators: ^ ! √ log '
+  const SPEED_WILD_SHARE = 0.01; // of all cards
+  const SPEED_COMBO_CAP = 3; // コンボ！ grows as usual (+1, +2, +3) but gives no more than +3
+  // 芸術点 here: a plain 10 is worth less, a worked formula more. [title, points here, points in Make10モード
+  // (ハード)]; every other award gives one more than in Make10モード, and コンボ！ is as it is (up to the cap).
+  const SPEED_AWARDS = [["プリミティブ！", 0, 1], ["四則混合演算！！", 5, 3], ["算数ではなく数学！", 5, 1], [C.ALL_CLEAR, 5, 2]];
+  const SPEED_AWARD_POINTS = Object.fromEntries(SPEED_AWARDS.map(([title, points]) => [title, points]));
+  const SPEED_AWARD_BONUS = 1;
+  function speedAward(title, points) {
+    if (title === "コンボ！") return points;
+    return title in SPEED_AWARD_POINTS ? SPEED_AWARD_POINTS[title] : points + SPEED_AWARD_BONUS;
+  }
+
+  function speedSize(played) {
+    let size = SPEED_SIZES[0][1];
+    for (const [from, cards] of SPEED_SIZES) if (played >= from) size = cards;
+    return size;
+  }
+
+  function speedSymbols(size) {
+    const symbols = [];
+    for (let i = 0; i < size; i++) {
+      const digit = Math.random() < SPEED_DIGIT_SHARE;
+      if (Math.random() < SPEED_WILD_SHARE) symbols.push(digit ? C.WILD_NUMBER : C.WILD_OPERATOR);
+      else if (digit) symbols.push(String(Math.floor(Math.random() * 10)));
+      else if (Math.random() < SPEED_SPECIAL_SHARE) symbols.push(["^", "!", "√", "log", "'"][Math.floor(Math.random() * 5)]);
+      else symbols.push(["+", "-", "*", "/"][Math.floor(Math.random() * 4)]);
+    }
+    return symbols;
+  }
+
+  // A stack that can make a 10 (the solver finds one quickly; otherwise another stack is tried),
+  // with the 10 that was found: shown later for a stack that was passed or left at the end.
+  function speedStack(size) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const cards = speedSymbols(size).map((symbol) => ({ id: state.speed.nextId++, symbol }));
+      const answer = C.findTenExpression(cards, { timeLimit: 0.05 });
+      if (answer) return { cards, answer };
+    }
+    const cards = ["7", "+", "3", ...speedSymbols(size - 3)]; // a safe one, should luck run out
+    return { cards: cards.map((symbol) => ({ id: state.speed.nextId++, symbol })), answer: "7+3" };
+  }
+
+  const speedStackText = (cards) => "[ " + cards.map((card) => cardLabel(card.symbol)).join(" | ") + " ]";
+
+  function startSpeed() {
+    welcomeDismissed = true;
+    const game = new C.Game({ difficulty: "hard", limit: 10 }); // the rack shows the largest stack
+    game.comboCap = SPEED_COMBO_CAP;
+    game.awardRule = speedAward;
+    state.game = game;
+    tracker.thisGame = []; // the result lists the achievements of this play
+    state.speed = { nextId: 1, makes: 0, passes: 0, passesInRow: 0, passArmed: false, allClears: 0, tenCards: false,
+                    doubled: false, started: performance.now(), answer: null, passed: [] };
+    setBusy(false);
+    state.clock = new C.Clock(SPEED_SECONDS, SPEED_SECONDS, performance.now());
+    state.started = performance.now();
+    state.awayAtStart = awayTime();
+    state.recall = null;
+    state.errorHint = "";
+    state.kick = 0;
+    state.scene = "play";
+    state.shop = null;
+    state.scratch = null;
+    state.ending = false;
+    state.hurryAt = null;
+    setMode("speed");
+    showShopPanel(false);
+    hideStage();
+    setFormula("");
+    $("log").textContent = "";
+    $("mode-label").textContent = "スピードモード";
+    setPoints(0);
+    show("play-screen");
+    audio.music("speed.mp3", { loop: false });
+    log("スピードモード！ 120秒でできるだけ多くのポイントを稼ぎましょう。", "good");
+    log("10を作るたびにスタックが入れ替わります。何も入力せずにEnterを2回押すとパスです。");
+    log("残り40秒ぐらいからはポイント2倍！ Ctrl+Rで、すぐに最初からやり直せます。");
+    newSpeedStack();
+    $("formula").focus();
+  }
+
+  function newSpeedStack() {
+    const game = state.game;
+    const played = (performance.now() - state.speed.started) / 1000;
+    const { cards, answer } = speedStack(speedSize(played));
+    game.stack = cards;
+    state.speed.answer = answer;
+    state.lastIds = new Set(); // every card is new: they all fly in
+    setFormula("");
+    state.speed.passArmed = false;
+    $("draw-info").textContent = `スタック ${game.stack.length}枚`;
+    const fresh = renderStack();
+    flyIn(fresh, $("draw-button"));
+    updatePreview();
+  }
+
+  // Enter (or the big button) on an empty field: the first press asks, the second passes.
+  function speedPass() {
+    const speed = state.speed;
+    if (!state.game || state.busy) return;
+    if (!speed.passArmed) {
+      speed.passArmed = true;
+      updatePreview();
+      return;
+    }
+    speed.passes += 1;
+    speed.passesInRow += 1;
+    speed.passedSinceMake = true; // a pass ends the combo
+    if (speed.passesInRow >= 3) tracker.unlockOutsideGame("speed_reroll"); // リセマラ
+    audio.effect("draw.mp3");
+    hideStage();
+    // ちなみに: the passed stack and a 10 it held (again on the result).
+    const passed = { stack: speedStackText(state.game.stack), answer: speed.answer.replace(/r/g, "√") };
+    speed.passed.push(passed);
+    log(`パスしました。ちなみに ${passed.stack} は ${passed.answer} = 10 でした。`, "note-line");
+    newSpeedStack();
+  }
+
+  function speedSubmit(formula) {
+    const game = state.game;
+    const speed = state.speed;
+    const before = game.stack.slice();
+    // コンボ！ goes on while no pass comes between the 10s (+1, +2, +3, then +3 each time).
+    game.drawsSinceMake = speed.passedSinceMake ? 99 : 0;
+    let result;
+    try {
+      // Here a ( left open at the end is closed there (7-(1-4 is 7-(1-4)), to save a key.
+      result = game.submit(formula, new Set(state.picks.keys()), { closeOpen: true });
+    } catch (error) {
+      if (!(error instanceof C.ExpressionError)) throw error;
+      game.over = null; // a 0除算 is a mistake like any other here
+      audio.effect("error.mp3");
+      rememberFormula();
+      setFormula("");
+      log(`入力エラー：${formula.trim().replace(/r/g, "√")}　${error.message}`, "bad");
+      state.errorHint = `${error.message}（${touchScreen ? "↶" : "↑"}で復元）`;
+      speed.passArmed = false;
+      updatePreview();
+      return;
+    }
+    const multiplier = speed.doubled ? 2 : 1;
+    const earned = game.lastPointsEarned * multiplier;
+    game.points += earned - game.lastPointsEarned;
+    game.totalPoints += earned - game.lastPointsEarned;
+    speed.makes += 1;
+    speed.passesInRow = 0;
+    speed.passedSinceMake = false;
+    if (before.length >= 10 && result.used.length === before.length) speed.tenCards = true; // 今から本気出す
+    tracker.speedMadeTen(result.source); // びっくりするほど10
+    const allClear = game.lastAwards.some(([title]) => title === C.ALL_CLEAR);
+    if (allClear) {
+      speed.allClears += 1;
+      tracker.unlockOutsideGame("speed_all_clear"); // 無駄に洗練された無駄のない動き
+    }
+    state.recall = null;
+    // All at once: the formula with =10, the closing sound, and the next stack already there.
+    audio.effect(allClear ? "Allclear.mp3" : "10kansei_last.mp3");
+    state.kick = 1;
+    setPoints(game.points, { pulse: true });
+    log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${earned}P）`, "good");
+    if (narrowScreen()) { // on a phone the paper would cover the new cards: a short label instead
+      const rack = $("rack").getBoundingClientRect();
+      C.floatLabel(`${result.source.replace(/r/g, "√")}=10　+${earned}P`, rack.left + 12, rack.top + 4,
+                   allClear ? COLORS.GOLD : COLORS.MINT);
+      newSpeedStack();
+      return;
+    }
+    showStage();
+    $("stage-formula").textContent = "";
+    stageAddChar(result.source.replace(/r/g, "√"));
+    const equal = stageAddChar("=10");
+    for (const [title, points] of game.lastAwards) stageAddLine(`${title}+${points * multiplier}`);
+    if (multiplier > 1) stageAddLine(`ポイント2倍！ 合計 +${earned}P`);
+    const box = equal.span.getBoundingClientRect();
+    burstAt(box.right - 30, box.top + box.height / 2, 22 + 4 * game.lastAwards.length, 1);
+    if (allClear && FX.particles) state.flash = 1;
+    state.stagePhase = "done";
+    newSpeedStack();
+  }
+
+  // The 2x time comes with 42 seconds left.
+  function tickSpeed(remaining) {
+    const speed = state.speed;
+    if (!speed || speed.doubled || remaining > SPEED_DOUBLE_FROM) return;
+    speed.doubled = true;
+    document.body.classList.add("speed-double");
+    $("mode-label").textContent = "ポイント2倍タイム！";
+    audio.effect("item.mp3"); // heard as well as seen
+    log("ポイント2倍タイム！", "good");
+    state.kick = 1.6;
+    if (FX.particles) state.flash = 1;
+  }
+
+  // Ctrl+R in play: start again at once, in the same mode (and the same difficulty and commands).
+  // Make10モード counts it as a ギブアップ (recorded, as the button); スピードモード records nothing,
+  // as when it is given up. A moment of animation (busy) is waited out first.
+  async function restartPlay() {
+    if (state.restarting) return;
+    state.restarting = true;
+    try {
+      for (let waited = 0; state.busy && !state.ending && waited < 5000; waited += 20) await sleep(20);
+      if (!state.game || state.ending) return;
+      if (state.mode === "speed") {
+        audio.stopMusic();
+        document.body.classList.remove("speed-double");
+        state.game = null;
+        state.speed = null;
+        startSpeed();
+      } else if (state.mode === "game") {
+        await endGame("give_up", { restart: true });
+      }
+    } finally {
+      state.restarting = false;
+    }
+  }
+
+  function quitSpeed() {
+    audio.stopMusic();
+    document.body.classList.remove("speed-double");
+    state.game = null;
+    state.speed = null;
+    renderTitle();
+    show("title-screen");
+    $("save-status").textContent = "スピードモードをやめました（記録はしていません）。";
+  }
+
+  function endSpeed() {
+    const game = state.game;
+    const speed = state.speed;
+    if (!game || state.ending) return;
+    state.ending = true;
+    setBusy(true);
+    hideStage();
+    document.body.classList.remove("speed-double");
+    // The music (two minutes, started a moment late) is left to end by itself; the end sound plays
+    // over it as an effect, at the music's volume.
+    audio.effect("gameover.mp3", { level: audio.bgmLevel("gameover.mp3") });
+    const record = profile.speed;
+    const best = record.best || 0;
+    record.plays = (record.plays || 0) + 1;
+    record.makes = (record.makes || 0) + speed.makes;
+    const beaten = game.points > best;
+    if (beaten) {
+      record.best = game.points;
+      record.best_time = C.localTime(new Date());
+    }
+    const saved = C.saveProfile(storage, profile);
+    // スピードの師・王・神, 今から本気出す and 天衣無縫: judged only now, not during the play.
+    tracker.speedFinished(game.points, { tenCards: speed.tenCards, passes: speed.passes, awardCounts: game.artAwardCounts });
+    // The result card, for this mode.
+    $("result-card").classList.remove("cleared");
+    $("result-headline").textContent = `タイムアップ！ スコア ${game.points}P`;
+    $("result-sub").textContent = "スピードモード（120秒）";
+    const stats = $("result-stats");
+    stats.textContent = "";
+    for (const [label, text] of [["スコア", `${game.points}P`], ["10を作った回数", `${speed.makes}`],
+                                 ["パス", `${speed.passes}回`], ["自己ベスト", `${Math.max(best, game.points)}P`]]) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      stats.append(dt, dd);
+    }
+    const awards = $("result-awards");
+    awards.textContent = "";
+    for (const [title, count] of Object.entries(game.artAwardCounts)) {
+      const chip = document.createElement("span");
+      chip.textContent = `${title} ×${count}`;
+      awards.append(chip);
+    }
+    const highlight = $("result-highlight");
+    highlight.textContent = "";
+    if (game.highlight) {
+      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = 10`);
+      const note = document.createElement("small");
+      note.textContent = `このゲームのハイライト（${game.highlight.awards.join(" / ") || "芸術点なし"}）`;
+      highlight.append(note);
+    }
+    setResultMode("result");
+    $("result-command").hidden = true;
+    // ちなみに…: a 10 for each stack passed, and for the one left when the time ran out.
+    const lines = speed.passed.map(({ stack, answer }) => `パス：${stack} → ${answer} = 10`);
+    if (game.stack.length) lines.push(`最後：${speedStackText(game.stack)} → ${speed.answer.replace(/r/g, "√")} = 10`);
+    $("result-trivia").hidden = !lines.length;
+    $("result-trivia-text").textContent = lines.join("\n");
+    $("result-bests").textContent = [beaten && best ? `自己ベスト更新！（前回 ${best}P）` : beaten ? "初記録！" : "",
+                                     saved ? "" : "このブラウザでは記録を保存できませんでした。"].filter(Boolean).join("　");
+    const unlocked = tracker.thisGame;
+    $("result-achievements").textContent = unlocked.length
+      ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
+    $("result-achievements").hidden = !unlocked.length;
+    state.lastMode = "speed";
+    $("again").textContent = "もう一度";
+    state.game = null;
+    state.ending = false;
+    setBusy(false);
+    show("result-screen");
   }
 
   // ----- the tutorial (run_tutorial) -----
@@ -2102,6 +2549,7 @@
   // ギブアップ / やめる.
   function giveUp() {
     if (state.mode === "game") return endGame("give_up");
+    if (state.mode === "speed") return quitSpeed();
     if (state.mode === "tutorial") {
       audio.stopMusic();
       state.game = null;
@@ -2170,7 +2618,59 @@
   }
 
   // ----- the 説明書 (run_manual) -----
-  const MANUAL = C.CONTENT.manual;
+  // The 説明書: the tabs shared with the Python version, then スピードモード (this version only for now),
+  // written from the mode's own numbers.
+  const MANUAL = [...C.CONTENT.manual, speedManual()];
+
+  function speedManual() {
+    const [first, step] = [SPEED_SIZES[0][1], SPEED_SIZES[1][0]];
+    const [lastFrom, last] = SPEED_SIZES[SPEED_SIZES.length - 1];
+    const cards = (symbols, picked = []) => ["cards", symbols, picked, 0];
+    return { key: "speed", title: "スピードモード", pages: [
+      { title: "スピードモードとは", link: null, lines: [
+        `${SPEED_SECONDS}秒で、できるだけ多くのポイントを稼ぐモードです。メインメニューの「スピードモード」から遊べます。`,
+        "ドローはありません。10を作るたびに、スタックがまるごと新しいカードに入れ替わります。",
+        "並ぶのは、必ず10を作れるスタックだけです。カードは全部使わなくても構いません。",
+        "式の書き方は、Make10モードと同じです。",
+      ], figure: [cards(["5", "*", "2", "8", "-", "3", "+", "4", "/", "1"], [0, 1, 2]), ["formula", "5*2 = 10"],
+                  ["arrow"], ["note", "すぐに新しいスタックへ入れ替わる", "good"]] },
+      { title: "スタックの枚数", link: null, lines: [
+        `最初のスタックは${first}枚。${step}秒ごとに1枚ずつ減り、残り${SPEED_SECONDS - lastFrom}秒からは${last}枚になります。`,
+        "枚数が少ないほど10の作り方が限られるので、後半ほど難しくなります。",
+        "カードは数字が6割ほどで、残りは演算子です。まれに特殊演算子（^ ! √ log '）やワイルドも出ます。",
+      ], figure: [["items", SPEED_SIZES.map(([from, size]) => `${from}秒〜　${size}枚`)],
+                  ["note", "時間がたつほど、スタックは小さくなる", ""]] },
+      { title: "ポイント", link: null, lines: [
+        "10を作ると1Pもらえます。芸術点は、スピードモードでは次のように変わります。",
+        ...SPEED_AWARDS.map(([title, points, normal]) =>
+          `・${title}：${points ? `+${points}P` : "芸術点なし"}（Make10モードでは+${normal}P）`),
+        `・そのほかの芸術点：Make10モードより+${SPEED_AWARD_BONUS}P（例：演算たくさん！ +2P、○○愛好家！ +3P）`,
+        "そのまま10と入力するより、工夫した式のほうがずっと稼げます。",
+      ], figure: [cards(["2", "*", "3", "+", "8", "/", "2", "-", "0"], [0, 1, 2, 3, 4, 5, 6, 7, 8]),
+                  ["formula", "2*3+8/2-0 = 10"],
+                  ["note", "四則混合演算！！ +5P　演算たくさん！ +2P　在庫処理の鬼！ +2P　All Clear！ +5P", "good"],
+                  ["note", "1P＋芸術点14P＝15P（2倍タイムなら30P）", ""]] },
+      { title: "コンボと2倍タイム", link: null, lines: [
+        `コンボ！は、パスをはさまずに10を作り続けると続きます。増え方はMake10モードと同じですが、加点は+${SPEED_COMBO_CAP}Pまでです。`,
+        `残り${SPEED_DOUBLE_FROM}秒からは「ポイント2倍タイム！」。芸術点やコンボも含めて、もらえるポイントが2倍になります。`,
+      ], figure: [["note", `残り${SPEED_DOUBLE_FROM}秒から`, ""], ["formula", "ポイント2倍タイム！"]] },
+      { title: "パスと入力", link: null, lines: [
+        "何も入力せずにEnterを2回続けて押すと（「パス（2回押す）」ボタンでも）、パスして新しいスタックに替えられます。",
+        "パスにペナルティはありませんが、コンボは途切れます。",
+        "パスしたスタックの10の作り方の例は、ログと結果画面の「ちなみに」で確認できます。時間切れで残ったスタックも結果画面に出ます。",
+        "閉じ忘れた ( は、式の最後で自動的に閉じます（スピードモードだけ）。",
+        "式を間違えても、式が消えるだけでペナルティはありません。↑（タッチ画面では ↶）で戻せます。",
+        "設定の「キー割り当て」で、記号を打ちやすいキーにも割り当てられます。",
+      ], figure: [["formula", "7-(1-4"], ["arrow"], ["formula", "7-(1-4) = 10"],
+                  ["note", "最後の ) は省略できる", "good"]] },
+      { title: "記録と実績", link: null, lines: [
+        `${SPEED_SECONDS}秒たつとタイムアップです。結果画面に、スコアと10を作った回数、パスの回数が出ます。`,
+        "自己ベストとプレイ回数は、メインメニューの「記録」で確認できます。",
+        "途中でギブアップしたプレイは記録されません。プレイ中に Ctrl+R を押すと、記録せずにすぐ最初からやり直せます。",
+        "実績のうち［スピード］がついたものは、スピードモードで解除できます。スコアの実績は、タイムアップのときに判定されます。",
+      ], figure: [] },
+    ] };
+  }
   const manualPlace = { tab: 0, page: 0 };
 
   function showManual() {
@@ -2425,6 +2925,12 @@
           + (best.cleared ? "　★クリア済み" : "")
         : `${difficulty.name}　まだ記録がありません`);
     }
+    add("h3", "", "スピードモード");
+    const speed = profile.speed || {};
+    add("p", "", speed.plays
+      ? `${speed.plays}回プレイ・自己ベスト ${speed.best || 0}P` + (speed.best_time ? `（${speed.best_time.slice(0, 10)}）` : "")
+        + `・10を作った回数 合計${speed.makes || 0}回`
+      : "まだ記録がありません");
     const history = profile.history;
     add("h3", "", `最近のプレイ（全${history.length}件のうち最新20件）`);
     if (!history.length) add("p", "note-line", "まだ記録がありません");
@@ -2500,6 +3006,10 @@
     $("finish-clear").addEventListener("click", () => state.clearChoice && state.clearChoice(false));
     window.addEventListener("keydown", (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      // A key already used in play is not used again here: the Enter that drew the last card (or left
+      // the last shop) ends the game, and the result can be on screen before the key reaches this
+      // listener. A key held down (auto-repeat) does not go on to the result, the clear or the title either.
+      if (event.defaultPrevented || event.repeat) return;
       const typing = document.activeElement && document.activeElement.matches("input:not([readonly]):not([type=range]):not([type=checkbox])");
       if (!$("result-screen").hidden && state.clearChoice) {
         // The clear: Enter (or y) plays on, n or q ends here.
@@ -2509,7 +3019,7 @@
           state.clearChoice(choice);
         }
       } else if (!$("result-screen").hidden && !typing) {
-        if (commandFields.result.key(event)) event.preventDefault();
+        if (!$("result-command").hidden && commandFields.result.key(event)) event.preventDefault();
         else if (event.key === "Enter") {
           event.preventDefault();
           $("again").click();
@@ -2554,9 +3064,27 @@
         }
       }, 150);
     });
+    // Ctrl+R (⌘R): start again at once in Make10モード and スピードモード, from play or from their result.
+    // While a game is on (or its clear waits for an answer), the page is never reloaded by it.
+    window.addEventListener("keydown", (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "r") return;
+      const playing = state.game && !$("play-screen").hidden && ["game", "speed"].includes(state.mode);
+      const onResult = !$("result-screen").hidden && !state.game && ["game", "speed"].includes(state.lastMode);
+      if (playing || (!$("result-screen").hidden && state.clearChoice)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (playing && !event.repeat) restartPlay();
+      } else if (onResult) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) $("again").click();
+      }
+    }, { capture: true });
     // In the shop, 1-9 buy and Enter / Esc leave. Esc also stops choosing for スクラッチ.
     window.addEventListener("keydown", (event) => {
-      if (state.next && event.key === "Enter" && !$("play-screen").hidden && !state.busy) {
+      if (state.keyCapture && !$("info-screen").hidden) {
+        captureKey(event);
+      } else if (state.next && event.key === "Enter" && !$("play-screen").hidden && !state.busy) {
         event.preventDefault();
         event.stopPropagation();
         state.next();
@@ -2610,7 +3138,10 @@
     $("play-screen").addEventListener("mousedown", (event) => {
       if (event.target.closest("button")) event.preventDefault();
     });
-    $("again").addEventListener("click", () => startGame(state.lastDifficulty || profile.last_difficulty, state.lastCommands || []));
+    $("again").addEventListener("click", () => (state.lastMode === "speed" ? startSpeed()
+      : startGame(state.lastDifficulty || profile.last_difficulty, state.lastCommands || [])));
+    $("open-speed").addEventListener("click", () => startSpeed());
+    $("open-key-map").addEventListener("click", showKeyMap);
     $("to-title").addEventListener("click", () => {
       audio.stopMusic();
       renderTitle();

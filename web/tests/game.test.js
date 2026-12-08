@@ -160,3 +160,27 @@ test("effects: the danger level and the combo badge follow the window version", 
   assert.equal(mix("#000000", "#ffffff", 0.5), "#808080");
   assert.equal(mix("#192e38", "#5a1c2a", 0), "#192e38");
 });
+
+test("only スピードモード closes a ( left open at the end", () => {
+  const { checkFormula, closeParentheses, ExpressionError } = require("../js/expression.js");
+  const stack = [..."7-1-4"].map((symbol, index) => ({ id: index + 1, symbol }));
+  assert.throws(() => checkFormula(stack, "7-(1-4"), ExpressionError);
+  assert.equal(checkFormula(stack, "7-(1-4", { closeOpen: true }).source, "7-(1-4)");
+  assert.equal(closeParentheses("(2+3*2"), "(2+3*2)");
+  assert.equal(closeParentheses("((2+3)*2"), "((2+3)*2)");
+  assert.equal(closeParentheses("3+7)("), "3+7)(");
+});
+
+test("an award rule (スピードモード) changes the 芸術点 and drops those worth nothing", () => {
+  const rule = (title, points) => (title === "プリミティブ！" ? 0 : title === "All Clear！" ? 5 : points + 1);
+  const play = (symbols, formula, awardRule = null) => {
+    const game = new Game({ difficulty: "hard" });
+    game.awardRule = awardRule;
+    game.stack = [...symbols].map((symbol, index) => ({ id: index + 1, symbol }));
+    const result = game.submit(formula, new Set());
+    return [game.lastAwards, result.earned];
+  };
+  assert.deepEqual(play("10+", "10"), [[["プリミティブ！", 1]], 2]);
+  assert.deepEqual(play("10+", "10", rule), [[], 1]);
+  assert.deepEqual(play("2*3+5-1", "2*3+5-1", rule), [[["演算たくさん！", 2], ["All Clear！", 5]], 8]);
+});

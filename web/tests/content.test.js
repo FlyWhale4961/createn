@@ -79,3 +79,12 @@ test("the tutorial, manual and quiz texts are in place", () => {
   const text = JSON.stringify(CONTENT);
   assert.ok(!/0除算|ゼロ除算|0で割/.test(text));
 });
+
+test("the achievements that open a 一問一答 problem say so as their reward", () => {
+  const { QUIZ_REWARD, QUIZ_REWARD_KEYS, buildAchievements } = require("../js/achievements.js");
+  const { SHOP_CATALOG, DIFFICULTIES } = require("../js/game.js");
+  assert.deepEqual([...QUIZ_REWARD_KEYS].sort(), CONTENT.quiz.map((problem) => problem.unlock).sort());
+  for (const entry of buildAchievements(SHOP_CATALOG, DIFFICULTIES)) {
+    assert.equal(entry.reward.includes(QUIZ_REWARD), QUIZ_REWARD_KEYS.has(entry.key), entry.key);
+  }
+});

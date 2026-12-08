@@ -12,6 +12,12 @@
 
   const RARITIES = ["C", "B", "A", "S", "SS"];
   const PLAY_MILESTONES = [[10, "C"], [20, "B"], [50, "A"], [100, "S"], [1000, "SS"]];
+  // ［スピード］ scores: スピードの師・王・神.
+  const SPEED_SCORES = [[100, "スピードの師", "B"], [150, "スピードの王", "A"], [200, "スピードの神", "S"]];
+  const SERIOUS_POINTS = 100; // 今から本気出す
+  const SURPRISE_TEN = "5!!!"; // びっくりするほど10: 5!!! = 5×2
+  // 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
+  const [FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS] = [200, 5, 10];
   const CLEAR_RARITY = { easy: "B", normal: "A", hard: "S", mathematics: "SS" };
   const MASTER_DIFFICULTIES = ["hard", "mathematics"];
   const DIGIT_WILD = "ワイルド数字";
@@ -23,6 +29,13 @@
     time_free: ["time", "制限時間がなくなる"],
   };
   const HIDDEN_COMMAND_REWARD = "裏コマンドがひとつ判明する"; // shown until the achievement is unlocked
+  const QUIZ_REWARD = "一問一答の問題が1問解禁される";
+  // The achievements that open a 一問一答 problem (QUIZ_REWARD_KEYS; tests check them against the problems).
+  const QUIZ_REWARD_KEYS = new Set([
+    "use_power_operator", "use_factorial_operator", "use_root_operator", "use_log_operator", "use_prime_operator",
+    "fatal_error", "math_user", "minor", "major", "even_bet", "odd_bet", "game_clear_easy", "super_dynamic",
+    "game_clear_normal", "operator_feast", "game_clear_hard", "flower_colors", "game_clear_mathematics",
+  ]);
   const SPECIAL_OPERATORS = { "^": "^", "!": "!", "√": "√", r: "√", log: "log", "'": "'" }; // symbol -> its kind
   const DIGIT_SETS = { // achievement key -> the only digits a formula may use (four or more of them)
     minor: "01234",
@@ -86,6 +99,17 @@
       achievement("louvre", "アンヴィタシオン・オ・ルーヴル", "SS",
         "ワイルド数字・ワイルド演算子なしで10を作り、5種類以上の芸術点を一度に獲得する"),
       achievement("nothing_there", "そこに無ければ無いですね", "B", "カンニングペーパーを消費せずに10回連続で使用する"),
+      achievement("mallet_hoarder", "止まらない物欲", "A", "打ち出の小槌を2個以上所持する"),
+      achievement("full_belly", "お腹いっぱい", "B", "アイテム欄が満杯の時に打ち出の小槌の効果が発動する"),
+      // スピードモード: ［スピード］ marks the mode.
+      achievement("speed_all_clear", "無駄に洗練された無駄のない動き", "B", "［スピード］All Clear！を達成する"),
+      achievement("speed_reroll", "リセマラ", "B", "［スピード］3回連続でパスをする"),
+      ...SPEED_SCORES.map(([points, name, rarity]) =>
+        achievement(`speed_${points}`, name, rarity, `［スピード］1プレイで${points}Pを達成する`)),
+      achievement("serious_now", "今から本気出す", "S",
+        "［スピード］10枚のカードを1つの式ですべて使って10を作り、そのプレイを100P以上で終える"),
+      achievement("flawless", "天衣無縫", "SS",
+        "［スピード］1プレイで次の3つをすべて達成する：パスなし／200P以上／コンボ！以外の芸術点を5種類以上・合計10回以上"),
     ];
     const plays = PLAY_MILESTONES.map(([count, rarity]) =>
       achievement(`plays_${count}`, `累計プレイ回数${count}回突破！`, rarity, `ゲームを${count}回プレイする`));
@@ -97,8 +121,11 @@
         "ルール説明にある「ここをクリックすると実績を獲得できます」をクリックする", "", "ルール説明をよく読んでください"),
       achievement("arbitrary_code", "任意コード実行？", "S",
         "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）", "", "遊んでいる時に秘密の入力を行うと...？"),
+      achievement("surprise_ten", "びっくりするほど10", "A", "5!!!で10を作る", "", "もっともっと驚こう！"),
     ];
-    return [...fixed, ...plays, ...items, ...hidden];
+    // Opening a 一問一答 problem is a reward too (after the others an achievement has).
+    return [...fixed, ...plays, ...items, ...hidden].map((entry) => (QUIZ_REWARD_KEYS.has(entry.key)
+      ? { ...entry, reward: entry.reward ? `${entry.reward}／${QUIZ_REWARD}` : QUIZ_REWARD } : entry));
   }
 
   function isPassive(entry) {
@@ -212,6 +239,30 @@
       return true;
     }
 
+    // A スピードモード play that ran to the end (not one given up): judged only then, so nothing
+    // pops up while the player is busy.
+    // tenCards: a 10 was made from all the cards of a 10-card stack (今から本気出す).
+    // awardCounts: 芸術点 title -> how many times, as on the result (天衣無縫).
+    speedFinished(points, { tenCards = false, passes = 0, awardCounts = {} } = {}) {
+      for (const [goal] of SPEED_SCORES) if (points >= goal) this.unlockOutsideGame(`speed_${goal}`);
+      if (tenCards && points >= SERIOUS_POINTS) this.unlockOutsideGame("serious_now");
+      const awards = Object.entries(awardCounts).filter(([title, count]) => title !== "コンボ！" && count > 0);
+      if (passes === 0 && points >= FLAWLESS_POINTS && awards.length >= FLAWLESS_KINDS
+          && awards.reduce((sum, [, count]) => sum + count, 0) >= FLAWLESS_AWARDS) {
+        this.unlockOutsideGame("flawless");
+      }
+    }
+
+    // A 10 made in スピードモード (no game events there): びっくりするほど10 counts there too.
+    speedMadeTen(source) {
+      if (source === SURPRISE_TEN) this.unlockOutsideGame("surprise_ten");
+    }
+
+    // An 打ち出の小槌 came round with no room for its item (お腹いっぱい).
+    malletFull() {
+      this.unlock("full_belly");
+    }
+
     tutorialCleared() {
       this.unlockOutsideGame("tutorial");
     }
@@ -282,6 +333,7 @@
       if (symbols.length - digits.length >= 5) this.unlock("operator_feast");
       if (digits.join("") === "123456789") this.unlock("flower_colors");
       if (symbols.length === 2 && symbols[0] === "1" && symbols[1] === "0") this.unlock("literal_ten");
+      if (made.source === SURPRISE_TEN) this.unlock("surprise_ten");
       if (symbols.length >= 10) this.unlock("stock_sweep");
       if (this.lastFormula === made.source) this.unlock("copy_paste");
       this.lastFormula = made.source;
@@ -369,6 +421,7 @@
     // マキシマリスト: every inventory slot holds a passive item.
     checkInventory(game) {
       const inventory = game.inventory;
+      if (inventory.filter((entry) => entry.key === "magic_mallet").length >= 2) this.unlock("mallet_hoarder"); // 止まらない物欲
       if (inventory.length && inventory.length >= game.inventoryLimit && inventory.every(isPassive)) {
         this.unlock("passive_full");
       }
@@ -426,12 +479,12 @@
     item_used: "itemUsed", purchased_item: "purchasedItem", discarded_for_purchase: "discardedForPurchase",
     hourglass_obtained: "hourglassObtained", amplifier_overdose: "amplifierOverdose", surprise_chain: "surpriseChain",
     only_operator_drawn: "onlyOperatorDrawn", stack_filled: "stackFilled", cheat_sheet_missed: "cheatSheetMissed", made_ten: "madeTen",
-    divided_by_zero: "dividedByZero", item_overflow: "itemOverflow",
+    divided_by_zero: "dividedByZero", item_overflow: "itemOverflow", mallet_full: "malletFull",
   };
 
   // The sound of an unlock (achieve.mp3; the Python version also looks for achieve_<rarity>.mp3).
   const ACHIEVEMENT_SOUND = "achieve.mp3";
 
-  return { RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, ACHIEVEMENT_SOUND, buildAchievements, present,
+  return { RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, QUIZ_REWARD, QUIZ_REWARD_KEYS, ACHIEVEMENT_SOUND, buildAchievements, present,
            achievementView, Tracker, isPassive };
 });

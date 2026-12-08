@@ -19,6 +19,7 @@
   const LUCKY_STEP = 5; // % added to a wild chance by each 幸運の数字 / 幸運の演算子
   const VIP_STEP = 5; // % added to the shop chance by each 定期購入プラン
   const VIP_USES = 5; // purchases one VIP会員証 halves before it is used up
+  const MALLET_DRAWS = 10; // draws between two items from one 打ち出の小槌
   const VIP_MAX_CHANCE = 30; // the shop chance never goes above this % through 定期購入プラン
   const SHOP_TIME_LIMIT = 20;
   const PURCHASE_MESSAGE_SECONDS = 5;
@@ -77,11 +78,14 @@
     // The Python version adds how to name the cards in the terminal; the page has no terminal.
     item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去"),
     item("combo_charm", "コンボのお守り", 3, "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
+    item("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
+    item("magic_mallet", "打ち出の小槌", 10,
+      `パッシブ：持っていると${MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない`),
   ]);
   const ITEM_BY_KEY = Object.fromEntries(SHOP_CATALOG.map((entry) => [entry.key, entry]));
 
   // Passive items work just by being owned; they cannot be activated.
-  const PASSIVE_ITEM_KEYS = new Set(["safety_net", "vip_card", "combo_charm"]);
+  const PASSIVE_ITEM_KEYS = new Set(["safety_net", "vip_card", "combo_charm", "magic_mallet"]);
   const UNLEASHED_KEYS = new Set(["unleashed_number", "unleashed_operator"]);
   const NO_DISCOUNT_KEYS = UNLEASHED_KEYS;
   const IMMEDIATE_ITEM_KEYS = new Set([
@@ -176,6 +180,8 @@
       this.artAwardCounts = {};
       this.comboCount = 0;
       this.drawsSinceMake = 0;
+      this.comboCap = Infinity; // the most a コンボ！ can give (スピードモード: 3)
+      this.awardRule = null; // スピードモード: (title, points) -> the points it gives there (0: no award)
       this.lastAwards = [];
       this.mainTimeCap = this.difficulty.timeCap;
       this.unlimitedTime = false;
@@ -195,6 +201,10 @@
       this.itemAllClear = false; // set when a breaker empties the stack
       this.listener = null; // listener(event, data): item use, purchases... (achievements)
       this.vipCharges = []; // uses left on each VIP会員証 held, oldest first
+      this.malletCounts = []; // draws so far towards the next item, per 打ち出の小槌 held
+      this.timeFrozen = false; // 近未来の懐中時計: the main time stands still until the next draw
+      this.notices = []; // messages from passive effects (打ち出の小槌), for the page to show
+      this.lastRewardKey = null; // what the last ビックリ箱 / 打ち出の小槌 gave
       this.lastDiscount = null; // [list price, paid] of the last VIP purchase
       this.lastPointsEarned = 0;
       this.shopSlots = 3;
@@ -244,6 +254,7 @@
       if (this.firstTenDraws.length < 10) this.firstTenDraws.push(drawnSymbol);
       this.lastDrawnId = card.id;
       this.score += 1;
+      if (kind === null) this.timeFrozen = false; // 近未来の懐中時計 holds the time only until the next draw
       if (this.score % 50 === 0) this.shopSlots += 1;
       if (kind === null) { // draws from 数字/演算子ドローボタン are item use: they never break a combo
         this.drawsSinceMake += 1;
@@ -252,7 +263,69 @@
       this.checkFilled();
       this.catchOverflow();
       if (this.stackOver) this.gameOverDrawnId = card.id;
+      this.malletTick();
       return card;
+    }
+
+    // One counter per 打ち出の小槌 held: a new mallet starts from 0, one given away drops its count.
+    syncMallets() {
+      const held = this.inventory.filter((entry) => entry.key === "magic_mallet").length;
+      while (this.malletCounts.length < held) this.malletCounts.push(0);
+      this.malletCounts.length = held;
+    }
+
+    malletCountsHeld() {
+      this.syncMallets();
+      return [...this.malletCounts];
+    }
+
+    // Each 打ち出の小槌 counts the draws since it came; at the tenth it makes an item (if there is room).
+    malletTick() {
+      this.syncMallets();
+      for (let index = 0; index < this.malletCounts.length; index++) {
+        this.malletCounts[index] += 1;
+        if (this.malletCounts[index] < MALLET_DRAWS) continue;
+        this.malletCounts[index] = 0;
+        if (this.inventory.length >= this.inventoryLimit) {
+          this.notices.push("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした。");
+          this.notify("mallet_full", null);
+          continue;
+        }
+        this.notices.push(this.grantRandomItem({ exclude: "magic_mallet", source: "打ち出の小槌" }));
+        this.notify("item_used", "magic_mallet");
+        this.checkClear();
+      }
+      this.syncMallets();
+    }
+
+    // An item as from a ビックリ箱: 解き放たれた○○ at 0.1% each, any other item equally likely.
+    grantRandomItem({ exclude = null, source = "ビックリ箱" } = {}) {
+      const rareKeys = ["unleashed_number", "unleashed_operator"];
+      const roll = this.rng.randrange(1000);
+      let reward;
+      if (roll < 2) {
+        reward = ITEM_BY_KEY[rareKeys[roll]];
+      } else {
+        reward = this.rng.choice(SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && c.key !== exclude
+                                                       && this.itemCanAppear(c)));
+      }
+      if (rareKeys.includes(reward.key)) this.notify("purchased_item", reward.key); // like paying 100P
+      let result;
+      if (IMMEDIATE_ITEM_KEYS.has(reward.key)) {
+        const immediate = this.applyImmediateItem(reward);
+        result = `${source}から「${reward.name}」を入手し、即時発動しました！\n${immediate}`;
+      } else {
+        this.inventory.push(reward);
+        result = `${source}から「${reward.name}」を入手しました！`;
+      }
+      this.lastRewardKey = reward.key;
+      return result;
+    }
+
+    takeNotices() {
+      const notices = this.notices;
+      this.notices = [];
+      return notices;
     }
 
     pickOperator(operators) {
@@ -277,11 +350,11 @@
     // Throws ExpressionError; a fatal one ends the game (the page sets over = "zero").
     // prefer: ids of the cards the player clicked (see matchCards).
     // requireAll: every card must be used (一問一答).
-    submit(formula, prefer = null, { requireAll = false } = {}) {
+    submit(formula, prefer = null, { requireAll = false, closeOpen = false } = {}) {
       this.lastAwards = [];
       let checked;
       try {
-        checked = checkFormula(this.stack, formula, { prefer, requireAll });
+        checked = checkFormula(this.stack, formula, { prefer, requireAll, closeOpen });
       } catch (error) {
         if (error instanceof ExpressionError && error.kind === "zero") this.notify("divided_by_zero", error);
         if (error instanceof ExpressionError && error.fatal) this.over = "zero";
@@ -337,14 +410,17 @@
       if (this.comboCount > 0 && this.drawsSinceMake < this.comboWindow) {
         if (this.drawsSinceMake >= 2) this.notify("item_used", "combo_charm"); // without it, the combo had ended
         this.comboCount += 1;
-        awards.push(["コンボ！", this.comboCount - 1]);
+        awards.push(["コンボ！", Math.min(this.comboCount - 1, this.comboCap)]);
       } else {
         this.comboCount = 1;
       }
       this.drawsSinceMake = 0;
       if (used.length && !this.stack.length) awards.push([ALL_CLEAR, 2]);
+      const ruled = this.awardRule
+        ? awards.map(([title, points]) => [title, this.awardRule(title, points)]).filter(([, points]) => points > 0)
+        : awards;
       // All Clear always comes last, so its own sound closes the announcement.
-      return [...awards.filter(([t]) => t !== ALL_CLEAR), ...awards.filter(([t]) => t === ALL_CLEAR)];
+      return [...ruled.filter(([t]) => t !== ALL_CLEAR), ...ruled.filter(([t]) => t === ALL_CLEAR)];
     }
 
     // The cards a formula would use and the symbols it lacks (for colouring cards while typing).
@@ -430,6 +506,10 @@
         if (discarded.key === "vip_card") {
           const vipIndex = this.inventory.slice(0, index).filter((held) => held.key === "vip_card").length;
           this.vipCharges.splice(vipIndex, 1);
+        }
+        if (discarded.key === "magic_mallet") {
+          this.syncMallets();
+          this.malletCounts.splice(this.inventory.slice(0, index).filter((held) => held.key === "magic_mallet").length, 1);
         }
         this.inventory[index] = entry;
         this.notify("discarded_for_purchase", discarded.key);
@@ -610,25 +690,13 @@
         if (this.shopLocked) throw new ItemError("ショップ縛り中は呼び鈴を使えません。");
         this.shopRequested = true;
         result = "呼び鈴でショップを呼び出しました。";
+      } else if (entry.key === "pocket_watch") {
+        this.timeFrozen = true;
+        result = "次にドローをするまで、残り時間が減らなくなりました。";
       } else if (entry.key === "surprise") {
-        const rareKeys = ["unleashed_number", "unleashed_operator"];
-        const roll = this.rng.randrange(1000);
-        let reward;
-        if (roll < 2) {
-          reward = ITEM_BY_KEY[rareKeys[roll]];
-        } else {
-          reward = this.rng.choice(SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && this.itemCanAppear(c)));
-        }
-        if (rareKeys.includes(reward.key)) this.notify("purchased_item", reward.key); // like paying 100P
-        if (IMMEDIATE_ITEM_KEYS.has(reward.key)) {
-          const immediate = this.applyImmediateItem(reward);
-          result = `ビックリ箱から「${reward.name}」を入手し、即時発動しました！\n${immediate}`;
-        } else {
-          this.inventory.push(reward);
-          result = `ビックリ箱から「${reward.name}」を入手しました！`;
-        }
-        if (reward.key === "surprise") {
-          this.notify("surprise_chain", reward.key);
+        result = this.grantRandomItem();
+        if (this.lastRewardKey === "surprise") {
+          this.notify("surprise_chain", "surprise");
           const earned = this.gainPoints(1);
           result += `\nなんという偶然！ +${earned}P  ポイント: ${this.points}P`;
         }
@@ -720,6 +788,10 @@
     // The name shown for inventory slot `index` (0-based): VIP会員証 shows its uses left (item_label).
     itemLabel(index) {
       const held = this.inventory[index];
+      if (held.key === "magic_mallet") { // 打ち出の小槌 shows its draws towards the next item
+        const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "magic_mallet").length;
+        return `${held.name}（${this.malletCountsHeld()[nth]}/${MALLET_DRAWS}）`;
+      }
       if (held.key !== "vip_card") return held.name;
       const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "vip_card").length;
       return `${held.name}（残り${this.vipUsesLeft()[nth]}回）`;
@@ -744,6 +816,6 @@
     MODE_COMMANDS, modeCommands,
     Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL,
     WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
-    SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack,
+    SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack, MALLET_DRAWS,
   };
 });

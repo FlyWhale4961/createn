@@ -3108,6 +3108,14 @@ class RewardAndNewAchievementTests(unittest.TestCase):
         game.submit(expression)
         return game
 
+    def test_five_with_three_bangs(self):
+        self.make("5!!!*1", "5!!!*1")  # 5!!! inside a longer formula does not count
+        self.assertNotIn("surprise_ten", self.keys())
+        self.make("5!!!")
+        self.assertIn("surprise_ten", self.keys())
+        entry = self.tracker.by_key["surprise_ten"]
+        self.assertEqual((entry.name, entry.rarity, entry.hidden), ("びっくりするほど10", "A", True))
+
     def test_new_formula_achievements(self):
         problem = next(p for p in createn.QUIZ_PROBLEMS if p.unlock == "flower_colors")
         self.make(problem.answer, problem.symbols)
@@ -3275,7 +3283,7 @@ class RewardAndNewAchievementTests(unittest.TestCase):
         self.clear("hard")
         self.assertIn("game_clear_hard", self.keys())
         self.assertEqual(next(a for a in self.unlocked if a.key == "game_clear_hard").reward,
-                         self.achievements.MATHEMATICS_REWARD)
+                         f"{self.achievements.MATHEMATICS_REWARD}／{self.achievements.QUIZ_REWARD}")
         with patch("createn.tracker", self.tracker), \
              patch("builtins.input", side_effect=["1", "4"]), redirect_stdout(io.StringIO()):
             self.assertTrue(start_menu(Mock(), options))
@@ -3296,7 +3304,7 @@ class RewardAndNewAchievementTests(unittest.TestCase):
 
     def test_hidden_achievements_show_a_hint_until_unlocked(self):
         hidden = [a for a in self.tracker.achievements if a.hidden]
-        self.assertEqual([a.key for a in hidden], ["prepared", "arbitrary_code"])
+        self.assertEqual([a.key for a in hidden], ["prepared", "arbitrary_code", "surprise_ten"])
         prepared = self.tracker.by_key["prepared"]
         self.assertEqual((prepared.name, prepared.rarity), ("せっかく準備したんだから", "B"))
         shown = dict((a.key, a) for a, _ in self.tracker.rows())["prepared"]
@@ -3704,6 +3712,143 @@ class MusicGainTests(unittest.TestCase):
         self.assertEqual(createn.MUSIC_GAIN, {"createn.mp3": 0.6})
 
 
+class NewItemTests(unittest.TestCase):
+    """近未来の懐中時計, 打ち出の小槌 and what comes with them."""
+
+    def setUp(self):
+        import achievements
+        self.achievements = achievements
+        self.folder = tempfile.TemporaryDirectory()
+        self.unlocked = []
+        self.tracker = achievements.AchievementTracker(
+            achievements.Profile.load(Path(self.folder.name) / "profile.json"), SHOP_CATALOG, createn.DIFFICULTIES,
+            notify=self.unlocked.append)
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def keys(self):
+        return [a.key for a in self.unlocked]
+
+    def wired(self):
+        game = Make10Game(limit=30, rng=random.Random(4))
+        game.points = 100
+        self.tracker.game_started(game)
+        game.listener = lambda event, data: getattr(self.tracker, event)(game, data)
+        return game
+
+    def test_the_items_and_their_use_achievements_come_last(self):
+        self.assertEqual([item.key for item in SHOP_CATALOG[-2:]], ["pocket_watch", "magic_mallet"])
+        self.assertEqual((catalog("pocket_watch").price, catalog("magic_mallet").price), (4, 10))
+        uses = [a.key for a in self.tracker.achievements if a.key.startswith("use_")]
+        self.assertEqual(uses[-2:], ["use_pocket_watch", "use_magic_mallet"])
+        hidden_start = next(i for i, a in enumerate(self.tracker.achievements) if a.hidden)
+        self.assertEqual(self.tracker.achievements[hidden_start - 1].key, "use_magic_mallet")
+        self.assertIn("magic_mallet", createn.PASSIVE_ITEM_KEYS)
+
+    def test_the_watch_holds_the_time_until_the_next_draw(self):
+        game = self.wired()
+        game.inventory.append(catalog("pocket_watch"))
+        game.activate_item(1)
+        self.assertTrue(game.time_frozen)
+        game.inventory.append(catalog("digit_draw"))
+        game.activate_item(1)
+        self.assertTrue(game.time_frozen)  # a draw by an item does not end the hold
+        game.draw()
+        self.assertFalse(game.time_frozen)
+        self.assertIn("use_pocket_watch", self.keys())
+
+    def test_the_watch_in_the_play_loop_keeps_the_clock_still(self):
+        game = Make10Game(rng=random.Random(0))
+        game.inventory.append(catalog("pocket_watch"))
+        clock = [100.0]
+        seen = []
+
+        def ask(prompt, seconds, *recall):
+            seen.append(seconds)
+            clock[0] += 10  # a think of ten seconds
+            return ["a1", "", "q"][len(seen) - 1]
+
+        with patch("createn.Make10Game", return_value=game), patch("createn.timed_input", side_effect=ask), \
+             patch("createn.time.monotonic", side_effect=lambda: clock[0]), patch("createn.SHOP_CHANCE", 0.0), \
+             patch("createn.time.sleep"), patch("createn.find_ten_expression", return_value=None), \
+             redirect_stdout(io.StringIO()):
+            play_one_game(Mock(), SessionOptions())
+        # 20 s at the start and 5 s for the first draw; the think before the watch costs 10 s,
+        # the think while it holds the time costs nothing; the next draw adds 5 s.
+        self.assertEqual(seen[0], 25)
+        self.assertIsNone(seen[1])
+        self.assertEqual(seen[2], 25 - 10 + 5)
+
+    def test_a_mallet_makes_an_item_every_ten_draws(self):
+        game = self.wired()
+        game.buy(catalog("magic_mallet"))
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/10）")
+        for _ in range(9):
+            game.draw()
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（9/10）")
+        self.assertEqual(len(game.inventory), 1)
+        with patch.object(game.rng, "randrange", return_value=500), \
+             patch.object(game.rng, "choice", side_effect=lambda options: options[0] if isinstance(options[0], createn.ShopItem)
+                          else random.Random(1).choice(options)):
+            game.draw()
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/10）")
+        notices = game.take_notices()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("打ち出の小槌から", notices[0])
+        self.assertIn("use_magic_mallet", self.keys())
+
+    def test_a_mallet_never_makes_a_mallet(self):
+        game = self.wired()
+        offered = []
+        game.buy(catalog("magic_mallet"))
+        with patch.object(game.rng, "randrange", return_value=500), \
+             patch.object(game.rng, "choice", side_effect=lambda options: offered.append(options) or options[-1]
+                          if isinstance(options[0], createn.ShopItem) else options[0]):
+            for _ in range(10):
+                game.draw()
+        self.assertTrue(offered)
+        self.assertNotIn("magic_mallet", [item.key for item in offered[0]])
+        self.assertIn("surprise", [item.key for item in offered[0]])
+
+    def test_a_full_inventory_gets_nothing_and_the_count_starts_again(self):
+        game = self.wired()
+        game.inventory = [catalog("magic_mallet"), catalog("hourglass") if any(i.key == "hourglass" for i in SHOP_CATALOG)
+                          else catalog("breaker"), catalog("breaker")]
+        for _ in range(10):
+            game.draw()
+        self.assertEqual(len(game.inventory), 3)
+        self.assertIn("満杯", game.take_notices()[0])
+        self.assertEqual(game.mallet_counts_held(), [0])
+        self.assertNotIn("use_magic_mallet", self.keys())
+        self.assertIn("full_belly", self.keys())  # お腹いっぱい
+
+    def test_two_mallets_count_on_their_own(self):
+        game = self.wired()
+        game.points = 50
+        game.buy(catalog("magic_mallet"))
+        for _ in range(4):
+            game.draw()
+        game.buy(catalog("magic_mallet"))
+        self.assertIn("mallet_hoarder", self.keys())
+        self.assertEqual(self.tracker.by_key["mallet_hoarder"].name, "止まらない物欲")
+        self.assertEqual(game.mallet_counts_held(), [4, 0])
+
+    def test_a_surprise_box_can_give_a_mallet(self):
+        game = self.wired()
+        game.inventory.append(catalog("surprise"))
+        with patch.object(game.rng, "randrange", return_value=500), \
+             patch.object(game.rng, "choice", return_value=catalog("magic_mallet")):
+            game.activate_item(1)
+        self.assertEqual([item.key for item in game.inventory], ["magic_mallet"])
+
+    def test_quiz_rewards_name_every_problem_achievement(self):
+        keys = {problem.unlock for problem in createn.QUIZ_PROBLEMS}
+        self.assertEqual(keys, set(self.achievements.QUIZ_REWARD_KEYS))
+        for achievement in self.tracker.achievements:
+            self.assertEqual(self.achievements.QUIZ_REWARD in achievement.reward, achievement.key in keys)
+
+
 class SquareRootTests(unittest.TestCase):
     """√ of a non-square stays exact: log(√2)_32 and (√2)^20 are worked out, not refused."""
 
@@ -3762,6 +3907,31 @@ class HiddenCommandRewardTests(unittest.TestCase):
 
     def rewards(self):
         return {a.key: a.reward for a, _ in self.tracker.rows()}
+
+    def test_speed_scores_come_with_the_end_of_a_play(self):
+        self.tracker.speed_finished(99)
+        self.assertEqual(self.keys(), [])
+        self.tracker.speed_finished(150)
+        self.assertEqual(self.keys(), ["speed_100", "speed_150"])
+        self.tracker.speed_finished(200)
+        self.assertEqual(self.keys(), ["speed_100", "speed_150", "speed_200"])
+        self.tracker.speed_finished(99, ten_cards=True)  # 今から本気出す needs both
+        self.assertNotIn("serious_now", self.keys())
+        self.tracker.speed_finished(100, ten_cards=True)
+        self.assertEqual(self.keys()[-1], "serious_now")
+
+    def test_flawless_needs_no_pass_200_points_and_five_kinds_ten_times(self):
+        # The play of the screenshot: 209P, no pass, six kinds and ten in all besides コンボ！.
+        counts = {"コンボ！": 30, "演算たくさん！": 2, "1，総出動！": 1, "算数ではなく数学！": 2,
+                  "在庫処理の鬼！": 2, "-愛好家！": 1, "All Clear！": 2}
+        self.tracker.speed_finished(209, passes=1, award_counts=counts)
+        self.tracker.speed_finished(199, award_counts=counts)
+        self.tracker.speed_finished(209, award_counts={**counts, "All Clear！": 1})  # nine in all
+        self.tracker.speed_finished(209, award_counts={"コンボ！": 30, "演算たくさん！": 6, "在庫処理の鬼！": 6})
+        self.assertNotIn("flawless", self.keys())
+        self.tracker.speed_finished(209, award_counts=counts)
+        self.assertIn("flawless", self.keys())
+        self.assertEqual(self.tracker.by_key["flawless"].rarity, "SS")
 
     def wired(self, key="hard"):
         game = Make10Game(difficulty=difficulty(key))
@@ -4046,7 +4216,7 @@ class ManualTests(unittest.TestCase):
         return result, output.getvalue()
 
     def test_there_is_a_tab_for_the_game_and_one_for_the_quiz(self):
-        self.assertEqual([tab.title for tab in createn.MANUAL], ["通常ゲーム", "一問一答"])
+        self.assertEqual([tab.title for tab in createn.MANUAL], ["Make10モード", "一問一答"])
         for tab in createn.MANUAL:
             titles = [page.title for page in tab.pages]
             self.assertEqual(len(titles), len(set(titles)), tab.title)

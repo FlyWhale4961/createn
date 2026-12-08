@@ -71,9 +71,10 @@
     }
 
     // A sound effect. The promise resolves when it has finished (or could not play).
-    effect(file) {
+    // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
+    effect(file, { level = null } = {}) {
       const element = this.makeAudio(this.url(file));
-      element.volume = this.seVolume / 100;
+      element.volume = level ?? this.seVolume / 100;
       return new Promise((resolve) => {
         element.addEventListener("ended", resolve);
         element.addEventListener("error", resolve);
@@ -210,13 +211,20 @@
     }
 
     // A sound effect. The promise resolves when it has finished (or could not play).
-    effect(file) {
+    // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
+    effect(file, { level = null } = {}) {
       this.ensureContext();
       return this.buffer(file).then((buffer) => new Promise((resolve) => {
         if (!buffer) return resolve();
         const source = this.context.createBufferSource();
         source.buffer = buffer;
-        source.connect(this.seGain);
+        if (level === null) source.connect(this.seGain);
+        else {
+          const gain = this.context.createGain();
+          gain.gain.value = level;
+          gain.connect(this.context.destination);
+          source.connect(gain);
+        }
         source.onended = () => resolve();
         source.start();
       }));

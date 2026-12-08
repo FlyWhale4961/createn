@@ -24,6 +24,7 @@ import createn as game
 
 INK, INK_SOFT, INK_LINE = "#192e38", "#29414a", "#38515a"
 PAPER, PAPER_DIM, MINT, GOLD, DANGER = "#f6f3e8", "#8d9a94", "#a8ead2", "#ffc86a", "#ff7777"
+HELD = "#8fd0ff"  # the clock while 近未来の懐中時計 holds the time
 MUTED = "#4d5f66"
 PASSIVE = "#e9dcc0"
 # Achievement rarity colours, from common to legendary.
@@ -241,6 +242,7 @@ class Prompt:
         self.recall = recall
         self.shop_locked = None
         self.ready_at = 0.0  # input before this moment is ignored (shop guard)
+        self.held = None  # seconds left while 近未来の懐中時計 holds the time (shown, never running out)
         self.answer = queue.Queue(maxsize=1)
 
 
@@ -407,8 +409,10 @@ class WindowPresenter(game.TerminalPresenter):
     def ask(self, kind, prompt):
         return self._wait(Prompt(kind, prompt, None, ""))
 
-    def ask_timed(self, kind, prompt, seconds, *recall):
-        return self._wait(Prompt(kind, prompt, seconds, recall[0] if recall else ""))
+    def ask_timed(self, kind, prompt, seconds, *recall, held=None):
+        waiting = Prompt(kind, prompt, seconds, recall[0] if recall else "")
+        waiting.held = held
+        return self._wait(waiting)
 
     def _wait(self, prompt):
         if prompt.kind == "play" and self.game is not None and self.game.show_shop_lock:
@@ -429,6 +433,7 @@ class Board:
         self.font = pick_font(root)
         self.events = queue.Queue()
         self.away = AwayLog()  # time the window spent inactive (left out of the play time)
+        self.hurry_at = None  # the last of the final five seconds that was warned of (hurry.mp3)
         self.pending = None
         self.scene = None
         self.symbols, self.capacity, self.tiles = [], 10, []
@@ -2195,12 +2200,22 @@ class Board:
             self.write("エラーで停止しました\n", "heading", clear=True)
             self.write(value, "body")
 
-    def show_time(self, seconds, limit):
+    def show_time(self, seconds, limit, held=False):
         number = math.ceil(max(0, seconds))
-        color = GOLD if self.clock_flash else DANGER if number <= 10 else MINT
+        color = HELD if held else GOLD if self.clock_flash else DANGER if number <= 10 else MINT
         self.clock.configure(text=f"{number} 秒", fg=color)
         width = self.track.winfo_width() * min(1, max(0, seconds / max(limit, 1)))
         self.track.coords(self.bar, 0, 0, width, 14)
+
+    def hurry(self, remaining):
+        """The last five seconds of the main time: a warning at 5, 4, 3, 2 and 1."""
+        second = math.ceil(remaining)
+        if second > 5:
+            self.hurry_at = None
+        elif second >= 1 and (self.hurry_at is None or second < self.hurry_at):
+            self.hurry_at = second
+            if game.current_audio is not None:
+                threading.Thread(target=game.current_audio.effect, args=(game.HURRY_SOUND,), daemon=True).start()
 
     def window_active(self):
         try:
@@ -2220,7 +2235,9 @@ class Board:
         if prompt is not None and prompt.kind in ("quiz",) + TUTORIAL_KINDS:
             self.clock.configure(text="∞", fg=MINT)
         if prompt is not None and prompt.kind in TIMED_KINDS:
-            if prompt.deadline is None:
+            if prompt.deadline is None and prompt.held is not None:
+                self.show_time(prompt.held, self.time_cap, held=True)  # 近未来の懐中時計: standing still
+            elif prompt.deadline is None:
                 self.clock.configure(text="∞", fg=MINT)
             else:
                 remaining = prompt.deadline - time.monotonic()
@@ -2229,6 +2246,8 @@ class Board:
                 else:
                     limit = self.time_cap if prompt.kind == "play" else game.SHOP_TIME_LIMIT
                     self.show_time(remaining, limit)
+                    if prompt.kind == "play":
+                        self.hurry(remaining)
         self.root.after(20, self.poll)
 
     # ---------- game thread ----------

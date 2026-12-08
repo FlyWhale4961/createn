@@ -14,7 +14,39 @@
   const PROFILE_KEY = "createn.profile";
   const CONFIG_KEY = "createn.config";
   const BEST_FIELDS = [["score", "ドロー回数"], ["makes", "10を作った回数"], ["total", "累計ポイント"]];
-  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false };
+  // key_map: what -> another key for it: a symbol it types, "Enter" (決定) or "q" (ギブアップ).
+  // Nothing is set at first, so no key types anything unexpected.
+  const DEFAULT_KEY_MAP = {};
+  const KEY_MAP_VERSION = 2; // version 1 came with Shift-free keys set; those are dropped
+  const KEY_MAP_SYMBOLS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
+    "+", "-", "*", "/", "(", ")", "^", "!", "r", "log", "'", "_", "Enter", "q"];
+  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false,
+    key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
+
+  // A key that may stand for something: one printable character that is not a digit, one of the
+  // game's own symbols, or a letter the formula needs (a1 for items, q, shop, log, r for √).
+  const RESERVED_LETTERS = "aghlopqrs";
+  const LETTER_USES = { a: "アイテムを使う a1 など", g: "log", h: "shop", l: "log", o: "log と shop", p: "shop",
+                        q: "ギブアップの q", r: "√ の r", s: "shop" };
+  // Why a key cannot stand for a symbol, for the player to read; null when it can.
+  function keyMapRefusal(key) {
+    if (typeof key !== "string" || !key) return "このキーは割り当てられません。";
+    if (["Process", "Unidentified", "Dead"].includes(key)) {
+      return "日本語入力（IME）がオンになっています。オフにしてからキーを押してください。";
+    }
+    if (key === "Enter") return "Enter は決定に使うキーなので割り当てられません。";
+    if (key.length !== 1) return `「${key}」キーは割り当てられません。文字を1つ打つキー（英字・記号・スペース）だけが使えます。`;
+    if (/[0-9]/.test(key)) return `「${key}」は数字なので割り当てられません（数字のキーはそのまま式に入ります）。`;
+    if (/[+\-*/()^!_'.]/.test(key)) return `「${key}」は式で使う記号なので割り当てられません。`;
+    const lower = key.toLowerCase();
+    if (RESERVED_LETTERS.includes(lower)) {
+      const shown = key === lower ? key : `${key}（${lower}）`;
+      const also = key === lower ? `大文字の ${key.toUpperCase()} も同じです。` : "大文字も小文字と同じ扱いです。";
+      return `「${shown}」は式で使う英字（${LETTER_USES[lower]}）なので割り当てられません。${also}`;
+    }
+    return null;
+  }
+  const keyMapAllowed = (key) => keyMapRefusal(key) === null;
 
   function emptyStats() {
     return { games: 0, seconds: 0, draws: 0, makes: 0, points: 0, clears: 0,
@@ -23,7 +55,7 @@
 
   function emptyProfile() {
     return { version: PROFILE_VERSION, plays: 0, last_difficulty: "hard", items_used: {}, unlocked: {},
-      bests: {}, stats: emptyStats(), history: [], quiz_solved: {} };
+      bests: {}, stats: emptyStats(), history: [], quiz_solved: {}, speed: {} };
   }
 
   const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -70,7 +102,7 @@
     if (!known.some((key) => key in data)) throw new Error("CreaTENのセーブデータではないようです。");
     const profile = { ...emptyProfile(), ...data };
     profile.plays = toInt(data.plays);
-    for (const key of ["unlocked", "items_used", "bests", "quiz_solved"]) {
+    for (const key of ["unlocked", "items_used", "bests", "quiz_solved", "speed"]) {
       if (!isObject(profile[key])) profile[key] = {};
     }
     profile.history = Array.isArray(data.history) ? data.history.filter(isObject) : [];
@@ -154,7 +186,7 @@
   function loadConfig(storage) {
     try {
       const data = JSON.parse(storage.getItem(CONFIG_KEY) || "{}");
-      const config = { ...DEFAULT_CONFIG };
+      const config = { ...DEFAULT_CONFIG, key_map: { ...DEFAULT_KEY_MAP } }; // its own map, changed in place
       for (const key of ["bgm_volume", "se_volume"]) {
         const value = data[key];
         if (Number.isInteger(value) && value >= 0 && value <= 100) config[key] = value;
@@ -162,9 +194,20 @@
       // As GameAudio reads config.json: the wait is on unless turned off, the lock button off unless on.
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
+      if (isObject(data.key_map) && data.key_map_version === KEY_MAP_VERSION) { // well-formed pairs, one key each
+        const used = new Set();
+        config.key_map = {};
+        for (const symbol of KEY_MAP_SYMBOLS) {
+          const key = data.key_map[symbol];
+          if (keyMapAllowed(key) && !used.has(key)) {
+            config.key_map[symbol] = key;
+            used.add(key);
+          }
+        }
+      }
       return config;
     } catch {
-      return { ...DEFAULT_CONFIG };
+      return { ...DEFAULT_CONFIG, key_map: { ...DEFAULT_KEY_MAP } };
     }
   }
 
@@ -206,6 +249,7 @@
 
   return {
     PROFILE_KEY, CONFIG_KEY, BEST_FIELDS, HISTORY_LIMIT, emptyProfile, emptyStats, accumulate, normalizeProfile,
+    DEFAULT_KEY_MAP, KEY_MAP_SYMBOLS, RESERVED_LETTERS, keyMapAllowed, keyMapRefusal,
     makeRecord, recordResult, localTime, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
     requestPersistence,
   };

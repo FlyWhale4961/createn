@@ -178,3 +178,10 @@ test("the page uses <audio> when opened from a folder", () => {
   assert.ok(createAudio({ folder: "audio/", config: { bgm_volume: 50, se_volume: 50 }, protocol: "https:", hasWebAudio: true }) instanceof WebGameAudio);
   assert.ok(createAudio({ folder: "audio/", config: { bgm_volume: 50, se_volume: 50 }, protocol: "https:", hasWebAudio: false }) instanceof GameAudio);
 });
+
+test("an effect can be played at the music's volume", () => {
+  const { audio, elements } = makeAudio({ bgm_volume: 30, se_volume: 90 });
+  audio.effect("gameover.mp3", { level: audio.bgmLevel("gameover.mp3") });
+  audio.effect("error.mp3");
+  assert.deepEqual(elements.map((element) => element.volume), [0.3, 0.9]);
+});

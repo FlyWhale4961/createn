@@ -58,7 +58,7 @@ test("the 実績 page sorts by rarity both ways, keeping the usual order within 
   const cs = rows.filter(([entry]) => entry.rarity === "C").map(([entry]) => entry.key);
   const usual = tracker.rows().filter(([entry]) => entry.rarity === "C" && !entry.hidden).map(([entry]) => entry.key);
   assert.deepEqual(cs, usual);
-  assert.equal(achievementView(tracker.rows(), { tab: "hidden" }).length, 2);
+  assert.equal(achievementView(tracker.rows(), { tab: "hidden" }).length, 3);
 });
 
 const { WILD_NUMBER } = require("../js/expression.js");
@@ -139,4 +139,99 @@ test("どうしようもないよね waits for the stack to be full (Easy holds 
   assert.ok(tracker.proof, "the proof starts when the stack is full");
   await tracker.gameEnded(game, "give_up");
   assert.ok(shown.includes("どうしようもないよね"));
+});
+
+test("打ち出の小槌 makes an item every ten draws, never another mallet; two make 止まらない物欲", () => {
+  const { game, shown } = setUp();
+  game.limit = 40;
+  game.points = 100;
+  const mallet = SHOP_CATALOG.find((entry) => entry.key === "magic_mallet");
+  game.buy(mallet);
+  assert.equal(game.itemLabel(0), "打ち出の小槌（0/10）");
+  const offered = [];
+  const randrange = game.rng.randrange.bind(game.rng);
+  game.rng.randrange = (n) => (n === 1000 ? 500 : randrange(n)); // never the rare 解き放たれた○○
+  const choice = game.rng.choice.bind(game.rng);
+  game.rng.choice = (options) => {
+    if (typeof options[0] === "object") {
+      offered.push(options);
+      return options.find((entry) => entry.key === "breaker");
+    }
+    return choice(options);
+  };
+  for (let i = 0; i < 9; i++) game.draw();
+  assert.equal(game.itemLabel(0), "打ち出の小槌（9/10）");
+  game.draw();
+  assert.equal(game.itemLabel(0), "打ち出の小槌（0/10）");
+  assert.deepEqual(game.inventory.map((entry) => entry.key), ["magic_mallet", "breaker"]);
+  assert.ok(!offered[0].some((entry) => entry.key === "magic_mallet"));
+  assert.match(game.takeNotices()[0], /打ち出の小槌から「ランダムブレイカー」/);
+  assert.ok(shown.includes("打ち出の小槌を使おう！"));
+  game.buy(mallet);
+  assert.ok(shown.includes("止まらない物欲"));
+  assert.deepEqual(game.malletCountsHeld(), [0, 0]);
+  // With the bag full, the next one makes nothing: お腹いっぱい.
+  assert.ok(!shown.includes("お腹いっぱい"));
+  game.inventoryLimit = game.inventory.length;
+  for (let i = 0; i < 10; i++) game.draw();
+  assert.ok(shown.includes("お腹いっぱい"));
+  assert.match(game.takeNotices().at(-1), /満杯/);
+});
+
+test("近未来の懐中時計 holds the time until the next real draw", () => {
+  const { game, shown } = setUp();
+  game.limit = 40;
+  const watch = SHOP_CATALOG.find((entry) => entry.key === "pocket_watch");
+  const digitDraw = SHOP_CATALOG.find((entry) => entry.key === "digit_draw");
+  game.inventory = [watch, digitDraw];
+  game.activateItem(1);
+  assert.equal(game.timeFrozen, true);
+  game.activateItem(1); // a draw by an item does not end it
+  assert.equal(game.timeFrozen, true);
+  game.draw();
+  assert.equal(game.timeFrozen, false);
+  assert.ok(shown.includes("近未来の懐中時計を使おう！"));
+});
+
+test("スピードの師・王・神 come only with the end of a スピードモード play", () => {
+  const { profile, tracker, shown } = setUp();
+  tracker.speedFinished(99);
+  assert.deepEqual(shown, []);
+  tracker.speedFinished(150);
+  assert.deepEqual(shown, ["スピードの師", "スピードの王"]);
+  tracker.enterFreePlay(); // judged even after a clear in the main game
+  tracker.speedFinished(200);
+  assert.deepEqual(shown, ["スピードの師", "スピードの王", "スピードの神"]);
+  assert.ok(["speed_100", "speed_150", "speed_200"].every((key) => key in profile.unlocked));
+  tracker.speedFinished(99, { tenCards: true }); // 今から本気出す needs both
+  assert.ok(!shown.includes("今から本気出す"));
+  tracker.speedFinished(100, { tenCards: true });
+  assert.equal(shown.at(-1), "今から本気出す");
+});
+
+test("びっくりするほど10: 5!!! and nothing more, in Make10モード and スピードモード", () => {
+  const { tracker, game, shown } = setUp();
+  game.stack = [..."5!!!*1"].map((symbol, index) => ({ id: index + 1, symbol }));
+  game.submit("5!!!*1", new Set());
+  assert.ok(!shown.includes("びっくりするほど10"));
+  game.stack = [..."5!!!"].map((symbol, index) => ({ id: index + 11, symbol }));
+  game.submit("5!!!", new Set());
+  assert.ok(shown.includes("びっくりするほど10"));
+  const other = setUp();
+  other.tracker.speedMadeTen("5!!!");
+  assert.deepEqual(other.shown, ["びっくりするほど10"]);
+  assert.ok(tracker.isUnlocked("surprise_ten"));
+});
+
+test("天衣無縫: no pass, 200P and five kinds of 芸術点 (コンボ！ aside), ten in all", () => {
+  const { tracker, shown } = setUp();
+  const awardCounts = { "コンボ！": 30, "演算たくさん！": 2, "1，総出動！": 1, "算数ではなく数学！": 2,
+                        "在庫処理の鬼！": 2, "-愛好家！": 1, "All Clear！": 2 };
+  tracker.speedFinished(209, { passes: 1, awardCounts });
+  tracker.speedFinished(199, { awardCounts });
+  tracker.speedFinished(209, { awardCounts: { ...awardCounts, "All Clear！": 1 } }); // nine in all
+  tracker.speedFinished(209, { awardCounts: { "コンボ！": 30, "演算たくさん！": 6, "在庫処理の鬼！": 6 } });
+  assert.ok(!shown.includes("天衣無縫"));
+  tracker.speedFinished(209, { passes: 0, awardCounts });
+  assert.ok(shown.includes("天衣無縫"));
 });
