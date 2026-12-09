@@ -536,10 +536,9 @@
 
   // Everything Make10Game.submit checks before it changes the game. Throws ExpressionError.
   // Returns { value, used, source, inventoryProcessing } for a formula that makes 10.
-  // closeOpen (スピードモード only): ( left open at the end are closed there.
-  function checkFormula(stack, expression, { requireAll = false, prefer = null, closeOpen = false } = {}) {
-    const spaced = expression.split(" ").join("");
-    const source = closeOpen ? closeParentheses(spaced) : spaced;
+  // A ( left open at the end is closed there, in every mode (Make10Game.submit).
+  function checkFormula(stack, expression, { requireAll = false, prefer = null } = {}) {
+    const source = closeParentheses(expression.split(" ").join(""));
     if (!source) throw new ExpressionError("式を入力してください。");
     if (/[^0-9+\-*/()^!r_log']/.test(source)) throw new ExpressionError("使用できない文字が含まれています。");
     rejectMinusRuns(source);

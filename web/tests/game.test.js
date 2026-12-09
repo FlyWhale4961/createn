@@ -161,11 +161,12 @@ test("effects: the danger level and the combo badge follow the window version", 
   assert.equal(mix("#192e38", "#5a1c2a", 0), "#192e38");
 });
 
-test("only スピードモード closes a ( left open at the end", () => {
+test("a ( left open at the end is closed there, in every mode", () => {
   const { checkFormula, closeParentheses, ExpressionError } = require("../js/expression.js");
   const stack = [..."7-1-4"].map((symbol, index) => ({ id: index + 1, symbol }));
-  assert.throws(() => checkFormula(stack, "7-(1-4"), ExpressionError);
-  assert.equal(checkFormula(stack, "7-(1-4", { closeOpen: true }).source, "7-(1-4)");
+  assert.equal(checkFormula(stack, "7-(1-4").source, "7-(1-4)");
+  assert.equal(checkFormula(stack, "7-(1-4", { requireAll: true }).source, "7-(1-4)"); // 一問一答 too
+  assert.throws(() => checkFormula(stack, "7-1-4)"), ExpressionError); // a ) too many is still an error
   assert.equal(closeParentheses("(2+3*2"), "(2+3*2)");
   assert.equal(closeParentheses("((2+3)*2"), "((2+3)*2)");
   assert.equal(closeParentheses("3+7)("), "3+7)(");

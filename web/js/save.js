@@ -14,39 +14,45 @@
   const PROFILE_KEY = "createn.profile";
   const CONFIG_KEY = "createn.config";
   const BEST_FIELDS = [["score", "ドロー回数"], ["makes", "10を作った回数"], ["total", "累計ポイント"]];
-  // key_map: what -> another key for it: a symbol it types, "Enter" (決定) or "q" (ギブアップ).
-  // Nothing is set at first, so no key types anything unexpected.
+  // キー割り当て: every symbol (and 決定, ギブアップ, やり直し) has one current key. key_map keeps only the
+  // ones the player changed (symbol -> key); the rest use DEFAULT_KEYS. Two symbols may not share a key.
+  // A key that is no symbol's current key still types itself, so a moved symbol's own key keeps working.
   const DEFAULT_KEY_MAP = {};
-  const KEY_MAP_VERSION = 2; // version 1 came with Shift-free keys set; those are dropped
+  const KEY_MAP_VERSION = 3; // 2: extra keys beside the usual ones (read as changed keys); 1: dropped
   const KEY_MAP_SYMBOLS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
-    "+", "-", "*", "/", "(", ")", "^", "!", "r", "log", "'", "_", "Enter", "q"];
+    "+", "-", "*", "/", "(", ")", "^", "!", "r", "log", "'", "_", "a", "Enter", "q", "restart"];
+  const DEFAULT_KEYS = Object.fromEntries(KEY_MAP_SYMBOLS.map((symbol) => [symbol, symbol]));
+  Object.assign(DEFAULT_KEYS, { log: "l", restart: "c" }); // l types log; c starts again at once
   const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false,
     key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
 
-  // A key that may stand for something: one printable character that is not a digit, one of the
-  // game's own symbols, or a letter the formula needs (a1 for items, q, shop, log, r for √).
-  const RESERVED_LETTERS = "aghlopqrs";
-  const LETTER_USES = { a: "アイテムを使う a1 など", g: "log", h: "shop", l: "log", o: "log と shop", p: "shop",
-                        q: "ギブアップの q", r: "√ の r", s: "shop" };
-  // Why a key cannot stand for a symbol, for the player to read; null when it can.
+  // Letters are one key whatever the case: Shift+K is k.
+  const normalizeKey = (key) => (typeof key === "string" && /^[A-Za-z]$/.test(key) ? key.toLowerCase() : key);
+
+  // Why a key cannot be set, for the player to read; null when it can. Any one character
+  // (a letter, a digit, a symbol, the space bar) and Enter can; keys that edit or move cannot.
   function keyMapRefusal(key) {
     if (typeof key !== "string" || !key) return "このキーは割り当てられません。";
     if (["Process", "Unidentified", "Dead"].includes(key)) {
       return "日本語入力（IME）がオンになっています。オフにしてからキーを押してください。";
     }
-    if (key === "Enter") return "Enter は決定に使うキーなので割り当てられません。";
-    if (key.length !== 1) return `「${key}」キーは割り当てられません。文字を1つ打つキー（英字・記号・スペース）だけが使えます。`;
-    if (/[0-9]/.test(key)) return `「${key}」は数字なので割り当てられません（数字のキーはそのまま式に入ります）。`;
-    if (/[+\-*/()^!_'.]/.test(key)) return `「${key}」は式で使う記号なので割り当てられません。`;
-    const lower = key.toLowerCase();
-    if (RESERVED_LETTERS.includes(lower)) {
-      const shown = key === lower ? key : `${key}（${lower}）`;
-      const also = key === lower ? `大文字の ${key.toUpperCase()} も同じです。` : "大文字も小文字と同じ扱いです。";
-      return `「${shown}」は式で使う英字（${LETTER_USES[lower]}）なので割り当てられません。${also}`;
-    }
-    return null;
+    if (key === "Enter" || key.length === 1) return null;
+    return `「${key}」キーは割り当てられません。文字を1つ打つキー（英字・数字・記号・スペース）と Enter だけが使えます。`;
   }
   const keyMapAllowed = (key) => keyMapRefusal(key) === null;
+
+  // The key each symbol has now.
+  function currentKeys(config) {
+    return { ...DEFAULT_KEYS, ...((config && config.key_map) || {}) };
+  }
+
+  // The symbols whose key another symbol has too (shown in red; the page cannot be left so).
+  function keyConflicts(keys) {
+    const holders = {};
+    for (const [symbol, key] of Object.entries(keys)) (holders[key] ??= []).push(symbol);
+    return new Set(Object.values(holders).filter((symbols) => symbols.length > 1).flat());
+  }
+
 
   function emptyStats() {
     return { games: 0, seconds: 0, draws: 0, makes: 0, points: 0, clears: 0,
@@ -226,15 +232,15 @@
       // As GameAudio reads config.json: the wait is on unless turned off, the lock button off unless on.
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
-      if (isObject(data.key_map) && data.key_map_version === KEY_MAP_VERSION) { // well-formed pairs, one key each
-        const used = new Set();
+      // Version 2 kept extra keys beside the usual ones; as changed keys they behave the same, since
+      // the usual key still types itself. A change that would share a key is left out.
+      if (isObject(data.key_map) && [2, KEY_MAP_VERSION].includes(data.key_map_version)) {
         config.key_map = {};
         for (const symbol of KEY_MAP_SYMBOLS) {
-          const key = data.key_map[symbol];
-          if (keyMapAllowed(key) && !used.has(key)) {
-            config.key_map[symbol] = key;
-            used.add(key);
-          }
+          const key = normalizeKey(data.key_map[symbol]);
+          if (!keyMapAllowed(key) || key === DEFAULT_KEYS[symbol]) continue;
+          config.key_map[symbol] = key;
+          if (keyConflicts(currentKeys(config)).has(symbol)) delete config.key_map[symbol];
         }
       }
       return config;
@@ -281,7 +287,7 @@
 
   return {
     PROFILE_KEY, CONFIG_KEY, BEST_FIELDS, HISTORY_LIMIT, emptyProfile, emptyStats, accumulate, normalizeProfile,
-    DEFAULT_KEY_MAP, KEY_MAP_SYMBOLS, RESERVED_LETTERS, keyMapAllowed, keyMapRefusal,
+    DEFAULT_KEY_MAP, KEY_MAP_SYMBOLS, DEFAULT_KEYS, normalizeKey, keyMapAllowed, keyMapRefusal, currentKeys, keyConflicts,
     makeRecord, recordResult, localTime, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
     requestPersistence,
   };

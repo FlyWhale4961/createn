@@ -139,6 +139,10 @@
       button.addEventListener("click", () => startGame(difficulty.key, state.titleCommands || []));
       buttons.append(button);
     }
+    // 一問一答 is gold while an open problem waits to be solved, otherwise like the other buttons.
+    const quizWaiting = QUIZ.some((problem) => quizOpen(problem) && !(problem.key in profile.quiz_solved));
+    $("open-quiz").classList.toggle("gold", quizWaiting);
+    $("open-quiz").classList.toggle("mint", !quizWaiting);
     // スピードモード opens with a clear of Make10モード, on any difficulty.
     const speedOpen = speedUnlocked();
     const speedButton = $("open-speed");
@@ -506,7 +510,9 @@
   function formulaKey(event) {
     const input = $("formula");
     const key = event.key;
-    if (fieldKey(key)) return true;
+    const bound = event.ctrlKey || event.metaKey || event.altKey ? null : boundSymbol(key);
+    if (bound === "Enter") return fieldKey("Enter"); // the key set to 決定
+    if (!bound && fieldKey(key)) return true;
     if (state.busy || input.disabled || !state.game) return false;
     const start = input.selectionStart;
     const end = input.selectionEnd;
@@ -542,10 +548,23 @@
       showCaret();
       return true;
     }
+    if (bound === "restart") return true; // done by the やり直し listener
+    if (bound === "q" && state.mode === "speed") { // スピードモード: ギブアップ the moment it is pressed
+      if (!event.repeat) giveUp();
+      return true;
+    }
+    if (bound) {
+      typeIntoFormula(bound);
+      state.logTail = bound === "log" ? "og" : null; // typing log in full after l still gives one log
+      return true;
+    }
     if (key.length === 1) {
-      const mapped = mappedKey(key);
-      if (mapped === "Enter") return fieldKey("Enter"); // a key set to 決定
-      typeIntoFormula(mapped ?? toHalfWidth(key));
+      if (state.logTail && key.toLowerCase() === state.logTail[0]) {
+        state.logTail = state.logTail.slice(1) || null;
+        return true;
+      }
+      state.logTail = null;
+      typeIntoFormula(toHalfWidth(key));
       return true;
     }
     return false;
@@ -599,8 +618,11 @@
       submitFormula();
       return true;
     }
+    // Esc is ギブアップ at once, in every mode (Make10モード records the game, as the button does).
+    // An open wild card menu is closed first; the shop and スクラッチ take their Esc before this.
     if (key === "Escape") {
-      clearFormula();
+      if (!$("wild-menu").hidden) closeWildMenu();
+      else if (state.game && !state.busy && !state.ending && !state.next && !$("play-screen").hidden) giveUp();
       return true;
     }
     if (key === "ArrowUp" && !input.value) {
@@ -610,21 +632,41 @@
     return false;
   }
 
-  // A key the player set to type a symbol (キー割り当て), or null.
-  function mappedKey(key) {
-    for (const [symbol, assigned] of Object.entries(config.key_map || {})) if (assigned === key) return symbol;
+  // The symbol (or 決定 "Enter", ギブアップ "q", やり直し "restart") whose current key this is, or null
+  // (キー割り当て). When two share a key (only while it is being changed), the first one has it.
+  function boundSymbol(key) {
+    const pressed = C.normalizeKey(key);
+    for (const [symbol, assigned] of Object.entries(C.currentKeys(config))) if (assigned === pressed) return symbol;
     return null;
   }
 
-  // ---------- キー割り当て: another key for a symbol ----------
-  const KEY_LABELS = { r: "√（r）", log: "log", "'": "'（プライム）", _: "_（logの区切り）", "*": "*（×）", "/": "/（÷）",
-                       Enter: "決定（Enter）", q: "ギブアップ（q）" };
+  // How the current key of a symbol is written for the player: "Enter", "スペース", a letter, ...
+  function keyLabel(symbol) {
+    const key = C.currentKeys(config)[symbol];
+    return key === " " ? "スペース" : key;
+  }
 
+  // The shared 説明書 names the usual keys of the formula field; here it says the player's own.
+  // (Enter on the result or the 問題一覧 is Enter itself, so only these phrases change.)
+  function withKeys(text) {
+    const enter = keyLabel("Enter");
+    return text.replace(/何も入力せずに( ?)Enter/g, `何も入力せずに$1${enter}`)
+      .replace(/「決定」かEnter/g, `「決定」か${enter}`).replace(/「決定」ボタンかEnterキー/g, `「決定」ボタンか${enter}キー`)
+      .replace(/（または q）/g, `（または ${keyLabel("q")}）`);
+  }
+
+  // ---------- キー割り当て: the key of each symbol, 決定, ギブアップ and やり直し ----------
+  const KEY_LABELS = { r: "√", log: "log", "'": "'（プライム）", _: "_（logの区切り）", "*": "*（×）", "/": "/（÷）",
+                       a: "アイテム（a1 など）", Enter: "決定", q: "ギブアップ", restart: "やり直し" };
+
+  // Symbol | its current key | 変更. A key two symbols share is framed in red, and the page
+  // cannot be left until one of them is changed.
   function showKeyMap() {
-    state.keyCapture = null;
+    const keys = C.currentKeys(config);
+    const conflicts = C.keyConflicts(keys);
     const table = document.createElement("table");
     table.className = "item-table key-table";
-    table.innerHTML = "<tr><th>記号</th><th>別のキー</th><th></th></tr>";
+    table.innerHTML = "<tr><th>記号</th><th>現在のキー</th><th></th></tr>";
     for (const symbol of C.KEY_MAP_SYMBOLS) {
       const row = document.createElement("tr");
       const name = document.createElement("td");
@@ -633,8 +675,11 @@
       const key = document.createElement("td");
       key.className = "key-cell";
       key.dataset.symbol = symbol;
-      const assigned = config.key_map[symbol];
-      key.textContent = state.keyCapture === symbol ? "キーを押してください…" : assigned ? `［ ${assigned === " " ? "スペース" : assigned} ］` : "なし";
+      const shown = document.createElement("span");
+      shown.className = `key-current${conflicts.has(symbol) ? " clash" : ""}${symbol in config.key_map ? " changed" : ""}`;
+      shown.textContent = keys[symbol] === " " ? "スペース" : keys[symbol];
+      key.append(shown);
+      if (state.keyCapture === symbol) key.append(waitingNote());
       const actions = document.createElement("td");
       const change = document.createElement("button");
       change.type = "button";
@@ -642,51 +687,78 @@
       change.textContent = "変更";
       change.addEventListener("click", () => {
         state.keyCapture = symbol;
-        key.textContent = "キーを押してください…（Escで解除）";
-        change.blur();
+        showKeyMap();
       });
       actions.append(change);
       row.append(name, key, actions);
       table.append(row);
     }
-    showInfo("キー割り当て", [
-      ["p", "式の欄で、数字・記号・決定・ギブアップを別のキーでも入力できるようにします（元のキーもそのまま使えます）。"],
-      ["p", "はじめは何も割り当てていません。たとえば日本語キーボードなら、; を + に、: を * に、[ と ] を ( と ) にすると、Shiftなしで打てます。"],
-      ["p", "「変更」を押してからキーを押すと割り当て、Escで解除します。数字・ゲームの記号のキーと、"
-        + "式で使う英字（a g h l o p q r s：アイテムの a1、q、shop、log、√の r）は割り当てに使えません。"
-        + "割り当てた英字は、式の欄ではその文字として打てなくなります。スペースも割り当てられます（そのときはアイテムを打って使うときの「a1 2」のような区切りが打てなくなるので、アイテムはボタンで使ってください）。ギブアップは q と同じく、式の欄に q が入り、Enterで決まります。"],
-      ["table", table],
-    ], [["初期設定に戻す", "mint", () => {
+    const body = [
+      ["p", "式の欄で使うキーを変えられます。「変更」を押してから、新しいキーを押してください（Escでやめる）。"],
+      ["p", "たとえば日本語キーボードなら、+ を ; に、* を : に、( と ) を [ と ] にすると、Shiftなしで打てます。"
+        + "キーを変えた記号も、元のキーがほかの記号に使われていなければ、元のキーでも打てます。"],
+      ["p", "log は l だけで入ります。ギブアップは、式の欄に q が入り決定で決まります（スピードモードでは押した瞬間にやめます）。"
+        + "Esc はどのモードでも、押した瞬間にギブアップです。"
+        + "やり直しは、プレイ中に押すとすぐに最初からやり直します（Make10モード・スピードモード）。"],
+    ];
+    if (conflicts.size) {
+      body.push(["p", "赤枠のキーが重なっています。どちらかを別のキーに変えるまで、この画面は閉じられません。"]);
+    }
+    body.push(["table", table]);
+    showInfo("キー割り当て", body, [["初期設定に戻す", "mint", () => {
       config.key_map = { ...C.DEFAULT_KEY_MAP };
+      state.keyCapture = null;
       C.saveConfig(storage, config);
       showKeyMap();
-    }], ["戻る", "gold", () => { state.keyCapture = null; renderTitle(); show("title-screen"); }]]);
+    }], ["戻る", "gold", () => {
+      if (C.keyConflicts(C.currentKeys(config)).size) return audio.effect("error.mp3");
+      state.keyCapture = null;
+      renderTitle();
+      show("title-screen");
+    }]]);
+    const warning = $("info-body").querySelectorAll("p")[3];
+    if (warning) warning.className = "key-warning";
+    const back = [...$("info-buttons").querySelectorAll("button")].find((button) => button.textContent === "戻る");
+    if (back) back.disabled = conflicts.size > 0;
+  }
+
+  function waitingNote(why = "") {
+    const note = document.createElement("span");
+    note.className = "key-wait";
+    note.textContent = "新しいキーを押してください…（Escでやめる）";
+    if (why) {
+      const reason = document.createElement("span");
+      reason.className = "key-why";
+      reason.textContent = why;
+      note.append(reason);
+    }
+    return note;
   }
 
   const KEY_MODIFIERS = ["Shift", "Control", "Alt", "AltGraph", "Meta", "OS", "CapsLock", "NumLock", "Fn"];
 
-  // The key pressed while a symbol waits for one.
+  // The key pressed while a symbol waits for one. A key another symbol has is taken anyway and
+  // shown in red: the player then moves the other one.
   function captureKey(event) {
     const symbol = state.keyCapture;
     event.preventDefault();
     event.stopImmediatePropagation(); // not Enter on the page's buttons, nor anything else
-    if (event.key === "Escape") delete config.key_map[symbol];
-    else if (KEY_MODIFIERS.includes(event.key)) return; // Shift and the like: wait for the key itself
-    else if (C.keyMapAllowed(event.key)) {
-      for (const [other, key] of Object.entries(config.key_map)) if (key === event.key) delete config.key_map[other];
-      config.key_map[symbol] = event.key;
-    } else {
-      audio.effect("error.mp3");
-      // That key cannot stand for a symbol: say why, and keep waiting.
-      const cell = [...document.querySelectorAll(".key-cell")].find((each) => each.dataset.symbol === symbol);
-      if (cell) {
-        const why = document.createElement("span");
-        why.className = "key-why";
-        why.textContent = C.keyMapRefusal(event.isComposing ? "Process" : event.key);
-        cell.replaceChildren("キーを押してください…（Escで解除）", why);
-      }
+    if (event.key === "Escape") {
+      state.keyCapture = null;
+      showKeyMap();
       return;
     }
+    if (KEY_MODIFIERS.includes(event.key)) return; // Shift and the like: wait for the key itself
+    const key = C.normalizeKey(event.isComposing ? "Process" : event.key);
+    const why = C.keyMapRefusal(key);
+    if (why) {
+      audio.effect("error.mp3");
+      const cell = [...document.querySelectorAll(".key-cell")].find((each) => each.dataset.symbol === symbol);
+      if (cell) cell.replaceChildren(cell.firstChild, waitingNote(why));
+      return;
+    }
+    if (key === C.DEFAULT_KEYS[symbol]) delete config.key_map[symbol];
+    else config.key_map[symbol] = key;
     state.keyCapture = null;
     C.saveConfig(storage, config);
     showKeyMap();
@@ -852,15 +924,16 @@
     const canDraw = state.mode === "game" || state.mode === "speed"
       || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn);
     const hintLine = $("hint");
+    const enter = keyLabel("Enter");
     if (typed && preview.missing.length && !/^a\d/i.test(text.trim())) {
       hintLine.textContent = `スタックに「${preview.missing[0]}」がありません`;
       hintLine.className = "hint bad";
     } else {
       const recallKey = touchScreen ? "↶" : "↑";
       const empty = state.mode === "speed"
-        ? (state.speed && state.speed.passArmed ? "もう一度Enterでパス（新しいスタック）" : "何も入力せずにEnterを2回でパス")
-        : canDraw ? "何も入力せずにEnterでドロー" : "式を入力してEnterで決定";
-      hintLine.textContent = typed ? "Enterで決定　Escで全解除" : state.recall ? `${empty}　${recallKey}で復元` : empty;
+        ? (state.speed && state.speed.passArmed ? `もう一度${enter}でパス（新しいスタック）` : `何も入力せずに${enter}を2回でパス`)
+        : canDraw ? `何も入力せずに${enter}でドロー` : `式を入力して${enter}で決定`;
+      hintLine.textContent = typed ? `${enter}で決定` : state.recall ? `${empty}　${recallKey}で復元` : empty;
       hintLine.className = "hint";
     }
     // Right after a mistake the reason also shows under the field (on a phone the messages are far below).
@@ -1309,10 +1382,6 @@
       return useItem(Number(activation[1]), activation[2].split(/\s+/).filter(Boolean).map(Number), { typed: true });
     }
     if (command === "q") return giveUp();
-    if (command === "shop" && game.showShopLock) {
-      setFormula("");
-      return toggleShopLock();
-    }
     if (state.mode === "speed") return speedSubmit(formula);
     if (state.mode !== "game") return practiceSubmit(formula);
     // A hidden command the player has found, typed in play: 任意コード実行？ (command_typed).
@@ -1815,7 +1884,7 @@
   };
 
   // reason: how the game stopped. A cleared game is kept as a clear, however its free play ended.
-  // restart (Ctrl+R): recorded as usual, then the same game again at once, with no result in between.
+  // restart (やり直し): recorded as usual, then the same game again at once, with no result in between.
   async function endGame(reason, { toTitle = false, restart = false } = {}) {
     const game = state.game;
     if (!game || state.ending) return;
@@ -2183,8 +2252,8 @@
     show("play-screen");
     audio.music("speed.mp3", { loop: false });
     log("スピードモード！ 120秒でできるだけ多くのポイントを稼ぎましょう。", "good");
-    log("10を作るたびにスタックが入れ替わります。何も入力せずにEnterを2回押すとパスです。");
-    log("残り40秒ぐらいからはポイント2倍！ Ctrl+Rで、すぐに最初からやり直せます。");
+    log(`10を作るたびにスタックが入れ替わります。何も入力せずに${keyLabel("Enter")}を2回押すとパスです。`);
+    log(`残り40秒ぐらいからはポイント2倍！ ${keyLabel("restart")} で、すぐに最初からやり直せます。`);
     newSpeedStack();
     $("formula").focus();
   }
@@ -2235,7 +2304,7 @@
     let result;
     try {
       // Here a ( left open at the end is closed there (7-(1-4 is 7-(1-4)), to save a key.
-      result = game.submit(formula, new Set(state.picks.keys()), { closeOpen: true });
+      result = game.submit(formula, new Set(state.picks.keys()));
     } catch (error) {
       if (!(error instanceof C.ExpressionError)) throw error;
       game.over = null; // a 0除算 is a mistake like any other here
@@ -2301,7 +2370,7 @@
     if (FX.particles) state.flash = 1;
   }
 
-  // Ctrl+R in play: start again at once, in the same mode (and the same difficulty and commands).
+  // やり直し in play: start again at once, in the same mode (and the same difficulty and commands).
   // Make10モード counts it as a ギブアップ (recorded, as the button); スピードモード records nothing,
   // as when it is given up. A moment of animation (busy) is waited out first.
   async function restartPlay() {
@@ -2635,7 +2704,7 @@
   // ----- the 説明書 (run_manual) -----
   // The 説明書: the tabs shared with the Python version, then スピードモード (this version only for now),
   // written from the mode's own numbers.
-  const MANUAL = [...C.CONTENT.manual, speedManual()];
+  let MANUAL = [];
 
   function speedManual() {
     const [first, step] = [SPEED_SIZES[0][1], SPEED_SIZES[1][0]];
@@ -2670,18 +2739,18 @@
         `残り${SPEED_DOUBLE_FROM}秒からは「ポイント2倍タイム！」。芸術点やコンボも含めて、もらえるポイントが2倍になります。`,
       ], figure: [["note", `残り${SPEED_DOUBLE_FROM}秒から`, ""], ["formula", "ポイント2倍タイム！"]] },
       { title: "パスと入力", link: null, lines: [
-        "何も入力せずにEnterを2回続けて押すと（「パス（2回押す）」ボタンでも）、パスして新しいスタックに替えられます。",
+        `何も入力せずに${keyLabel("Enter")}を2回続けて押すと（「パス（2回押す）」ボタンでも）、パスして新しいスタックに替えられます。`,
         "パスにペナルティはありませんが、コンボは途切れます。",
         "パスしたスタックの10の作り方の例は、ログと結果画面の「ちなみに」で確認できます。時間切れで残ったスタックも結果画面に出ます。",
-        "閉じ忘れた ( は、式の最後で自動的に閉じます（スピードモードだけ）。",
         "式を間違えても、式が消えるだけでペナルティはありません。↑（タッチ画面では ↶）で戻せます。",
         "設定の「キー割り当て」で、記号を打ちやすいキーにも割り当てられます。",
-      ], figure: [["formula", "7-(1-4"], ["arrow"], ["formula", "7-(1-4) = 10"],
-                  ["note", "最後の ) は省略できる", "good"]] },
+      ], figure: [["note", `何も入力せずに ${keyLabel("Enter")} を2回`, ""], ["arrow"],
+                  ["note", "パス：新しいスタックへ（ペナルティなし）", "good"]] },
       { title: "記録と実績", link: null, lines: [
         `${SPEED_SECONDS}秒たつとタイムアップです。結果画面に、スコアと10を作った回数、パスの回数が出ます。`,
         "自己ベストとプレイ回数は、メインメニューの「記録」で確認できます。",
-        "途中でギブアップしたプレイは記録されません。プレイ中に Ctrl+R を押すと、記録せずにすぐ最初からやり直せます。",
+        `途中でギブアップしたプレイは記録されません。${keyLabel("q")} を押すと、その場でやめます（Enterは要りません）。`
+          + `プレイ中に ${keyLabel("restart")} を押すと、記録せずにすぐ最初からやり直せます。`,
         "実績のうち［スピード］がついたものは、スピードモードで解除できます。スコアの実績は、タイムアップのときに判定されます。",
       ], figure: [] },
     ] };
@@ -2689,6 +2758,7 @@
   const manualPlace = { tab: 0, page: 0 };
 
   function showManual() {
+    MANUAL = [...C.CONTENT.manual, speedManual()]; // with the keys as they are set now
     show("manual-screen");
     fitManualHeight();
     renderManual();
@@ -2741,7 +2811,7 @@
     drawFigure($("manual-figure"), page.figure);
     const text = $("manual-text");
     text.textContent = "";
-    for (const line of page.lines) {
+    for (const line of page.lines.map(withKeys)) {
       const paragraph = document.createElement("p");
       // The page's link: words that unlock an achievement when clicked (a hidden one).
       if (page.link && line.includes(page.link[0])) {
@@ -3079,21 +3149,20 @@
         }
       }, 150);
     });
-    // Ctrl+R (⌘R): start again at once in Make10モード and スピードモード, from play or from their result.
-    // While a game is on (or its clear waits for an answer), the page is never reloaded by it.
+    // やり直し (its key, c at first): start again at once in Make10モード and スピードモード, from play
+    // or from their result (when nothing is typed in its command field).
     window.addEventListener("keydown", (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "r") return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || state.keyCapture) return;
+      if (C.normalizeKey(event.key) !== C.currentKeys(config).restart) return;
       const playing = state.game && !$("play-screen").hidden && ["game", "speed"].includes(state.mode);
-      const onResult = !$("result-screen").hidden && !state.game && ["game", "speed"].includes(state.lastMode);
-      if (playing || (!$("result-screen").hidden && state.clearChoice)) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (playing && !event.repeat) restartPlay();
-      } else if (onResult) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        if (!event.repeat) $("again").click();
-      }
+      const onResult = !$("result-screen").hidden && !state.game && ["game", "speed"].includes(state.lastMode)
+        && !$("result-command-input").value;
+      if (!playing && !onResult) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      if (playing) restartPlay();
+      else $("again").click();
     }, { capture: true });
     // In the shop, 1-9 buy and Enter / Esc leave. Esc also stops choosing for スクラッチ.
     window.addEventListener("keydown", (event) => {

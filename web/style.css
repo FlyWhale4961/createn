@@ -512,3 +512,8 @@ body.speed-double #clock-bar { background: var(--gold); }
 .button.small { padding: 4px 12px; font-size: 0.9rem; }
 .key-cell .key-why { display: block; color: #b3261e; font-weight: 700; font-size: 0.85rem; margin-top: 2px; }
 #open-speed small { display: block; font-weight: 400; font-size: 0.75rem; }
+.key-current { display: inline-block; min-width: 2.4em; padding: 1px 8px; border: 2px solid transparent; border-radius: 6px; text-align: center; }
+.key-current.changed { background: rgba(255, 200, 90, 0.25); }
+.key-current.clash { border-color: #b3261e; color: #b3261e; }
+.key-wait { display: block; font-family: inherit; font-weight: 400; font-size: 0.85rem; margin-top: 2px; }
+.key-warning { color: #b3261e; font-weight: 700; }

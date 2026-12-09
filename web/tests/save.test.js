@@ -40,7 +40,7 @@ test("a new player starts with an empty profile, also when storage is unusable",
   assert.equal(save.loadProfile(BROKEN_STORAGE).plays, 0);
   assert.equal(save.saveProfile(BROKEN_STORAGE, save.emptyProfile()), false);
   assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false,
-    key_map: {}, key_map_version: 2 });
+    key_map: {}, key_map_version: 3 });
 });
 
 test("a finished game is recorded, and beating a best is reported", () => {
@@ -125,27 +125,33 @@ test("statistics add up exactly like achievements.accumulate", { skip: python ||
   assert.deepEqual(stats, JSON.parse(run.stdout));
 });
 
-test("the key map keeps only keys that can stand for a symbol, one key each", () => {
+test("the key map: one current key for each symbol, never two on one key", () => {
+  // Usual keys at first: each symbol its own key, log on l, 決定 on Enter, ギブアップ on q, やり直し on c.
+  const keys = save.currentKeys(save.loadConfig({ getItem: () => "{}" }));
+  assert.equal(keys["+"], "+");
+  assert.equal(keys.log, "l");
+  assert.equal(keys.r, "r");
+  assert.equal(keys.Enter, "Enter");
+  assert.equal(keys.q, "q");
+  assert.equal(keys.restart, "c");
+  assert.equal(save.keyConflicts(keys).size, 0);
+  // Version 2 kept extra keys; they are read as changed keys, letters in lower case. One that would
+  // share a key with another symbol (or is the usual key itself) is left out.
   const stored = { key_map_version: 2,
     key_map: { "+": ";", "*": ";", "(": "a", ")": "]", "-": "7", log: "@", "/": "/", 7: ",", Enter: "@", q: "\\",
-               1: "z", 2: "S", 3: "K" } };
-  const storage = { getItem: () => JSON.stringify(stored) };
-  assert.deepEqual(save.loadConfig(storage).key_map, { 1: "z", 3: "K", 7: ",", "+": ";", ")": "]", log: "@", q: "\\" });
-  // Letters the formula needs stay as they are; the others may be set.
-  for (const letter of "abcdefghijklmnopqrstuvwxyz") {
-    assert.equal(save.keyMapAllowed(letter), !"aghlopqrs".includes(letter), letter);
-  }
-  assert.equal(save.keyMapAllowed(" "), true); // the space bar too
-  assert.equal(save.keyMapAllowed("Tab"), false);
-  // A refused key comes with the reason.
-  assert.match(save.keyMapRefusal("S"), /^「S（s）」は式で使う英字（shop）/);
-  assert.match(save.keyMapRefusal("7"), /数字/);
-  assert.match(save.keyMapRefusal("+"), /記号/);
-  assert.match(save.keyMapRefusal("Enter"), /決定/);
+               1: "z", 2: "G", 3: "K" } };
+  assert.deepEqual(save.loadConfig({ getItem: () => JSON.stringify(stored) }).key_map,
+    { 1: "z", 2: "g", 3: "k", 7: ",", "+": ";", "-": "7", ")": "]", log: "@", q: "\\" });
+  // A key two symbols share is found.
+  const clash = save.currentKeys({ key_map: { "+": "r" } });
+  assert.deepEqual([...save.keyConflicts(clash)].sort(), ["+", "r"]);
+  assert.equal(save.keyConflicts(save.currentKeys({ key_map: { "+": "r", r: "v" } })).size, 0); // √ moved off r
+  // Any one character and Enter can be a key; keys that edit or move cannot.
+  for (const key of ["a", "7", "+", " ", "Enter", ";"]) assert.equal(save.keyMapRefusal(key), null, key);
   assert.match(save.keyMapRefusal("Process"), /IME/);
   assert.match(save.keyMapRefusal("ArrowUp"), /「ArrowUp」キー/);
-  assert.equal(save.keyMapRefusal("k"), null);
-  assert.deepEqual(save.loadConfig({ getItem: () => "{}" }).key_map, {});
+  assert.match(save.keyMapRefusal("Tab"), /「Tab」キー/);
+  assert.equal(save.normalizeKey("K"), "k");
   // The first version set Shift-free keys for + * ( ): they are not kept.
   const old = { getItem: () => JSON.stringify({ key_map: { "+": ";", "*": ":", "(": "[", ")": "]" } }) };
   assert.deepEqual(save.loadConfig(old).key_map, {});

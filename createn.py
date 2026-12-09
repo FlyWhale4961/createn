@@ -724,7 +724,7 @@ class Make10Game:
         require_all (一問一答) rejects a formula that leaves any card unused.
         """
         self.last_art_awards = []
-        source = expression.replace(" ", "")
+        source = close_parentheses(expression.replace(" ", ""))  # a ( left open is closed at the end
         if not source:
             raise ExpressionError("式を入力してください。")
         if re.search(r"[^0-9+\-*/()^!r_log']", source):
@@ -1468,6 +1468,19 @@ def surd_log(base: Surd, argument: Surd) -> Surd:
 MINUS_RUN_ERROR = "-は3個以上続けて書けません。4--6（4-(-6)）のように2個までです。"
 
 
+def close_parentheses(source: str) -> str:
+    """( left open at the end are closed there: 7-(1-4 is 7-(1-4). A ) too many is left to the parser."""
+    depth = 0
+    for char in source:
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth < 0:
+                return source
+    return source + ")" * depth
+
+
 def reject_minus_runs(source: str) -> None:
     """4--6 means 4-(-6), but a run of three or more minus signs is not a formula."""
     if "---" in source:
@@ -2156,7 +2169,7 @@ def _build_manual() -> tuple[ManualTab, ...]:
             ("数字のカードを並べると、2桁以上の数として使えます。1 と 2 で 12、1・0・0 で 100 です。",
              "ただし、017 のように先頭に 0 を置くことはできません。",
              "* と / は、+ と - より先に計算します。",
-             "計算の順番を変えたいときは、括弧を使いましょう。"),
+             "計算の順番を変えたいときは、括弧を使いましょう。閉じ忘れた ( は、式の最後で自動的に閉じます。"),
             (_cards("12-2", picked=(0, 1, 2, 3)), ("formula", "12-2 = 10"),
              _cards("23+2*", picked=(0, 1, 2, 3, 4)), ("formula", "(2+3)*2 = 10")),
         ),
@@ -3438,7 +3451,8 @@ TUTORIAL_STEPS = (
         ("丸括弧 ( ) はカードを使わずに、いくつでも使えます。左下のキーかキーボードで入力します。",
          "(2+3)*2 を作ってみましょう。",
          "* と / は + と - より先に計算するので、括弧がないと 2+3*2 = 8 になります。"),
-        ("計算の順番を変えたいときは、括弧を自由に使ってください。",),
+        ("計算の順番を変えたいときは、括弧を自由に使ってください。",
+         "最後の ) は省略できます。2*(2+3 と入力しても、2*(2+3) として計算されます。"),
     ),
 )
 

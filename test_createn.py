@@ -1148,6 +1148,16 @@ class Make10GameTests(unittest.TestCase):
         value, _ = game.submit("(8-3)*2")
         self.assertEqual(value, 10)
 
+    def test_a_parenthesis_left_open_is_closed_at_the_end(self):
+        game = self.game_with("7-1-4")
+        value, used = game.submit("7-(1-4")
+        self.assertEqual((value, len(used)), (10, 5))
+        self.assertEqual(createn.close_parentheses("((2+3)*2"), "((2+3)*2)")
+        self.assertEqual(createn.close_parentheses("3+7)("), "3+7)(")  # a ) too many: left to the parser
+        game = self.game_with("7-1-4")
+        with self.assertRaises(ExpressionError):
+            game.submit("7-1-4)")
+
     def test_parenthesized_unary_minus(self):
         game = self.game_with("4--6")
         value, used = game.submit("4-(-6)")
