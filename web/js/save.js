@@ -233,14 +233,20 @@
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
       // Version 2 kept extra keys beside the usual ones; as changed keys they behave the same, since
-      // the usual key still types itself. A change that would share a key is left out.
+      // the usual key still types itself. All the changes are read first, and only then is a shared key
+      // looked for: a key taken from a symbol that itself moved later in the list (")" on c, with
+      // やり直し moved off c) is no clash. Where one is left, the change latest in the list goes.
       if (isObject(data.key_map) && [2, KEY_MAP_VERSION].includes(data.key_map_version)) {
         config.key_map = {};
         for (const symbol of KEY_MAP_SYMBOLS) {
           const key = normalizeKey(data.key_map[symbol]);
-          if (!keyMapAllowed(key) || key === DEFAULT_KEYS[symbol]) continue;
-          config.key_map[symbol] = key;
-          if (keyConflicts(currentKeys(config)).has(symbol)) delete config.key_map[symbol];
+          if (keyMapAllowed(key) && key !== DEFAULT_KEYS[symbol]) config.key_map[symbol] = key;
+        }
+        for (;;) {
+          const conflicts = keyConflicts(currentKeys(config));
+          const dropped = [...KEY_MAP_SYMBOLS].reverse().find((symbol) => conflicts.has(symbol) && symbol in config.key_map);
+          if (!dropped) break;
+          delete config.key_map[dropped];
         }
       }
       return config;

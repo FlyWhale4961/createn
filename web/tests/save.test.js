@@ -142,6 +142,13 @@ test("the key map: one current key for each symbol, never two on one key", () =>
                1: "z", 2: "G", 3: "K" } };
   assert.deepEqual(save.loadConfig({ getItem: () => JSON.stringify(stored) }).key_map,
     { 1: "z", 2: "g", 3: "k", 7: ",", "+": ";", "-": "7", ")": "]", log: "@", q: "\\" });
+  // A key moved off is free for a symbol earlier in the list: ")" on c stays when やり直し went to x.
+  const moved = { key_map_version: 3, key_map: { ")": "c", restart: "x", "/": "w", "(": "z" } };
+  assert.deepEqual(save.loadConfig({ getItem: () => JSON.stringify(moved) }).key_map,
+    { ")": "c", restart: "x", "/": "w", "(": "z" });
+  // Still sharing one: the change latest in the list is left out (here ")" against やり直し's c).
+  const sharing = { key_map_version: 3, key_map: { ")": "c" } };
+  assert.deepEqual(save.loadConfig({ getItem: () => JSON.stringify(sharing) }).key_map, {});
   // A key two symbols share is found.
   const clash = save.currentKeys({ key_map: { "+": "r" } });
   assert.deepEqual([...save.keyConflicts(clash)].sort(), ["+", "r"]);

@@ -204,6 +204,7 @@
       this.malletCounts = []; // draws so far towards the next item, per 打ち出の小槌 held
       this.timeFrozen = false; // 近未来の懐中時計: the main time stands still until the next draw
       this.notices = []; // messages from passive effects (打ち出の小槌), for the page to show
+      this.noticeSounds = []; // and their sounds: shop_buy for an item got, item for one set off at once
       this.lastRewardKey = null; // what the last ビックリ箱 / 打ち出の小槌 gave
       this.lastDiscount = null; // [list price, paid] of the last VIP purchase
       this.lastPointsEarned = 0;
@@ -292,6 +293,8 @@
           continue;
         }
         this.notices.push(this.grantRandomItem({ exclude: "magic_mallet", source: "打ち出の小槌" }));
+        // Got (shop_buy) or set off at once (item: only that one, not both one after the other).
+        this.noticeSounds.push(IMMEDIATE_ITEM_KEYS.has(this.lastRewardKey) ? "item.mp3" : "shop_buy.mp3");
         this.notify("item_used", "magic_mallet");
         this.checkClear();
       }
@@ -326,6 +329,12 @@
       const notices = this.notices;
       this.notices = [];
       return notices;
+    }
+
+    takeNoticeSounds() {
+      const sounds = this.noticeSounds;
+      this.noticeSounds = [];
+      return sounds;
     }
 
     pickOperator(operators) {

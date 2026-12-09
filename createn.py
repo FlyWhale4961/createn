@@ -583,6 +583,7 @@ class Make10Game:
         self.mallet_counts: list[int] = []  # draws so far towards the next item, per 打ち出の小槌 held
         self.time_frozen = False  # 近未来の懐中時計: the main time stands still until the next draw
         self.notices: list[str] = []  # messages from passive effects (打ち出の小槌), for the loop to show
+        self.notice_sounds: list[str] = []  # and their sounds: shop_buy for an item got, item for one set off at once
         self.last_reward_key: str | None = None  # what the last ビックリ箱 / 打ち出の小槌 gave
         self.last_discount: tuple[int, int] | None = None  # (list price, paid) of the last VIP purchase
         self.last_points_earned = 0
@@ -663,6 +664,8 @@ class Make10Game:
                 self._notify("mallet_full", None)
                 continue
             self.notices.append(self._grant_random_item(exclude="magic_mallet", source="打ち出の小槌"))
+            # Got (shop_buy) or set off at once (item: only that one, not both one after the other).
+            self.notice_sounds.append("item.mp3" if self.last_reward_key in IMMEDIATE_ITEM_KEYS else "shop_buy.mp3")
             self._notify("item_used", "magic_mallet")
             self.check_clear()
         self._sync_mallets()
@@ -693,6 +696,10 @@ class Make10Game:
     def take_notices(self) -> list[str]:
         notices, self.notices = self.notices, []
         return notices
+
+    def take_notice_sounds(self) -> list[str]:
+        sounds, self.notice_sounds = self.notice_sounds, []
+        return sounds
 
     @property
     def draw_pool(self) -> tuple[str, ...]:
@@ -2909,6 +2916,8 @@ def play_one_game(audio: GameAudio | None = None,
             print("満杯です。次のドローで上限を超えるとゲームオーバーです。")
         for notice in game.take_notices():  # 打ち出の小槌 made an item
             print(notice)
+        for sound in game.take_notice_sounds():
+            audio.effect(sound)
         if game.clear_result is not None and not free_play and not game.game_over:
             clear_started = time.monotonic()  # a 解き放たれた○○ from 打ち出の小槌 completed the clear
             free_play = offer_clear_reward(audio, game)
@@ -3016,6 +3025,8 @@ def play_one_game(audio: GameAudio | None = None,
                 presenter.item_result(game, activated_key, result)
                 for notice in game.take_notices():  # an item's draws can wake 打ち出の小槌
                     print(notice)
+                for sound in game.take_notice_sounds():
+                    audio.effect(sound)
                 frozen_since = time.monotonic()  # a watch just used holds the time from now
                 if game.safety_net_fired:
                     game.safety_net_fired = False
@@ -3097,7 +3108,10 @@ def play_one_game(audio: GameAudio | None = None,
             break
         if round_ended:
             game.finish_round()
-            if not shop_held_this_round and not game.shop_locked and game.rng.random() < game.shop_chance:
+            # With the stack full, the next draw goes over the limit and gets its own last-chance shop:
+            # no shop before it as well, so two never come one after the other.
+            if (not shop_held_this_round and len(game.stack) < game.limit and not game.shop_locked
+                    and game.rng.random() < game.shop_chance):
                 main_time_remaining = max(0.0, deadline - time.monotonic())
                 run_shop(game, audio)
                 deadline = time.monotonic() + main_time_remaining

@@ -1268,7 +1268,10 @@
     if (state.mode !== "game") return practiceDraw();
     endScratch();
     closeWildMenu();
-    if (state.roundStarted && !state.shopHeld && !game.shopLocked && game.rng.random() < game.shopChance) {
+    // With the stack full this draw goes over the limit and gets its own last-chance shop below:
+    // no shop before it as well, so two never come one after the other.
+    if (state.roundStarted && !state.shopHeld && game.stack.length < game.limit && !game.shopLocked
+        && game.rng.random() < game.shopChance) {
       await runShop();
       if (!(await settleClear()) || state.game !== game || game.gameOver) return;
     }
@@ -1359,6 +1362,7 @@
     state.clock.cap = game.mainTimeCap;
     if (game.timeFrozen) state.clock.pause(performance.now()); // 近未来の懐中時計 holds the time
     for (const notice of game.takeNotices()) log(notice, "item-line"); // 打ち出の小槌 made an item
+    for (const sound of game.takeNoticeSounds()) audio.effect(sound);
     const fresh = renderStack();
     if (source) flyIn(fresh.slice(-2), source); // one or two new cards fly; a whole new stack just appears
     setPoints(game.points, { pulse: game.points > state.shownPoints });

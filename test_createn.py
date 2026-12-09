@@ -1739,6 +1739,22 @@ class Make10GameTests(unittest.TestCase):
         self.assertFalse(game.game_over)
         self.assertIsNone(game.game_over_drawn_item_id)
 
+    def test_a_full_stack_gets_one_shop_not_two(self):
+        # The stack fills on the first draw; drawing again goes over. The shop could open both after the
+        # round and after the draw that goes over: only the last-chance one opens.
+        game = self.game_with("123456789")
+        game.rng = Mock()
+        game.rng.choice.return_value = "0"
+        game.rng.random.return_value = 0.0
+        with patch("createn.Make10Game", return_value=game), \
+             patch("createn.run_shop") as shop, \
+             patch("createn.timed_input", return_value=""), \
+             patch("createn.find_ten_expression", return_value=None), \
+             redirect_stdout(io.StringIO()):
+            play_one_game(Mock())
+        shop.assert_called_once()
+        self.assertTrue(game.game_over)
+
     def test_last_draw_shop_without_bag_still_ends_game(self):
         game = self.game_with("1234567890")
         game.rng = Mock()
@@ -3822,6 +3838,8 @@ class NewItemTests(unittest.TestCase):
         notices = game.take_notices()
         self.assertEqual(len(notices), 1)
         self.assertIn("打ち出の小槌から", notices[0])
+        kept = game.last_reward_key not in createn.IMMEDIATE_ITEM_KEYS
+        self.assertEqual(game.take_notice_sounds(), ["shop_buy.mp3" if kept else "item.mp3"])
         self.assertIn("use_magic_mallet", self.keys())
 
     def test_a_mallet_never_makes_a_mallet(self):
@@ -3845,6 +3863,7 @@ class NewItemTests(unittest.TestCase):
             game.draw()
         self.assertEqual(len(game.inventory), 3)
         self.assertIn("満杯", game.take_notices()[0])
+        self.assertEqual(game.take_notice_sounds(), [])  # nothing came: no sound
         self.assertEqual(game.mallet_counts_held(), [0])
         self.assertNotIn("use_magic_mallet", self.keys())
         self.assertIn("full_belly", self.keys())  # お腹いっぱい

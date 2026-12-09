@@ -166,6 +166,7 @@ test("打ち出の小槌 makes an item every ten draws, never another mallet; tw
   assert.deepEqual(game.inventory.map((entry) => entry.key), ["magic_mallet", "breaker"]);
   assert.ok(!offered[0].some((entry) => entry.key === "magic_mallet"));
   assert.match(game.takeNotices()[0], /打ち出の小槌から「ランダムブレイカー」/);
+  assert.deepEqual(game.takeNoticeSounds(), ["shop_buy.mp3"]); // kept in the bag: the sound of getting it
   assert.ok(shown.includes("打ち出の小槌を使おう！"));
   game.buy(mallet);
   assert.ok(shown.includes("止まらない物欲"));
@@ -176,6 +177,7 @@ test("打ち出の小槌 makes an item every ten draws, never another mallet; tw
   for (let i = 0; i < 10; i++) game.draw();
   assert.ok(shown.includes("お腹いっぱい"));
   assert.match(game.takeNotices().at(-1), /満杯/);
+  assert.deepEqual(game.takeNoticeSounds(), []); // nothing came: no sound
 });
 
 test("近未来の懐中時計 holds the time until the next real draw", () => {
@@ -244,4 +246,17 @@ test("迸るニューロン: fifty 10s in one スピードモード play", () =>
   assert.ok(!shown.includes("迸るニューロン"));
   tracker.speedFinished(120, { makes: 50 });
   assert.ok(shown.includes("迸るニューロン"));
+});
+
+test("an item 打ち出の小槌 sets off at once sounds item.mp3 only", () => {
+  const { Game, ITEM_BY_KEY, IMMEDIATE_ITEM_KEYS } = require("../js/game.js");
+  const immediate = [...IMMEDIATE_ITEM_KEYS][0];
+  const game = new Game({ difficulty: "hard", seed: 3 });
+  game.points = 100;
+  game.buy(ITEM_BY_KEY.magic_mallet);
+  game.rng.randrange = () => 500;
+  game.rng.choice = (options) => (typeof options[0] === "object" ? options.find((entry) => entry.key === immediate) : options[0]);
+  for (let i = 0; i < 10; i++) game.draw();
+  assert.match(game.takeNotices().join(), /即時発動/);
+  assert.deepEqual(game.takeNoticeSounds(), ["item.mp3"]);
 });
