@@ -52,13 +52,29 @@ test("after a clear (free play) nothing more unlocks", () => {
 
 test("the 実績 page sorts by rarity both ways, keeping the usual order within a rarity", () => {
   const { tracker } = setUp();
-  const rows = achievementView(tracker.rows(), { tab: "normal", sort: "rarity_down" });
+  const rows = achievementView(tracker.rows(), { tab: "normal", sort: "rarity_down" })
+    .filter(([entry]) => !entry.masked);
   assert.equal(rows[0][0].rarity, "SS");
   assert.equal(rows.at(-1)[0].rarity, "C");
   const cs = rows.filter(([entry]) => entry.rarity === "C").map(([entry]) => entry.key);
   const usual = tracker.rows().filter(([entry]) => entry.rarity === "C" && !entry.hidden).map(([entry]) => entry.key);
   assert.deepEqual(cs, usual);
   assert.equal(achievementView(tracker.rows(), { tab: "hidden" }).length, 3);
+});
+
+test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 until a 10 at their temple", () => {
+  const { tracker } = setUp();
+  const names = (mode) => achievementView(tracker.rows(), { tab: "normal", mode }).map(([entry]) => entry.name);
+  assert.ok(names("speed").includes("リセマラ") && !names("speed").includes("はじめの一歩"));
+  assert.ok(names("make10").includes("はじめの一歩") && !names("make10").includes("リセマラ"));
+  assert.deepEqual(names("pilgrimage"), Array(5).fill("？？？"));
+  // Masked rows go last in either rarity order.
+  assert.equal(achievementView(tracker.rows(), { tab: "normal", sort: "rarity_up" }).at(-1)[0].masked, true);
+  tracker.profile.pilgrimage = { open: true, temples: { 2: { opened: true } } };
+  assert.ok(names("pilgrimage").includes("討伐-二"));
+  tracker.profile.pilgrimage = { open: true, temples: {} };
+  tracker.profile.unlocked.two_swords = "2026-12-13T00:00:00";
+  assert.deepEqual(names("pilgrimage").filter((name) => name !== "？？？"), ["二刀流"]);
 });
 
 const { WILD_NUMBER } = require("../js/expression.js");
@@ -211,18 +227,50 @@ test("スピードの師・王・神 come only with the end of a スピードモ
   assert.equal(shown.at(-1), "今から本気出す");
 });
 
-test("びっくりするほど10: 5!!! and nothing more, in Make10モード and スピードモード", () => {
+test("びっくりするほど5: 5!!! and nothing more, in Make10モード and スピードモード", () => {
   const { tracker, game, shown } = setUp();
   game.stack = [..."5!!!*1"].map((symbol, index) => ({ id: index + 1, symbol }));
   game.submit("5!!!*1", new Set());
-  assert.ok(!shown.includes("びっくりするほど10"));
+  assert.ok(!shown.includes("びっくりするほど5"));
   game.stack = [..."5!!!"].map((symbol, index) => ({ id: index + 11, symbol }));
   game.submit("5!!!", new Set());
-  assert.ok(shown.includes("びっくりするほど10"));
+  assert.ok(shown.includes("びっくりするほど5"));
   const other = setUp();
   other.tracker.speedMadeTen("5!!!");
-  assert.deepEqual(other.shown, ["びっくりするほど10"]);
+  assert.deepEqual(other.shown, ["びっくりするほど5"]);
   assert.ok(tracker.isUnlocked("surprise_ten"));
+});
+
+test("そうさせてもらってます: 0^0 itself, in Make10モード and スピードモード", () => {
+  const { tracker, game, shown } = setUp();
+  for (const [index, formula] of ["10^0*10", "0^0!+10"].entries()) { // 10^0, and 0^(0!) = 0^1, are not 0^0
+    game.stack = [...formula].map((symbol, at) => ({ id: index * 20 + at + 1, symbol }));
+    game.submit(formula, new Set());
+  }
+  assert.ok(!shown.includes("そうさせてもらってます"));
+  game.stack = [..."0^0*5*2"].map((symbol, index) => ({ id: index + 61, symbol }));
+  game.submit("0^0*5*2", new Set());
+  assert.ok(shown.includes("そうさせてもらってます"));
+  const other = setUp();
+  other.tracker.speedMadeTen("2^0^0*9+1");
+  assert.deepEqual(other.shown, ["そうさせてもらってます"]);
+  assert.ok(tracker.isUnlocked("zero_power_zero"));
+});
+
+test("そうさせてもらってます: a 0^0 that only comes out in the computing counts too", () => {
+  for (const formula of ["7+2--0^(1')", "(3-3)^(2-2)*10"]) { // 0^(1') = 0^0, and (3-3)^(2-2)
+    const { game, shown } = setUp();
+    game.stack = [...formula].map((symbol, index) => ({ id: index + 1, symbol }));
+    game.submit(formula, new Set());
+    assert.ok(shown.includes("そうさせてもらってます"), formula);
+  }
+  const { game, shown } = setUp();
+  game.stack = [..."0^(1'+1)+10"].map((symbol, index) => ({ id: index + 1, symbol })); // 0^1
+  game.submit("0^(1'+1)+10", new Set());
+  assert.ok(!shown.includes("そうさせてもらってます"));
+  const other = setUp();
+  other.tracker.speedMadeTen("(1-1)^0+9", { zeroPowerZero: true });
+  assert.deepEqual(other.shown, ["そうさせてもらってます"]);
 });
 
 test("天衣無縫: no pass, 200P and five kinds of 芸術点 (コンボ！ aside), ten in all", () => {

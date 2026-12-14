@@ -72,10 +72,13 @@
 
     // A sound effect. The promise resolves when it has finished (or could not play).
     // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
-    effect(file, { level = null } = {}) {
+    // onStart(elapsed) is called once it is heard, with a function giving the seconds played so far
+    // (for pictures that keep time with the sound).
+    effect(file, { level = null, onStart = null } = {}) {
       const element = this.makeAudio(this.url(file));
       element.volume = level ?? this.seVolume / 100;
       return new Promise((resolve) => {
+        if (onStart) element.addEventListener("playing", () => onStart(() => element.currentTime), { once: true });
         element.addEventListener("ended", resolve);
         element.addEventListener("error", resolve);
         const attempt = element.play();
@@ -212,7 +215,7 @@
 
     // A sound effect. The promise resolves when it has finished (or could not play).
     // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
-    effect(file, { level = null } = {}) {
+    effect(file, { level = null, onStart = null } = {}) {
       this.ensureContext();
       return this.buffer(file).then((buffer) => new Promise((resolve) => {
         if (!buffer) return resolve();
@@ -227,6 +230,10 @@
         }
         source.onended = () => resolve();
         source.start();
+        if (onStart) {
+          const begun = this.context.currentTime;
+          onStart(() => this.context.currentTime - begun);
+        }
       }));
     }
 

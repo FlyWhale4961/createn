@@ -57,7 +57,8 @@
   }
 
   // The search itself. It yields now and then (when it may pause); it throws TIMEOUT past the deadline.
-  function* search(items, { deadline, useAll = false }) {
+  function* search(items, { deadline, useAll = false, target = 10 }) {
+    const goal = target === 10 ? TEN : new Fraction(target).toString();
     const symbols = items.map((item) => item.symbol);
     const memo = new Map(); // sorted symbols -> Map(value string -> [Fraction, expression])
     let steps = 0;
@@ -195,7 +196,7 @@
       for (const selected of combinations(items.length, size)) {
         const mask = selected.reduce((sum, index) => sum | (1 << index), 0);
         const values = memo.get(keyOf(mask)) ?? (yield* solve(mask));
-        const found = values.get(TEN);
+        const found = values.get(goal);
         if (found) {
           const expression = found[1];
           return expression.startsWith("(") && expression.endsWith(")") ? expression.slice(1, -1) : expression;
@@ -206,10 +207,10 @@
   }
 
   // The answer at once (the page waits). null: no 10, or the time ran out (unless raiseOnTimeout).
-  function findTenExpression(items, { timeLimit = 5, useAll = false, raiseOnTimeout = false } = {}) {
+  function findTenExpression(items, { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10 } = {}) {
     items = [...items];
     if (!items.length) return null;
-    const run = search(items, { deadline: now() + timeLimit * 1000, useAll });
+    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target });
     try {
       for (;;) {
         const step = run.next();
@@ -226,11 +227,11 @@
   // options.slice (ms of work between pauses) may be raised while it runs, to hurry it.
   // With raiseOnTimeout, running out of time rejects (Error "timeout") instead of giving null.
   function findTenExpressionAsync(items, options = {}) {
-    const { timeLimit = 5, useAll = false, raiseOnTimeout = false } = options;
+    const { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10 } = options;
     if (options.slice === undefined) options.slice = 12;
     items = [...items];
     if (!items.length) return Promise.resolve(null);
-    const run = search(items, { deadline: now() + timeLimit * 1000, useAll });
+    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target });
     return new Promise((resolve, reject) => {
       const work = () => {
         const until = now() + options.slice;

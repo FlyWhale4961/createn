@@ -182,6 +182,15 @@
       this.drawsSinceMake = 0;
       this.comboCap = Infinity; // the most a コンボ！ can give (スピードモード: 3)
       this.awardRule = null; // スピードモード: (title, points) -> the points it gives there (0: no award)
+      this.target = 10; // the number to make (a boss asks its own)
+      this.weakSpots = []; // more numbers that count, besides target (none yet use it)
+      this.drawFilter = null; // a boss's limit on what can be drawn: (symbol) -> may it come
+      this.extraRewards = null; // a boss's own items, among what 打ち出の小槌 and ビックリ箱 give: () -> entries
+      this.applyExtraReward = null; // (entry) -> the line saying what one that acts at once did
+      this.extraAwards = null; // a boss's own 芸術点: (used cards, source) -> [[title, points]]
+      this.stackName = ""; // which stack the limit belongs to, where there are several (Β: "偶数の")
+      this.cardFilter = null; // a boss's rule: (card) -> may this card be used now (Β: no sealed card)
+      this.formulaRule = null; // a boss's rule: ({ source }) -> throws ExpressionError when it may not be written
       this.lastAwards = [];
       this.mainTimeCap = this.difficulty.timeCap;
       this.unlimitedTime = false;
@@ -238,6 +247,7 @@
       if (kind === "digit") pool = [..."0123456789"];
       else if (kind === "operator") pool = this.difficulty.pool.filter((symbol) => !isDigit(symbol));
       else pool = this.difficulty.pool;
+      if (this.drawFilter) pool = pool.filter(this.drawFilter);
       const drawnSymbol = this.pickSymbol(pool, kind);
       let symbol = this.unleashedSymbol(drawnSymbol);
       if (symbol === drawnSymbol) {
@@ -294,7 +304,7 @@
         }
         this.notices.push(this.grantRandomItem({ exclude: "magic_mallet", source: "打ち出の小槌" }));
         // Got (shop_buy) or set off at once (item: only that one, not both one after the other).
-        this.noticeSounds.push(IMMEDIATE_ITEM_KEYS.has(this.lastRewardKey) ? "item.mp3" : "shop_buy.mp3");
+        this.noticeSounds.push(this.lastRewardImmediate ? "item.mp3" : "shop_buy.mp3");
         this.notify("item_used", "magic_mallet");
         this.checkClear();
       }
@@ -309,12 +319,15 @@
       if (roll < 2) {
         reward = ITEM_BY_KEY[rareKeys[roll]];
       } else {
-        reward = this.rng.choice(SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && c.key !== exclude
-                                                       && this.itemCanAppear(c)));
+        const candidates = SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && c.key !== exclude && this.itemCanAppear(c));
+        reward = this.rng.choice(this.extraRewards ? [...candidates, ...this.extraRewards()] : candidates);
       }
       if (rareKeys.includes(reward.key)) this.notify("purchased_item", reward.key); // like paying 100P
       let result;
-      if (IMMEDIATE_ITEM_KEYS.has(reward.key)) {
+      this.lastRewardImmediate = IMMEDIATE_ITEM_KEYS.has(reward.key) || (reward.boss === true && !reward.held);
+      if (reward.boss && !reward.held) { // a boss's item that acts at once: the page knows what it does
+        result = `${source}から「${reward.name}」を入手し、即時発動しました！\n${this.applyExtraReward(reward)}`;
+      } else if (IMMEDIATE_ITEM_KEYS.has(reward.key)) {
         const immediate = this.applyImmediateItem(reward);
         result = `${source}から「${reward.name}」を入手し、即時発動しました！\n${immediate}`;
       } else {
@@ -363,7 +376,11 @@
       this.lastAwards = [];
       let checked;
       try {
-        checked = checkFormula(this.stack, formula, { prefer, requireAll });
+        // A boss's rule speaks first: what may not be written is said before what the formula makes.
+        if (this.formulaRule) this.formulaRule({ source: deps.closeParentheses(formula.split(" ").join("")) });
+        const target = this.weakSpots.length ? [this.target, ...this.weakSpots] : this.target;
+        checked = checkFormula(this.usableStack(), formula, { prefer, requireAll, target });
+        if (this.formulaRule) this.formulaRule({ source: checked.source, used: checked.used }); // and what it took
       } catch (error) {
         if (error instanceof ExpressionError && error.kind === "zero") this.notify("divided_by_zero", error);
         if (error instanceof ExpressionError && error.fatal) this.over = "zero";
@@ -373,17 +390,20 @@
       this.stack = this.stack.filter((card) => !usedIds.has(card.id));
       this.makes += 1;
       this.lastAwards = this.artAwards(checked.source, checked.used, checked.inventoryProcessing);
+      if (this.extraAwards) this.lastAwards.push(...this.extraAwards(checked.used, checked.source)); // a boss's own awards
       const base = 1 + this.lastAwards.reduce((sum, [, points]) => sum + points, 0);
       const earned = this.gainPoints(base, { madeTen: true });
       this.lastPointsEarned = earned;
       for (const [title] of this.lastAwards) this.artAwardCounts[title] = (this.artAwardCounts[title] || 0) + 1;
       this.notify("made_ten", { source: checked.source, symbols: consumedSymbols(checked.source),
+                                zeroPowerZero: checked.zeroPowerZero,
                                 wild: checked.used.some((card) => card.symbol === WILD_NUMBER || card.symbol === WILD_OPERATOR) });
       const highlightAwards = this.lastAwards.map(([title]) => title).filter((title) => title !== "コンボ！");
       const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length,
                           afterClear: this.clearResult !== null };
       if (!this.highlight || rank(candidate) > rank(this.highlight)) this.highlight = candidate;
-      return { used: checked.used, source: checked.source, earned, multiplier: earned / base };
+      return { used: checked.used, source: checked.source, earned, multiplier: earned / base, target: checked.target,
+               zeroPowerZero: checked.zeroPowerZero };
     }
 
     gainPoints(points, { madeTen = false } = {}) {
@@ -401,7 +421,8 @@
       const awards = [];
       const consumed = consumedSymbols(source);
       const operators = consumed.filter((s) => ART_OPERATORS.includes(s));
-      if (source === "10") awards.push(["プリミティブ！", 1]);
+      // The number written as it is (any number that counts, with a boss's weak spots).
+      if (source === String(this.target) || this.weakSpots.some((spot) => source === String(spot))) awards.push(["プリミティブ！", 1]);
       if (operators.length >= 3) awards.push(["演算たくさん！", 1]);
       if (["+", "-", "*", "/"].every((s) => operators.includes(s))) awards.push(["四則混合演算！！", 3]);
       for (const operator of new Set(operators)) {
@@ -434,7 +455,13 @@
 
     // The cards a formula would use and the symbols it lacks (for colouring cards while typing).
     preview(formula, prefer = null) {
-      return deps.matchCards(this.stack, formula.split(" ").join(""), prefer);
+      return deps.matchCards(this.usableStack(), formula.split(" ").join(""), prefer);
+    }
+
+    // The cards a formula may take: a card the boss's rule shuts out is passed over, so a wild card
+    // stands in for it (8+12 with a sealed 1 and a wild number in the stack uses the wild one).
+    usableStack() {
+      return this.cardFilter ? this.stack.filter(this.cardFilter) : this.stack;
     }
 
     // ---------- the shop ----------
@@ -460,7 +487,7 @@
         return `ショップ出現率 ${Math.round(this.shopChance * 100)}% → ${after}%`;
       }
       if (key === "stack" || key === "small_stack") {
-        return `スタック上限 ${this.limit} → ${this.limit + (key === "stack" ? 3 : 1)}`;
+        return `${this.stackName}スタック上限 ${this.limit} → ${this.limit + (key === "stack" ? 3 : 1)}`;
       }
       if (key === "time") return `時間の上限 ${this.mainTimeCap}秒 → ${this.mainTimeCap + 30}秒`;
       if (key === "organizer") return `所持品の上限 ${this.inventoryLimit} → ${this.inventoryLimit + 1}`;
@@ -540,10 +567,10 @@
           return `メインタイマーの上限が${this.mainTimeCap}秒になりました。`;
         case "stack":
           this.limit += 3;
-          return `スタック上限が${this.limit}個になりました。`;
+          return `${this.stackName}スタック上限が${this.limit}個になりました。`;
         case "small_stack":
           this.limit += 1;
-          return `スタック上限が${this.limit}個になりました。`;
+          return `${this.stackName}スタック上限が${this.limit}個になりました。`;
         case "lucky_number":
         case "lucky_operator": {
           const numberMode = entry.key === "lucky_number";
@@ -672,16 +699,16 @@
         result = `${name} をスタックへ追加しました。`;
       } else if (entry.key === "cheat_sheet") {
         const expression = cheatExpression === undefined
-          ? deps.findTenExpression(this.stack, { timeLimit: this.searchSeconds }) : cheatExpression;
+          ? deps.findTenExpression(this.usableStack(), { timeLimit: this.searchSeconds, target: this.target }) : cheatExpression;
         if (expression === null) {
           // Which cheat sheet it was: the n-th one held (そこに無ければ無いですね counts presses of one sheet).
           this.notify("cheat_sheet_missed", this.inventory.slice(0, position - 1).filter((held) => held.key === "cheat_sheet").length);
-          return "現在のスタックから作れる10は見つかりませんでした。カンニングペーパーは消費されません。";
+          return `現在のスタックから作れる${this.target}は見つかりませんでした。カンニングペーパーは消費されません。`;
         }
-        const usedIds = new Set(findItems(this.stack, expression).map((card) => card.id));
+        const usedIds = new Set(findItems(this.usableStack(), expression).map((card) => card.id));
         this.hintIds = usedIds;
         const clue = this.stack.filter((card) => usedIds.has(card.id));
-        result = "10を作れるスタックが見つかりました。\n\n" + formatStack(clue) + "\n";
+        result = `${this.target}を作れるスタックが見つかりました。\n\n` + formatStack(clue) + "\n";
       } else if (entry.key === "digit_draw") {
         result = `数字をドローしました: ${this.draw("digit").symbol}`;
       } else if (entry.key === "operator_draw") {
@@ -710,7 +737,10 @@
           result += `\nなんという偶然！ +${earned}P  ポイント: ${this.points}P`;
         }
       } else if (entry.key === "hacking") {
-        this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(this.rng.choice(HACKING_DRAW_POOL)) }));
+        if (!this.stack.length) throw new ItemError("スタックが空です。"); // like the breakers: nothing to rewrite
+        // A boss that limits the draw limits this too (Β: only the present mode's digits).
+        const pool = this.drawFilter ? HACKING_DRAW_POOL.filter(this.drawFilter) : HACKING_DRAW_POOL;
+        this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(this.rng.choice(pool)) }));
         result = "スタックを一新しました: " + formatStack(this.stack);
       } else {
         throw new ItemError("使用できないアイテムです。");

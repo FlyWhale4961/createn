@@ -15,7 +15,11 @@
   // ［スピード］ scores: スピードの師・王・神.
   const SPEED_SCORES = [[100, "スピードの師", "B"], [150, "スピードの王", "A"], [200, "スピードの神", "S"]];
   const SERIOUS_POINTS = 100; // 今から本気出す
-  const SURPRISE_TEN = "5!!!"; // びっくりするほど10: 5!!! = 5×2
+  const SURPRISE_TEN = "5!!!"; // びっくりするほど5: 5!!! = 5×2
+  // そうさせてもらってます: 0^0 (taken as 1). The game reports any 0 raised to the power 0 as it computes
+  // (zeroPowerZero: (3-3)^(1') counts, 0^0! = 0^1 does not); without that report, 0^0 written as such:
+  // neither number part of a longer one, nor the 0 after ^ carrying on into !, ' or more digits.
+  const ZERO_POWER_ZERO = /(?<![0-9.])(?:0|\(0\))\^(?:0|\(0\))(?![0-9.!'])/;
   // 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
   const [FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS] = [200, 5, 10];
   const NEURON_MAKES = 50; // 迸るニューロン: this many 10s in one play
@@ -67,6 +71,7 @@
       achievement("triple_parfait", "3連パフェ", "A", "1プレイ中に「All Clear！」を3回達成する"),
       achievement("only_operator", "呼んだ？", "B", "数字だけのスタックの最後の空き枠に、通常ドローで演算子を引く"),
       achievement("fatal_error", "fatal error", "C", "0除算を行う"),
+      achievement("zero_power_zero", "そうさせてもらってます", "A", "0^0を用いて10を作る"),
       achievement("stock_sweep", "在庫一掃！", "A", "スタックのカードを10個以上使って10を作る"),
       achievement("copy_paste", "コピー&ペースト", "B", "同じ式で2回連続して10を作る"),
       achievement("make100", "make100", "S", "クリア前に、1プレイ中に10を100回作る"),
@@ -123,12 +128,31 @@
         "ルール説明にある「ここをクリックすると実績を獲得できます」をクリックする", "", "ルール説明をよく読んでください"),
       achievement("arbitrary_code", "任意コード実行？", "S",
         "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）", "", "遊んでいる時に秘密の入力を行うと...？"),
-      achievement("surprise_ten", "びっくりするほど10", "A", "5!!!で10を作る", "", "もっともっと驚こう！"),
+      achievement("surprise_ten", "びっくりするほど5", "A", "5!!!で10を作る", "", "もっともっと驚こう！"),
     ];
     // Opening a 一問一答 problem is a reward too (after the others an achievement has).
     return [...fixed, ...plays, ...items, ...hidden].map((entry) => (QUIZ_REWARD_KEYS.has(entry.key)
       ? { ...entry, reward: entry.reward ? `${entry.reward}／${QUIZ_REWARD}` : QUIZ_REWARD } : entry));
   }
+
+  // 巡礼モード (this version only): always listed, but each stays 「？？？」 (name, rarity and condition)
+  // until a 10 has been made at its temple (or it has been unlocked), so the list does not give the mode
+  // away. B and A are the same for every temple (-二, -三...); each S is the temple's own. ［巡礼］ marks them.
+  const PILGRIMAGE_ACHIEVEMENTS = [
+    achievement("pilgrim_beat_2", "討伐-二", "B", "［巡礼］二の神殿の主を撃破する"),
+    achievement("pilgrim_conquer_2", "征服-二", "A", "［巡礼］二の神殿の主をノーコンティニューで撃破する"),
+    achievement("two_swords", "二刀流", "S", "［巡礼］二の神殿の主を、HPが5以上残った状態で撃破する"),
+    achievement("three_arrows", "3本の矢", "S", "［巡礼］二の神殿の主との戦いで、モードが切り替わるまでに3回攻撃する"),
+    achievement("blink_warning", "点滅注意！", "S", "［巡礼］二の神殿の主との戦いで、攻撃の頻度を1ドローにつき1回にする"),
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "2" }));
+
+  // The modes of the 実績 page's filter: ［スピード］ and ［巡礼］ mark theirs, the rest are Make10モード's.
+  const ACHIEVEMENT_MODES = ["make10", "speed", "pilgrimage"];
+  function modeOf(entry) {
+    if (entry.pilgrimage) return "pilgrimage";
+    return entry.condition.startsWith("［スピード］") ? "speed" : "make10";
+  }
+  const MASKED = "？？？";
 
   function isPassive(entry) {
     return entry.description.startsWith("パッシブ");
@@ -149,14 +173,17 @@
 
   // Sort by rarity (C→SS or SS→C, keeping the usual order within a rarity), filter, pick a tab
   // (achievement_view). rows: [shown achievement, unlocked time or null].
-  function achievementView(rows, { sort = "default", show = "all", tab = null } = {}) {
+  // mode: "all" or one of ACHIEVEMENT_MODES. Masked rows (「？？？」) go last in either rarity order.
+  function achievementView(rows, { sort = "default", show = "all", tab = null, mode = "all" } = {}) {
     if (tab !== null) rows = rows.filter(([entry]) => entry.hidden === (tab === "hidden"));
+    if (mode !== "all") rows = rows.filter(([entry]) => entry.mode === mode);
     if (show === "done") rows = rows.filter(([, when]) => when);
     else if (show === "todo") rows = rows.filter(([, when]) => !when);
     if (sort === "rarity_up" || sort === "rarity_down") {
       const sign = sort === "rarity_up" ? 1 : -1;
       rows = rows.map((row, index) => [row, index])
-        .sort(([a, i], [b, j]) => sign * (RARITIES.indexOf(a[0].rarity) - RARITIES.indexOf(b[0].rarity)) || i - j)
+        .sort(([a, i], [b, j]) => Boolean(a[0].masked) - Boolean(b[0].masked)
+          || sign * (RARITIES.indexOf(a[0].rarity) - RARITIES.indexOf(b[0].rarity)) || i - j)
         .map(([row]) => row);
     }
     return [...rows];
@@ -170,7 +197,7 @@
     constructor({ profile, catalog, difficulties = [], save = () => {}, notify = () => {}, prover = null,
                   now = () => deps.localTime(new Date()) }) {
       this.profile = profile;
-      this.achievements = buildAchievements(catalog, difficulties);
+      this.achievements = [...buildAchievements(catalog, difficulties), ...PILGRIMAGE_ACHIEVEMENTS];
       this.byKey = Object.fromEntries(this.achievements.map((entry) => [entry.key, entry]));
       this.save = save;
       this.notify = notify;
@@ -204,10 +231,18 @@
       return key in this.profile.unlocked;
     }
 
-    // Every achievement as shown, with when it was unlocked (or null).
+    // Every achievement as shown (with its mode), with when it was unlocked (or null).
+    // 巡礼モード's stay 「？？？」 (masked) until a 10 has been made at their temple or they are unlocked.
     rows() {
       const unlocked = this.profile.unlocked;
-      return this.achievements.map((entry) => [present(entry, unlocked), unlocked[entry.key] ?? null]);
+      const temples = (this.profile.pilgrimage && this.profile.pilgrimage.temples) || {};
+      return this.achievements.map((entry) => {
+        let shown = { ...present(entry, unlocked), mode: modeOf(entry) };
+        if (entry.pilgrimage && !(entry.key in unlocked) && !(temples[entry.temple] && temples[entry.temple].opened)) {
+          shown = { ...shown, name: MASKED, condition: MASKED, reward: "", masked: true };
+        }
+        return [shown, unlocked[entry.key] ?? null];
+      });
     }
 
     unlockOutsideGame(key) {
@@ -257,9 +292,10 @@
       if (makes >= NEURON_MAKES) this.unlockOutsideGame("neuron_burst");
     }
 
-    // A 10 made in スピードモード (no game events there): びっくりするほど10 counts there too.
-    speedMadeTen(source) {
+    // A 10 made in スピードモード (no game events there): びっくりするほど5 and そうさせてもらってます count there too.
+    speedMadeTen(source, { zeroPowerZero = false } = {}) {
       if (source === SURPRISE_TEN) this.unlockOutsideGame("surprise_ten");
+      if (zeroPowerZero || ZERO_POWER_ZERO.test(source)) this.unlockOutsideGame("zero_power_zero");
     }
 
     // An 打ち出の小槌 came round with no room for its item (お腹いっぱい).
@@ -338,6 +374,7 @@
       if (digits.join("") === "123456789") this.unlock("flower_colors");
       if (symbols.length === 2 && symbols[0] === "1" && symbols[1] === "0") this.unlock("literal_ten");
       if (made.source === SURPRISE_TEN) this.unlock("surprise_ten");
+      if (made.zeroPowerZero || ZERO_POWER_ZERO.test(made.source)) this.unlock("zero_power_zero");
       if (symbols.length >= 10) this.unlock("stock_sweep");
       if (this.lastFormula === made.source) this.unlock("copy_paste");
       this.lastFormula = made.source;
@@ -489,6 +526,6 @@
   // The sound of an unlock (achieve.mp3; the Python version also looks for achieve_<rarity>.mp3).
   const ACHIEVEMENT_SOUND = "achieve.mp3";
 
-  return { RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, QUIZ_REWARD, QUIZ_REWARD_KEYS, ACHIEVEMENT_SOUND, buildAchievements, present,
+  return { PILGRIMAGE_ACHIEVEMENTS, ACHIEVEMENT_MODES, RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, QUIZ_REWARD, QUIZ_REWARD_KEYS, ACHIEVEMENT_SOUND, buildAchievements, present,
            achievementView, Tracker, isPassive };
 });

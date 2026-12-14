@@ -86,6 +86,9 @@
     constructor(canvas, { count = 30, random = Math.random } = {}) {
       this.canvas = canvas;
       this.items = [];
+      // { symbols, share }: that share of the floating symbols show one of these instead while it is set
+      // (a boss's letter in its fight, the special operators in マスマティクス).
+      this.alt = null;
       const symbols = "0123456789+−×÷";
       const sizes = [20, 26, 34, 44, 58, 76];
       for (let i = 0; i < count; i++) {
@@ -100,6 +103,8 @@
           vy: 5 + size * 0.22,
           vx: random() * 10 - 5,
           tone: 0.07 + (size / 76) * 0.1,
+          roll: (i * 0.618034) % 1, // spread evenly: whether this one takes an alternative symbol
+          pick: i,
         });
       }
     }
@@ -124,7 +129,8 @@
         context.font = `700 ${item.size}px Consolas, Menlo, monospace`;
         // A made 10 gives the symbols a golden glint.
         context.fillStyle = mix(mix(background, COLORS.PAPER, item.tone), COLORS.GOLD, kick * 0.45);
-        context.fillText(item.text, 0, 0);
+        const alt = this.alt && item.roll < this.alt.share ? this.alt.symbols[item.pick % this.alt.symbols.length] : null;
+        context.fillText(alt || item.text, 0, 0);
         context.restore();
       }
     }

@@ -1145,6 +1145,8 @@ class Make10Game:
                 earned = self._gain_points(1)
                 result += f"\nなんという偶然！ +{earned}P  ポイント: {self.points}P"
         elif item.key == "hacking":
+            if not self.stack:  # like the breakers: nothing to rewrite
+                raise ValueError("スタックが空です。")
             self.stack = [
                 Item(stack_item.id, self._unleashed_symbol(self.rng.choice(HACKING_DRAW_POOL)))
                 for stack_item in self.stack

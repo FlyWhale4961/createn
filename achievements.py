@@ -23,7 +23,10 @@ PLAY_MILESTONES = ((10, "C"), (20, "B"), (50, "A"), (100, "S"), (1000, "SS"))
 # ［スピード］ scores: スピードの師・王・神 (スピードモード is in the browser version for now).
 SPEED_SCORES = ((100, "スピードの師", "B"), (150, "スピードの王", "A"), (200, "スピードの神", "S"))
 SERIOUS_POINTS = 100  # 今から本気出す
-SURPRISE_TEN = "5!!!"  # びっくりするほど10: 5!!! = 5×2
+SURPRISE_TEN = "5!!!"  # びっくりするほど5: 5!!! = 5×2
+# そうさせてもらってます: 0^0 (taken as 1) written as such: neither number part of a longer one, nor the 0 after ^
+# carrying on into !, ' or more digits (0^0! is 0^1). Either 0 may stand in its own parentheses.
+ZERO_POWER_ZERO = re.compile(r"(?<![0-9.])(?:0|\(0\))\^(?:0|\(0\))(?![0-9.!'])")
 # 天衣無縫: no pass, this many points, this many kinds of 芸術点 (コンボ！ aside) and this many in all.
 FLAWLESS_POINTS, FLAWLESS_KINDS, FLAWLESS_AWARDS = 200, 5, 10
 NEURON_MAKES = 50  # 迸るニューロン: this many 10s in one play
@@ -116,6 +119,7 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("triple_parfait", "3連パフェ", "A", "1プレイ中に「All Clear！」を3回達成する"),
         Achievement("only_operator", "呼んだ？", "B", "数字だけのスタックの最後の空き枠に、通常ドローで演算子を引く"),
         Achievement("fatal_error", "fatal error", "C", "0除算を行う"),
+        Achievement("zero_power_zero", "そうさせてもらってます", "A", "0^0を用いて10を作る"),
         Achievement("stock_sweep", "在庫一掃！", "A", "スタックのカードを10個以上使って10を作る"),
         Achievement("copy_paste", "コピー&ペースト", "B", "同じ式で2回連続して10を作る"),
         Achievement("make100", "make100", "S", "クリア前に、1プレイ中に10を100回作る"),
@@ -186,7 +190,7 @@ def build_achievements(catalog, difficulties=()) -> tuple[Achievement, ...]:
         Achievement("arbitrary_code", "任意コード実行？", "S",
                     "プレイ中に裏コマンドを入力する（判明している裏コマンドに限る）",
                     hint="遊んでいる時に秘密の入力を行うと...？"),
-        Achievement("surprise_ten", "びっくりするほど10", "A", "5!!!で10を作る", hint="もっともっと驚こう！"),
+        Achievement("surprise_ten", "びっくりするほど5", "A", "5!!!で10を作る", hint="もっともっと驚こう！"),
     ]
     every = fixed + plays + items + hidden
     # Opening a 一問一答 problem is a reward too (after the others an achievement has).
@@ -553,6 +557,8 @@ class AchievementTracker:
             self.unlock("literal_ten")
         if made["source"] == SURPRISE_TEN:
             self.unlock("surprise_ten")
+        if ZERO_POWER_ZERO.search(made["source"]):
+            self.unlock("zero_power_zero")
         if len(symbols) >= 10:
             self.unlock("stock_sweep")
         if self.last_formula == made["source"]:

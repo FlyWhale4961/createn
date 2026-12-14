@@ -185,3 +185,57 @@ test("an award rule (スピードモード) changes the 芸術点 and drops thos
   assert.deepEqual(play("10+", "10", rule), [[], 1]);
   assert.deepEqual(play("2*3+5-1", "2*3+5-1", rule), [[["演算たくさん！", 2], ["All Clear！", 5]], 8]);
 });
+
+test("a boss's number and rule: 20 to make, and a rule that may refuse a formula", () => {
+  const { ExpressionError } = require("../js/expression.js");
+  const game = new Game({ difficulty: "hard" });
+  game.target = 20;
+  game.stack = [..."4*5+10"].map((symbol, index) => ({ id: index + 1, symbol }));
+  assert.throws(() => game.submit("10"), /計算結果は 10 です。20ではありません/);
+  game.formulaRule = (checked) => {
+    if (/[13579]/.test(checked.source)) throw new ExpressionError("今は偶数モードです。");
+  };
+  assert.throws(() => game.submit("4*5"), /偶数モード/); // 5 is odd
+  assert.equal(game.stack.length, 6); // nothing was used (4 * 5 + 1 0)
+  game.formulaRule = null;
+  assert.equal(game.submit("4*5").used.length, 3);
+  assert.equal(game.makes, 1);
+});
+
+test("a boss: the number written as it is is プリミティブ！, and draws keep to the boss's limit", () => {
+  const game = new Game({ difficulty: "hard", seed: 5 });
+  game.target = 20;
+  game.stack = [..."20+"].map((symbol, index) => ({ id: index + 1, symbol }));
+  game.submit("20");
+  assert.deepEqual(game.lastAwards[0], ["プリミティブ！", 1]);
+  game.drawFilter = (symbol) => !/^[0-9]$/.test(symbol) || Number(symbol) % 2 === 1; // odd digits only
+  for (let i = 0; i < 200; i++) {
+    game.stack = [];
+    const { symbol } = game.draw();
+    assert.ok(!/^[02468]$/.test(symbol), symbol);
+  }
+  game.stack = [];
+  assert.match(game.draw("digit").symbol, /^[13579]$/); // 数字ドローボタン too
+});
+
+test("ハッキングプロトコル needs a stack, as the breakers do; it is not used up", () => {
+  const { ITEM_BY_KEY } = require("../js/game.js");
+  const game = new Game({ difficulty: "easy", seed: 3 });
+  game.stack = [];
+  game.inventory = [ITEM_BY_KEY.hacking];
+  assert.throws(() => game.activateItem(1), /スタックが空です/);
+  assert.deepEqual(game.inventory.map((held) => held.key), ["hacking"]);
+});
+
+test("a boss's weak spots: any number that counts will do, and the result says which", () => {
+  const game = new Game({ difficulty: "hard", seed: 5 });
+  game.target = 20;
+  game.weakSpots = [30];
+  game.stack = [..."6*5+8"].map((symbol, index) => ({ id: index + 1, symbol }));
+  assert.equal(game.submit("6*5").target, 30);
+  game.stack = [..."30"].map((symbol, index) => ({ id: index + 11, symbol }));
+  game.submit("30");
+  assert.ok(game.lastAwards.some(([title]) => title === "プリミティブ！")); // a weak spot written as it is
+  game.stack = [..."2+3"].map((symbol, index) => ({ id: index + 21, symbol }));
+  assert.throws(() => game.submit("2+3"), /計算結果は 5 です。20・30ではありません。/);
+});

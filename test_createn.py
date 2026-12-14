@@ -1381,6 +1381,14 @@ class Make10GameTests(unittest.TestCase):
         self.assertTrue(all(item.symbol in HACKING_DRAW_POOL for item in game.stack))
         self.assertEqual(game.score, old_score)
 
+    def test_hacking_needs_a_stack(self):
+        game = self.game_with("")
+        hacking = next(item for item in SHOP_CATALOG if item.key == "hacking")
+        game.inventory.append(hacking)
+        with self.assertRaisesRegex(ValueError, "スタックが空です"):
+            game.activate_item(1)
+        self.assertEqual(game.inventory, [hacking])  # not used up
+
     def test_hacking_can_generate_every_special_operator(self):
         game = self.game_with("1234")
         game.rng = Mock()
@@ -3156,7 +3164,16 @@ class RewardAndNewAchievementTests(unittest.TestCase):
         self.make("5!!!")
         self.assertIn("surprise_ten", self.keys())
         entry = self.tracker.by_key["surprise_ten"]
-        self.assertEqual((entry.name, entry.rarity, entry.hidden), ("びっくりするほど10", "A", True))
+        self.assertEqual((entry.name, entry.rarity, entry.hidden), ("びっくりするほど5", "A", True))
+
+    def test_zero_to_the_zero(self):
+        for formula in ("10^0*10", "0^0!+10", "10^0+9"):  # 10^0, and 0^(0!) = 0^1, are not 0^0
+            self.make(formula)
+        self.assertNotIn("zero_power_zero", self.keys())
+        self.make("(0)^(0)+9")
+        self.assertIn("zero_power_zero", self.keys())
+        entry = self.tracker.by_key["zero_power_zero"]
+        self.assertEqual((entry.name, entry.rarity, entry.hidden), ("そうさせてもらってます", "A", False))
 
     def test_new_formula_achievements(self):
         problem = next(p for p in createn.QUIZ_PROBLEMS if p.unlock == "flower_colors")

@@ -36,6 +36,8 @@
         <div class="panel">
           <h2>難易度を選んでスタート</h2>
           <div id="difficulty-buttons" class="difficulty-buttons"></div>
+          <!-- 巡礼の鍵：条件を満たすと、それぞれの場所にうっすら現れる -->
+          <p id="key-monas" class="pilgrim-key" hidden></p>
           <p class="note">カードをクリック、画面のキー、キーボードのどれでも式を入力できます。<br>
             何も入力せずにEnterを押すとドロー、式を入れてEnterで提出です。</p>
           <form id="title-command" class="command-line" autocomplete="off">
@@ -51,6 +53,10 @@
           <h2 class="space-top">メニュー</h2>
           <div class="menu-buttons">
             <button id="open-speed" class="button gold" type="button">スピードモード</button>
+            <!-- 巡礼：鍵がそろうまでは半透明の「？？？」。鍵を入れるごとにテトラクテュスの点が灯る -->
+            <button id="open-pilgrimage" class="button pilgrimage-tile" type="button"></button>
+            <!-- 開発用：URLの末尾に #boss を付けたときだけ出る（解放の条件を飛ばして Β と戦う） -->
+            <button id="open-boss" class="button gold" type="button" hidden>開発用：Β と戦う</button>
             <button id="open-quiz" class="button gold" type="button">一問一答</button>
             <button id="open-manual" class="button mint" type="button">ルール説明</button>
             <button id="open-items" class="button mint" type="button">アイテム一覧</button>
@@ -108,6 +114,20 @@
             <span id="stack-info"></span>
           </div>
           <div id="rack" class="rack"></div>
+          <div id="boss-flash" class="boss-flash" aria-hidden="true"></div>
+          <!-- ボス戦（試作）：開始のときに大きく出る目標 -->
+          <div id="boss-callout" class="boss-callout" hidden><strong id="boss-callout-target"></strong><span id="boss-callout-text"></span></div>
+          <!-- ボス戦（試作）：HPが尽きたときのコンティニュー -->
+          <div id="boss-continue" class="boss-continue" hidden>
+            <strong>力尽きた……</strong>
+            <p id="boss-continue-trivia" class="boss-continue-trivia"></p>
+            <p id="boss-continue-text" class="boss-continue-text"></p>
+            <p class="boss-continue-note">HPが最大まで回復し、両方のスタックがリセットされます。アイテム・ポイント・コンボ・ボスの体力は引き継がれます。</p>
+            <div class="row center">
+              <button id="boss-continue-yes" class="button gold continue-button" type="button"><span id="boss-continue-label">コンティニュー</span><small>Enter</small></button>
+              <button id="boss-continue-no" class="button mint continue-button" type="button"><span>あきらめる</span><small>Esc</small></button>
+            </div>
+          </div>
           <div class="formula-row">
             <input id="formula" class="formula" type="text" autocomplete="off" spellcheck="false"
                    placeholder="式を入力" aria-label="式" readonly>
@@ -142,6 +162,11 @@
             </div>
             <div id="shop-offers" class="shop-offers"></div>
           </div>
+          <!-- ボス戦（試作）：待機中のスタック（小さく）と、こちらのHP。いつも盤面の下に出る -->
+          <div id="boss-bottom" class="boss-bottom" hidden>
+            <div id="boss-reserve" class="boss-reserve"></div>
+            <div id="boss-life" class="badge-pill boss-life"></div>
+          </div>
         </div>
 
         <!-- 持っているアイテム（デスクトップ版の右下） -->
@@ -155,6 +180,23 @@
         </div>
 
         <div class="log-area paper-part">
+          <!-- ボス戦（試作）：ボスの紋章を中央に。体力は周りの輪 -->
+          <div id="boss-stage" class="boss-stage" hidden>
+            <div class="boss-ring-wrap">
+              <svg class="boss-ring" viewBox="0 0 200 200" aria-hidden="true">
+                <circle class="ring-back" cx="100" cy="100" r="90"></circle>
+                <circle id="boss-ring" class="ring-front" cx="100" cy="100" r="90"></circle>
+              </svg>
+              <div id="boss-emblem" class="boss-emblem"></div>
+              <!-- ボスの残り体力：輪の下端に付いた札。削られると数字が減っていく -->
+              <div id="boss-hp" class="boss-hp"><span class="hp-now"></span><span class="hp-max"></span></div>
+            </div>
+            <div id="boss-name" class="boss-name"></div>
+            <div id="boss-target" class="boss-target"></div>
+            <div id="boss-attack" class="boss-attack"></div>
+            <div id="boss-buffs" class="boss-buffs"></div>
+          </div>
+          <canvas id="boss-particles" class="boss-particles" hidden></canvas>
           <div id="log" class="log"></div>
           <!-- 10を作ったときの演出。記録の上に重なる（スマホでは画面上部に出る） -->
           <div id="stage" class="stage" hidden>
@@ -189,6 +231,39 @@
       </div>
     </section>
 
+    <!-- 巡礼：十の神殿（テトラクテュスの形）と神域。神殿を選ぶと、その神殿の間が下に開く -->
+    <section id="pilgrimage-screen" class="screen" hidden>
+      <div class="page-card pilgrimage-card">
+        <div class="page-head">
+          <h2>巡礼</h2>
+          <span id="pilgrimage-letters" class="pilgrimage-letters"></span>
+          <button class="button mint back-button" type="button">戻る</button>
+        </div>
+        <div class="pilgrimage-primes">
+          <span class="primes-label">プライムスタック</span>
+          <div id="pilgrimage-primes" class="primes-row"></div>
+        </div>
+        <div id="temple-grid" class="temple-grid"></div>
+        <div id="temple-room" class="temple-room" hidden>
+          <h3 id="temple-name" class="temple-name"></h3>
+          <p id="temple-words" class="temple-words"></p>
+          <div id="temple-cards" class="temple-cards"></div>
+          <form id="temple-form" class="temple-form" autocomplete="off">
+            <input id="temple-input" class="temple-input" maxlength="60" spellcheck="false" autocapitalize="off"
+                   aria-label="式" placeholder="式を入力">
+            <button id="temple-submit" class="button gold" type="submit">示す</button>
+          </form>
+          <p id="temple-status" class="temple-status"></p>
+          <div id="temple-boss" class="temple-boss" hidden>
+            <div id="temple-boss-name" class="temple-boss-name"></div>
+            <div id="temple-boss-record" class="temple-boss-record"></div>
+            <div id="temple-boss-primes" class="temple-boss-primes"></div>
+            <button id="temple-fight" class="button gold big" type="button">主に挑む</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- 一問一答の問題一覧 -->
     <section id="quiz-screen" class="screen" hidden>
       <div class="page-card">
@@ -200,6 +275,7 @@
         <p class="page-note">並んだカードをすべて使って10を作るパズルです。制限時間はなく、間違えても何度でもやり直せます。
           Enterで、まだ解いていない最初の問題が始まります。</p>
         <div id="quiz-list" class="quiz-list"></div>
+        <p id="key-dyas" class="pilgrim-key" hidden></p>
       </div>
     </section>
 
@@ -222,10 +298,17 @@
           <span id="achievement-count" class="page-count"></span>
           <button class="button mint back-button" type="button">戻る</button>
         </div>
+        <p id="key-trias" class="pilgrim-key" hidden></p>
         <div class="tabs">
           <div class="segmented" id="achievement-tab">
             <button type="button" data-value="normal">通常</button>
             <button type="button" data-value="hidden">隠し実績</button>
+          </div>
+          <div class="segmented" id="achievement-mode">
+            <button type="button" data-value="all">全モード</button>
+            <button type="button" data-value="make10">Make10</button>
+            <button type="button" data-value="speed">スピード</button>
+            <button type="button" data-value="pilgrimage">？？？</button>
           </div>
           <div class="segmented" id="achievement-sort">
             <button type="button" data-value="default">標準</button>
@@ -264,6 +347,8 @@
         <dl id="result-stats" class="result-stats"></dl>
         <div id="result-awards" class="result-awards"></div>
         <div id="result-highlight" class="result-highlight"></div>
+        <!-- 巡礼：主を倒して手に入れた鍵の文字（TETRACHTYS の n 番目） -->
+        <div id="result-letter" class="result-letter" hidden></div>
         <p id="result-bests" class="result-bests"></p>
         <div id="result-achievements" class="result-achievements"></div>
         <div id="result-trivia" class="result-trivia" hidden>
@@ -299,6 +384,9 @@
   <script src="js/achievements.js"></script>
   <script src="js/records.js"></script>
   <script src="js/content.js"></script>
+  <script src="js/boss_glyphs.js"></script>
+  <script src="js/boss.js"></script>
+  <script src="js/pilgrimage.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

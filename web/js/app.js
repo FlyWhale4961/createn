@@ -4,7 +4,10 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.7.1";
+  const WEB_VERSION = "ブラウザ試作版 0.8";
+  // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
+  const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
+  const DEV_BOSS = LOCAL && /boss/.test(location.hash);
 
   // localStorage can be missing or blocked; then the game still runs, it only forgets.
   const storage = (() => {
@@ -19,6 +22,7 @@
   })();
 
   let profile = C.loadProfile(storage);
+  C.ensurePilgrimage(profile); // 巡礼モード's progress (a profile from before gets its prime stacks from its past games)
   const config = C.loadConfig(storage);
   // Where the mp3 files are: next to the game files' folder when opened from this folder,
   // and audio/ on the published site (the publishing workflow rewrites the meta tag).
@@ -98,10 +102,22 @@
   // ---------- screens ----------
   function show(screen) {
     for (const id of ["title-screen", "play-screen", "result-screen", "achievements-screen", "records-screen",
-                      "manual-screen", "quiz-screen", "info-screen"]) {
+                      "manual-screen", "quiz-screen", "info-screen", "pilgrimage-screen"]) {
       $(id).hidden = id !== screen;
     }
     window.scrollTo(0, 0);
+    if (screen !== "result-screen") $("result-letter").hidden = true; // a boss's letter goes with its result
+    updateBackdrop();
+  }
+
+  // What floats behind, among the numbers: only while it is being played, the boss's letter (about half)
+  // in a boss fight, and the special operators (a part) in マスマティクス.
+  function updateBackdrop() {
+    if (!state.backdrop) return;
+    const playing = !$("play-screen").hidden && state.mode === "game" && state.game;
+    state.backdrop.alt = !playing ? null
+      : state.boss ? { symbols: [state.boss.def.lower], share: 0.5 }
+      : state.game.difficulty.key === "mathematics" ? { symbols: ["^", "!", "√", "log", "′"], share: 0.3 } : null;
   }
 
   // ---------- title ----------
@@ -154,6 +170,8 @@
       speedButton.append(note);
     }
     renderRecords();
+    renderKeys();
+    renderPilgrimageTile();
     const rows = tracker.rows();
     $("open-achievements").textContent = `実績（${rows.filter(([, when]) => when).length} / ${rows.length}）`;
     $("bgm-volume").value = audio.bgmVolume;
@@ -226,6 +244,7 @@
   // At the title: the command waits for a difficulty to be chosen (start_menu).
   function titleCommand(text) {
     if (!text.trim()) return;
+    if (pilgrimageKey(text)) return; // one of 巡礼's keys
     const commands = readCommands(text);
     if (!commands) {
       audio.effect("error.mp3");
@@ -290,6 +309,14 @@
     speedLine.className = "note";
     speedLine.textContent = profile.speed && profile.speed.plays
       ? `スピードモード　自己ベスト ${profile.speed.best || 0}P（${profile.speed.plays}回プレイ）` : "スピードモード　まだ記録がありません";
+    // 巡礼's fourth key shows here, by スピードモード.
+    const tetras = C.keyStates(profile).find((key) => key.word === "tetras");
+    const key = document.createElement("span");
+    key.id = "key-tetras";
+    key.className = "pilgrim-key";
+    key.hidden = !tetras.met || tetras.entered || profile.pilgrimage.open;
+    key.textContent = `— ${tetras.word} —`;
+    speedLine.append(key);
     box.append(plays, caption, table, speedLine);
   }
 
@@ -324,6 +351,7 @@
       );
       if (!ok) return;
       profile = imported;
+      C.ensurePilgrimage(profile);
       tracker.profile = profile;
       C.saveProfile(storage, profile);
       $("save-status").textContent = "セーブデータを読み込みました。";
@@ -875,11 +903,14 @@
       }
       rack.append(element);
     }
+    if (state.boss) sealCards();
     const fresh = game.stack.filter((card) => !state.lastIds.has(card.id));
     state.lastIds = new Set(game.stack.map((card) => card.id));
     const full = game.stack.length >= game.limit;
     const info = $("stack-info");
-    info.textContent = state.mode !== "game" ? `カード ${game.stack.length}枚`
+    info.textContent = state.boss ? `${game.stackName || ""}スタック ${game.stack.length}/${game.limit}`
+        + `${game.stack.length > game.limit ? "　上限を超えました！" : full ? "　満杯！ 次のドローでHPが減る" : ""}`
+      : state.mode !== "game" ? `カード ${game.stack.length}枚`
       : game.stack.length > game.limit ? `スタック ${game.stack.length}/${game.limit}　上限を超えました！`
       : full ? `スタック ${game.stack.length}/${game.limit}　満杯！ 次のドローでゲームオーバー`
       : `スタック ${game.stack.length}/${game.limit}`;
@@ -912,6 +943,7 @@
     const used = new Set(preview.used.map((card) => card.id));
     const hint = game.currentHint();
     const marks = state.scratch ? state.scratch.marks : new Set();
+    $("rack").classList.toggle("bagging", Boolean(state.scratch && state.scratch.bag)); // marked to go into the bag
     $("rack").querySelectorAll(".card[data-id]").forEach((element) => {
       const id = Number(element.dataset.id);
       element.classList.toggle("picked", state.picks.has(id));
@@ -951,19 +983,34 @@
     if (state.next) return; // a finished step or problem: the button moves on
     drawButton.textContent = typed || !canDraw ? "決定 ↵"
       : state.mode === "speed" ? (state.speed && state.speed.passArmed ? "もう一度でパス" : "パス（2回押す）") : "次をドロー";
-    drawButton.disabled = state.busy || (!typed && !canDraw);
+    // While choosing for スクラッチ (or 持ち込み袋) there is no drawing: a press meant to remove would draw.
+    drawButton.disabled = state.busy || Boolean(state.scratch) || (!typed && !canDraw);
+    drawButton.classList.toggle("held-off", Boolean(state.scratch));
     drawButton.classList.toggle("confirm-button", typed || !canDraw);
     drawButton.classList.toggle("danger-button", state.mode === "game" && !typed && game.stack.length >= game.limit);
   }
 
   // The paper on the right keeps only this draw's messages, as in the window version.
-  function log(text, tone = "") {
+  // hold: a message that happens by itself (打ち出の小槌, a boss's damage and attacks, ちなみに…) stays
+  // at least LOG_HOLD_MS after it appeared, even through draws, so drawing quickly does not wipe it unread.
+  const LOG_HOLD_MS = 5000;
+  function log(text, tone = "", { hold = false } = {}) {
     const line = document.createElement("p");
     line.textContent = text;
     if (tone) line.className = tone;
+    if (hold) line.dataset.until = String(performance.now() + LOG_HOLD_MS);
     const box = $("log");
     box.append(line);
     box.scrollTop = box.scrollHeight;
+  }
+
+  // A draw clears the paper, but held messages still in their time stay (faded: they are from before).
+  function clearLogForDraw() {
+    const now = performance.now();
+    for (const line of [...$("log").children]) {
+      if (Number(line.dataset.until || 0) > now) line.classList.add("held-over");
+      else line.remove();
+    }
   }
 
   // ---------- points, time and combo ----------
@@ -1037,10 +1084,15 @@
       badges.push({ kind: "amplifier", last: false, steps: 5, lit: Math.min(double, 5), big: false,
                     words: { full: ["ポイント×2", `あと${double}回`], compact: ["2倍", `あと${double}回`], tiny: ["2倍", ""] } });
     }
+    const power = state.boss ? state.boss.power : 0;
+    if (power > 0) { // 力の札: how many more blows are doubled, as the amplifier shows it
+      badges.push({ kind: "amplifier", last: false, steps: Math.max(3, Math.min(power, 6)), lit: Math.min(power, 6), big: false,
+                    words: { full: ["ダメージ×2", `あと${power}回`], compact: ["攻撃2倍", `あと${power}回`], tiny: ["攻撃2倍", ""] } });
+    }
     if (!badges.length) return;
     for (const plan of BADGE_PLANS) {
       box.textContent = "";
-      badges.forEach((badge, index) => box.append(badgePill(badge, plan[index])));
+      badges.forEach((badge, index) => box.append(badgePill(badge, plan[Math.min(index, plan.length - 1)])));
       if (badgesWidth(box) <= box.clientWidth + 1) return;
     }
     box.textContent = "";
@@ -1111,7 +1163,7 @@
     const line = $("stage-formula");
     const span = document.createElement("span");
     span.textContent = text;
-    if (text === "=10") span.className = "equal";
+    if (/^=\d+$/.test(text)) span.className = "equal";
     line.append(span);
     // Long formulas shrink to fit (stage_add_char): 2pt steps down to 18pt.
     let size = parseFloat(getComputedStyle(line).fontSize);
@@ -1161,7 +1213,7 @@
       audio.effect("10kansei_open.mp3");
     }
     await sleep(400);
-    const equal = stageAddChar("=10");
+    const equal = stageAddChar(`=${state.game ? state.game.target : 10}`);
     await audio.effect("10kansei_equal.mp3");
     audio.effect("10kansei_last.mp3");
     let shown = pointsBefore + multiplier;
@@ -1205,7 +1257,8 @@
 
   // ---------- the game ----------
   // commands: the hidden commands of this game (["time", "operator", "number"], in that order).
-  async function startGame(difficultyKey, commands = []) {
+  // boss: a boss fight (ボス戦), played on the rules of Hard; see the ボス戦 section.
+  async function startGame(difficultyKey, commands = [], { boss = null } = {}) {
     if (!persistenceAsked) {
       persistenceAsked = true;
       C.requestPersistence(navigator); // ask once, from this click
@@ -1235,19 +1288,29 @@
     state.freePlay = false;
     state.ending = false;
     proofOptions = null;
+    state.boss = boss ? new C.BossFight(boss, game) : null;
+    // A boss's items from 打ち出の小槌 act through the page too (its effects and achievements).
+    if (boss) game.applyExtraReward = (entry) => applyBossItem(entry);
     setMode("game");
+    // The usual achievements count in a boss fight too (it does not change the last difficulty played).
+    const lastDifficulty = profile.last_difficulty;
     tracker.gameStarted(game);
+    if (boss) profile.last_difficulty = lastDifficulty;
     game.listener = (event, data) => tracker.handle(game, event, data);
     game.showShopLock = config.show_shop_lock === true;
     showShopPanel(false);
     renderItems();
     renderShopLock();
-    profile.last_difficulty = difficultyKey;
-    C.saveProfile(storage, profile);
+    if (!boss) {
+      profile.last_difficulty = difficultyKey;
+      C.saveProfile(storage, profile);
+    }
     hideStage();
     setFormula("");
     show("play-screen");
     setPoints(0);
+    renderBoss();
+    if (boss) return bossEntrance(game); // its music, the first draw and the clock come with its entrance
     if (game.difficulty.intro) audio.musicWithIntro(game.difficulty.intro, game.difficulty.music);
     else audio.music(game.difficulty.music);
     // operator and number together clear the game at once: the clear screen comes before the first draw.
@@ -1266,7 +1329,7 @@
     if (!game || game.gameOver || state.busy || state.scene !== "play") return;
     if (state.mode === "speed") return speedPass();
     if (state.mode !== "game") return practiceDraw();
-    endScratch();
+    if (state.scratch) return; // choosing what to remove: finish or cancel that first
     closeWildMenu();
     // With the stack full this draw goes over the limit and gets its own last-chance shop below:
     // no shop before it as well, so two never come one after the other.
@@ -1283,9 +1346,10 @@
     audio.effect(isWild(card.symbol) ? "draw_w.mp3" : "draw.mp3");
     hideStage();
     state.errorHint = "";
-    $("log").textContent = "";
+    clearLogForDraw();
     $("draw-info").textContent = `ドロー ${game.score}：${cardLabel(card.symbol)}`;
     afterChange($("draw-button"));
+    if (state.boss && bossAfterDraw()) return; // after the log is cleared, so its messages stay; true: beaten
     addTime(game.difficulty.drawBonus);
     if (game.stackOver) {
       // Over the limit: the shop may still open once, a last chance for セーフティーネット.
@@ -1356,13 +1420,14 @@
     if (!game) return;
     if (game.safetyNetFired) {
       game.safetyNetFired = false;
-      log("セーフティーネットが発動！ スタックをすべて消去しました。", "good");
+      log("セーフティーネットが発動！ スタックをすべて消去しました。", "good", { hold: true });
       state.kick = 1.6; // the backdrop surges, like a narrow escape
     }
     state.clock.cap = game.mainTimeCap;
     if (game.timeFrozen) state.clock.pause(performance.now()); // 近未来の懐中時計 holds the time
-    for (const notice of game.takeNotices()) log(notice, "item-line"); // 打ち出の小槌 made an item
+    for (const notice of game.takeNotices()) log(notice, "item-line", { hold: true }); // 打ち出の小槌 made an item
     for (const sound of game.takeNoticeSounds()) audio.effect(sound);
+    renderBoss();
     const fresh = renderStack();
     if (source) flyIn(fresh.slice(-2), source); // one or two new cards fly; a whole new stack just appears
     setPoints(game.points, { pulse: game.points > state.shownPoints });
@@ -1424,13 +1489,16 @@
     }
     setFormula("");
     state.recall = null; // the formula worked; its cards are gone
+    gatherPrimes(game);
     setBusy(true);
     $("hint").textContent = "";
     state.clock.pause(performance.now());
     const positions = result.used.map((card) => before.indexOf(card));
-    log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${result.earned}P）`, "good");
-    await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
+    log(`${result.target}を作りました: ${result.source.replace(/r/g, "√")} = ${result.target}（+${result.earned}P）`, "good");
+    if (state.boss) await bossStrike(result.source, positions, game.lastAwards, pointsBefore, result.multiplier, result.target);
+    else await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
+    if (state.boss && bossAfterMake(result)) return; // beaten
     resumeClock();
     addTime(C.MAKE_TIME_BONUS, { pulse: true });
     setBusy(false);
@@ -1458,23 +1526,30 @@
       const held = game.inventory[i];
       const button = document.createElement("button");
       button.type = "button";
-      const passive = Boolean(held) && C.PASSIVE_ITEM_KEYS.has(held.key);
-      button.className = `button item-slot${held ? "" : " empty"}${passive ? " passive" : ""}${exchanging ? " exchange" : ""}`
+      const bag = Boolean(held) && held.key === "boss_bag"; // passive, but pressed to put cards in or take them out
+      const bossHeld = Boolean(held) && Boolean(held.boss);
+      const passive = Boolean(held) && (bag || held.key === "boss_heal" || C.PASSIVE_ITEM_KEYS.has(held.key));
+      button.className = `button item-slot${held ? "" : " empty"}${passive && !bossHeld ? " passive" : ""}${bossHeld ? " boss-item" : ""}`
+        + `${bag ? " bag-slot" : ""}${exchanging ? " exchange" : ""}`
         + `${state.scratch && state.scratch.position === i + 1 ? " scratching" : ""}`;
+      const label = document.createElement("span"); // the bag puts its name and its cards side by side
+      label.className = "item-label";
       const name = document.createElement("span");
       name.className = "item-name";
       name.textContent = `a${i + 1}: ${held ? game.itemLabel(i) : "空"}${passive ? "　◆常時" : ""}`;
-      button.append(name);
+      label.append(name);
+      button.append(label);
       if (held) {
         const description = document.createElement("span");
         description.className = "item-desc";
-        description.textContent = held.description;
-        button.append(description);
+        description.textContent = bag ? "押してから、入れるカード・出すカードを選ぶ" : held.key === "boss_heal" ? mendText() : held.description;
+        label.append(description);
+        if (bag) bagContents(button, game.inventory.slice(0, i).filter((each) => each.key === "boss_bag").length);
         button.title = `${held.name}\n${held.description}`;
       }
       // Passive items cannot be used, but they can still be given up in the shop.
       const usable = Boolean(held) && (exchanging
-        || (state.scene === "play" && !state.busy && !passive && !game.gameOver));
+        || (state.scene === "play" && !state.busy && (bag || !passive) && !game.gameOver));
       button.disabled = !usable;
       button.addEventListener("click", () => (exchanging ? chooseExchange(i + 1) : pressItem(i + 1, button)));
       box.append(button);
@@ -1487,8 +1562,9 @@
     if (!game || state.busy || state.scene !== "play") return;
     const held = game.inventory[position - 1];
     if (!held) return;
+    if (held.key === "boss_bag") return state.scratch && state.scratch.bag ? finishScratch() : startBag(position);
     if (held.key === "scratch") {
-      if (state.scratch) return finishScratch(); // second press: remove what was chosen
+      if (state.scratch && !state.scratch.bag) return finishScratch(); // second press: remove what was chosen
       if (state.picks.size) {
         if (state.picks.size > 3) {
           audio.effect("error.mp3");
@@ -1508,13 +1584,18 @@
     if (!game || state.busy || state.scene !== "play" || game.gameOver) return;
     closeWildMenu();
     const held = game.inventory[position - 1];
+    if (held && held.key === "boss_bag") return startBag(position);
+    if (held && held.key === "boss_power") return usePower(position, source);
     const options = {};
     if (held && held.key === "cheat_sheet") {
       // The search runs a little at a time so the page keeps moving; the clock waits for it.
       setBusy(true);
       state.clock.pause(performance.now());
-      $("hint").textContent = "カンニングペーパー：10を作れるカードを探しています…";
-      options.cheatExpression = await C.findTenExpressionAsync(game.stack, { timeLimit: 5 });
+      $("hint").textContent = `カンニングペーパー：${targetsText(game)}を作れるカードを探しています…`;
+      // In a boss fight: its number, with only the cards that may be used now.
+      // None found is null: undefined would let the game search again, with every card.
+      const usable = game.usableStack();
+      options.cheatExpression = (await findAnyTarget(usable, [game.target, ...game.weakSpots], 5)).answer ?? null;
       resumeClock();
       setBusy(false);
       if (state.game !== game || game.gameOver) return;
@@ -1545,7 +1626,7 @@
       if (drawn) audio.effect(isWild(drawn.symbol) ? "draw_w.mp3" : "draw.mp3"); // none: a safety net took it
     }
     if (held && held.key === "cheat_sheet" && game.currentHint().size) {
-      result = "光っているカードで10が作れます。"; // the cards themselves show which ones
+      result = `光っているカードで${String(C.evaluate(options.cheatExpression))}が作れます。`; // the cards themselves show which ones
     }
     hideStage();
     for (const [index, line] of forScreen(result).split("\n").filter(Boolean).entries()) {
@@ -1581,12 +1662,17 @@
   function toggleScratchMark(id) {
     const marks = state.scratch.marks;
     if (marks.has(id)) marks.delete(id);
-    else if (marks.size < scratchLimit()) marks.add(id);
+    else if (state.scratch.bag ? bagFree() > 0 : marks.size < scratchLimit()) marks.add(id);
+    else if (state.scratch.bag) {
+      audio.effect("error.mp3");
+      log(`持ち込み袋に入るのは${bagRoom()}枚までです。出すカードも選ぶと、その分入れられます。`, "bad");
+    }
     refreshScratch();
   }
 
   function refreshScratch() {
     if (!state.scratch) return;
+    if (state.scratch.bag) return refreshBag();
     const count = state.scratch.marks.size;
     $("mode-text").textContent = `スクラッチ：消すカードをクリック（${count}/${scratchLimit()}枚）。`
       + "もう一度スクラッチを押すか「選んだカードを消す」で確定、Escでやめる";
@@ -1596,6 +1682,7 @@
 
   function finishScratch() {
     const scratch = state.scratch;
+    if (scratch && scratch.bag) return finishBag();
     if (!scratch || !scratch.marks.size) return; // nothing chosen yet: keep choosing
     const targets = state.game.stack.map((card, index) => (scratch.marks.has(card.id) ? index + 1 : 0)).filter(Boolean);
     endScratch();
@@ -1607,6 +1694,7 @@
     if (!state.scratch) return;
     state.scratch = null;
     $("mode-bar").hidden = true;
+    $("mode-confirm").textContent = "選んだカードを消す";
     renderItems();
     updatePreview();
   }
@@ -1638,7 +1726,7 @@
       endScratch();
       closeWildMenu();
       audio.effect("shop_enter.mp3");
-      const offers = game.shopOffers();
+      const offers = state.boss ? bossOffers(game) : game.shopOffers();
       tracker.shopOpened(game, offers);
       state.clock.pause(performance.now()); // the main clock waits while shopping
       state.shop = { offers, phase: "buy", item: null, resolve, readyAt: performance.now() + SHOP_GUARD,
@@ -1685,12 +1773,12 @@
     box.textContent = "";
     box.classList.toggle("many", shop.offers.length > 6);
     shop.offers.forEach((entry, index) => {
-      const price = game.priceOf(entry);
-      const listed = game.listPrice(entry);
+      const price = entry.boss && !entry.held ? entry.price : game.priceOf(entry);
+      const listed = entry.boss && !entry.held ? entry.price : game.listPrice(entry);
       const affordable = price <= game.points;
       const button = document.createElement("button");
       button.type = "button";
-      button.className = "button offer";
+      button.className = `button offer${entry.boss ? " boss-offer" : ""}`;
       const span = (className, text) => {
         const element = document.createElement("span");
         element.className = className;
@@ -1730,6 +1818,7 @@
     if (!game || !shop || performance.now() < shop.readyAt) return;
     if (shop.phase === "buy") shop.item = shop.offers[index];
     if (!shop.item) return;
+    if (shop.item.boss && !shop.item.held) return buyBossItem(shop.item);
     let result;
     try {
       result = game.buy(shop.item, replace);
@@ -1876,6 +1965,7 @@
     $("stage").style.backgroundColor = paper;
     if (state.particles.active) state.particles.step(dt, paper);
     if (state.resultParticles && state.resultParticles.active) state.resultParticles.step(dt, COLORS.PAPER);
+    if (state.bossParticles && state.bossParticles.active) state.bossParticles.step(dt, COLORS.PAPER);
     requestAnimationFrame(tick);
   }
 
@@ -1892,6 +1982,7 @@
   async function endGame(reason, { toTitle = false, restart = false } = {}) {
     const game = state.game;
     if (!game || state.ending) return;
+    if (state.boss) return bossGameOver(reason, { restart });
     state.ending = true;
     const shownReason = reason;
     if (game.clearResult) reason = "clear";
@@ -2080,18 +2171,20 @@
     clearFanfare();
   }
 
-  // A Congratulation!! stamp lands on the result with the jingle, and fireworks go off.
-  async function clearFanfare() {
+  // A Congratulation!! stamp lands on the result with the jingle, and fireworks go off. A boss beaten
+  // gets the same with Victory!! (alive: whether that result is still the one shown).
+  async function clearFanfare(text = "Congratulation!!", alive = () => Boolean(state.clearChoice)) {
     const run = (state.fanfareRun = (state.fanfareRun || 0) + 1);
     const stamp = $("result-stamp");
     const card = $("result-card");
     stamp.classList.remove("on");
+    stamp.textContent = text;
     state.resultParticles.clear();
     await sleep(350);
-    if (state.fanfareRun !== run || !state.clearChoice) return;
+    if (state.fanfareRun !== run || !alive()) return;
     stamp.classList.add("on");
     await sleep(260); // the stamp hits the paper
-    if (state.fanfareRun !== run || !state.clearChoice) return;
+    if (state.fanfareRun !== run || !alive()) return;
     card.classList.add("shake", "flash");
     setTimeout(() => card.classList.remove("shake", "flash"), 700);
     state.kick = 1.6;
@@ -2100,7 +2193,7 @@
     const area = card.getBoundingClientRect();
     for (const [x, y] of [[0.15, 0.25], [0.85, 0.2], [0.5, 0.1], [0.25, 0.6], [0.75, 0.55]]) {
       await sleep(240);
-      if (state.fanfareRun !== run || !state.clearChoice) return;
+      if (state.fanfareRun !== run || !alive()) return;
       resultBurst(area.left + area.width * x, area.top + area.height * y, 28, 1.05);
     }
   }
@@ -2118,6 +2211,11 @@
     const practice = mode === "tutorial" || mode === "quiz";
     document.body.classList.toggle("practice", practice);
     document.body.classList.toggle("speed-mode", mode === "speed");
+    document.body.classList.toggle("boss-fight", Boolean(state.boss) && mode === "game");
+    if (!state.boss) for (const digit of "0123456789") keyButtons[digit]?.classList.remove("sealed");
+    $("boss-stage").hidden = !(state.boss && mode === "game");
+    $("boss-bottom").hidden = !(state.boss && mode === "game");
+    updateBackdrop();
     $("mode-label").hidden = !practice && mode !== "speed";
     document.querySelector(".points-line").hidden = practice;
     $("combo").hidden = mode !== "game";
@@ -2166,6 +2264,1426 @@
       state.hurryAt = second;
       audio.effect(HURRY_SOUND);
     }
+  }
+
+  // ---------- ボス戦（巡礼モード。ブラウザ版だけ） ----------
+  // The rules are in boss.js (C.BossFight: the ground every boss shares, and the boss's own kind); this
+  // part draws the fight and plays its effects. state.boss is the BossFight; its kind (Β: parity) has
+  // a view here too (VIEWS) for what only that boss shows.
+  const RULES = C.BOSS_RULES;
+  const SWORD = `<svg class="sword" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .8 14.3 3.8V15H9.7V3.8Z"/>`
+    + `<rect x="5.8" y="15" width="12.4" height="2.1" rx="1"/><rect x="11" y="17" width="2" height="4.4"/><circle cx="12" cy="22.4" r="1.4"/></svg>`;
+  const RING = 2 * Math.PI * 90; // the length of the boss's ring of life (r = 90)
+  const HEART = "M12 21C6 16.6 1.5 12.6 1.5 7.6 1.5 4.3 4 2 7 2c2.1 0 3.9 1.1 5 2.8C13.1 3.1 14.9 2 17 2c3 0 5.5 2.3 5.5 5.6 0 5-4.5 9-10.5 13.4Z";
+
+  // What the boss's kind says may not be used now (Β: the other mode's digits), card by card.
+  const sealed = (symbol) => Boolean(state.boss && state.boss.kind.sealed && state.boss.kind.sealed(symbol));
+  const sealedCard = (card) => Boolean(state.boss && state.boss.kind.sealedCard && state.boss.kind.sealedCard(card));
+
+  function startBoss(key = "2") {
+    state.bossHpShown = null;
+    return startGame("hard", [], { boss: C.BOSSES[key] });
+  }
+
+  function sealCards() {
+    if (!state.boss.kind.sealedCard) return;
+    for (const element of $("rack").children) {
+      const card = state.game.stack.find((each) => String(each.id) === element.dataset.id);
+      element.classList.toggle("sealed", Boolean(card && sealedCard(card)));
+      element.classList.toggle("carried", Boolean(card && card.carried && sealed(card.symbol))); // 持ち込み
+    }
+  }
+
+  function renderBoss() {
+    const boss = state.boss;
+    if (!boss) return;
+    const def = boss.def;
+    const emblem = $("boss-emblem");
+    if (emblem.dataset.key !== def.key) {
+      emblem.innerHTML = C.BOSS_GLYPHS[def.key].upper;
+      emblem.dataset.key = def.key;
+    }
+    const left = Math.max(0, boss.hp) / def.hp;
+    const ring = $("boss-ring");
+    ring.style.strokeDasharray = `${RING}`;
+    ring.style.strokeDashoffset = `${-RING * (1 - left)}`; // what is lost opens clockwise from the top
+    ring.classList.toggle("half", left < 0.5 && left >= RULES.FRENZY_AT);
+    ring.classList.toggle("low", left < RULES.FRENZY_AT);
+    $("boss-name").textContent = `${def.title} ${def.upper}（${def.name}）`;
+    $("boss-target").textContent = `${def.target}を作れ！`;
+    renderBossHp(boss, left);
+    renderAttackGauge(boss);
+    const buffs = [boss.guards ? `プロテクト ×${boss.guards}` : ""].filter(Boolean); // 力の札 shows as a badge by the points
+    $("boss-buffs").textContent = buffs.join("　");
+    // The player's HP: hearts in a frame below the board (as the ポイント増幅器 is); lost ones dotted.
+    const life = $("boss-life");
+    life.classList.toggle("last", boss.lives <= 1);
+    // The heart 癒しのアミュレット is mending fills up from the bottom.
+    const hearts = Array.from({ length: boss.maxLives }, (_, step) => {
+      const mending = step === boss.lives && boss.mend > 0
+        ? `<clipPath id="mend-clip"><rect x="0" y="${22 * (1 - boss.mend)}" width="24" height="22"/></clipPath>`
+          + `<path class="mend" clip-path="url(#mend-clip)" d="${HEART}"/>` : "";
+      return `<svg viewBox="0 0 24 22" class="${step < boss.lives ? "heart" : "heart lost"}">`
+        + `${mending}<path d="${HEART}"/></svg>`;
+    }).join("");
+    life.innerHTML = `<span class="badge-head">HP</span><span class="hearts">${hearts}</span>`
+      + `<span class="badge-note">${Math.max(0, boss.lives)} / ${boss.maxLives}</span>`;
+    renderReserve();
+    // The keypad too, unless a wild number (or a carried digit) is there to be that digit.
+    const stack = state.game ? state.game.stack : [];
+    const wild = stack.some((card) => card.symbol === C.WILD_NUMBER);
+    for (const digit of "0123456789") {
+      const carried = stack.some((card) => card.carried && card.symbol === digit);
+      keyButtons[digit]?.classList.toggle("sealed", !wild && !carried && sealed(digit));
+    }
+  }
+
+  // A blow's number by the emblem, and the ring and the tag counting down.
+  function showDamage(amount, source) {
+    const ring = $("boss-emblem").getBoundingClientRect();
+    C.floatLabel(`−${amount}`, ring.right + 8, ring.top + ring.height / 3, source === "make" ? COLORS.GOLD : COLORS.MINT);
+    renderBoss();
+  }
+
+  // The boss comes: bossattack_charge while it rises out of the dark, then bossattack_impact as it lands
+  // in the middle of the paper, with a burst and the number to make written large over the cards.
+  // Then its music, the clock and the first draw.
+  async function bossEntrance(game) {
+    const boss = state.boss;
+    const def = boss.def;
+    setBusy(true);
+    state.clock.pause(performance.now());
+    afterChange(); // the empty stacks show from the start, so nothing moves when the first card comes
+    const stage = $("boss-stage");
+    stage.classList.remove("landed", "frenzy");
+    resetDefeat();
+    stage.classList.add("rising");
+    $("boss-particles").hidden = false;
+    log(`${def.title} ${def.upper}（${def.name}）が現れた……`, "heading");
+    await Promise.all([audio.effect("bossattack_charge.mp3"), sleep(1100)]);
+    if (state.boss !== boss) return;
+    audio.effect("bossattack_impact.mp3");
+    stage.classList.remove("rising");
+    stage.classList.add("landed");
+    state.kick = 1.8;
+    const emblem = $("boss-emblem").getBoundingClientRect();
+    const canvas = $("boss-particles").getBoundingClientRect();
+    state.bossParticles.burst(emblem.left + emblem.width / 2 - canvas.left, emblem.top + emblem.height / 2 - canvas.top, 60, 1.4);
+    const callout = $("boss-callout");
+    $("boss-callout-target").textContent = `${def.target}を作れ！`;
+    $("boss-callout-text").textContent = `計算結果が ${def.target} になる式が、${def.upper} への攻撃になる`;
+    callout.hidden = false;
+    callout.classList.remove("on");
+    void callout.offsetWidth;
+    callout.classList.add("on");
+    audio.musicWithIntro(def.intro, def.music);
+    await sleep(2200);
+    if (state.boss !== boss) return;
+    callout.hidden = true;
+    boss.entering = false;
+    setBusy(false);
+    resumeClock();
+    drawCard();
+    log(`${def.title} ${def.upper}（${def.name}）との戦い！`);
+    log(def.lore, "note-line");
+    $("formula").focus();
+  }
+
+  // After the player's draw: 癒しのアミュレット, its blow, and the boss's attack when its count runs out.
+  // True when the boss is beaten (the fight is over).
+  function bossAfterDraw() {
+    const boss = state.boss;
+    const step = boss.afterDraw();
+    if (step.mended) showMended(boss);
+    else if (state.game.inventory.some((held) => held.key === "boss_heal")) renderItems(); // the slot shows how far
+    showDamage(step.amount, "draw");
+    if (step.frenzy) frenzyShow(boss);
+    if (step.beaten) {
+      bossDefeated();
+      return true;
+    }
+    if (step.attack) bossAttack(); // not waited for: it locks the board itself until the new stack is in
+    renderBoss();
+    return false;
+  }
+
+  // 発狂: under a quarter of its strength (the rules: BossFight.damage and nextAttack).
+  async function frenzyShow(boss) {
+    audio.effect("bossattack_impact.mp3");
+    state.kick = 1.8;
+    const stage = $("boss-stage");
+    stage.classList.add("frenzy");
+    const emblem = $("boss-emblem").getBoundingClientRect();
+    const canvas = $("boss-particles").getBoundingClientRect();
+    state.bossParticles.burst(emblem.left + emblem.width / 2 - canvas.left, emblem.top + emblem.height / 2 - canvas.top, 40, 1.2);
+    const view = VIEWS[boss.kind.name];
+    const callout = $("boss-callout");
+    $("boss-callout-target").textContent = `${boss.def.upper} が怒り狂った！`;
+    $("boss-callout-text").textContent = view.frenzyText;
+    callout.hidden = false;
+    callout.classList.remove("on");
+    void callout.offsetWidth;
+    callout.classList.add("on", "frenzy");
+    log(`${boss.def.upper} が怒り狂った！ ${view.frenzyLog}`, "bad", { hold: true });
+    renderBoss();
+    await sleep(2600);
+    if (state.boss !== boss) return;
+    callout.hidden = true;
+    callout.classList.remove("frenzy");
+  }
+
+  // The numbers that count now, for the player to read: 「20」, or 「20・30・70」.
+  const targetsText = (game) => [game.target, ...game.weakSpots].join("・");
+
+  // A formula for any of the numbers (the main one first), within seconds in all: { answer, target } or {}.
+  async function findAnyTarget(cards, targets, seconds) {
+    const each = seconds / targets.length;
+    for (const target of targets) {
+      const answer = await C.findTenExpressionAsync(cards, { timeLimit: Math.max(0.5, each), target });
+      if (answer) return { answer, target };
+    }
+    return {};
+  }
+
+  // 癒しのアミュレット filled a heart (BossFight.mendStep).
+  function showMended(boss) {
+    renderItems();
+    const box = $("boss-life").getBoundingClientRect();
+    C.floatLabel("+1", box.left + box.width / 2, box.top - 4, "#d33a2f");
+    log(`癒しのアミュレットでHPが1回復しました（${boss.lives}/${boss.maxLives}）。`, "good", { hold: true }); // after the draw cleared the log
+  }
+
+  // The attack: bossattack_charge warns (the cards blink like a bulb, faster and faster), then
+  // bossattack_impact lands with the familiar's mark and the change of mode: the other stack comes in.
+  // From the charge until the incoming stack has landed nothing can be pressed, and the clock waits.
+  const BOSS_CHARGE_MS = 550; // at least this long, even with the sound off
+  async function bossAttack() {
+    const boss = state.boss;
+    if (!boss || boss.charging) return;
+    boss.charging = true;
+    setBusy(true);
+    state.clock.pause(performance.now());
+    renderBoss();
+    let charged = false;
+    Promise.all([audio.effect("bossattack_charge.mp3"), sleep(BOSS_CHARGE_MS)]).then(() => { charged = true; });
+    const rack = $("rack");
+    // Never faster than every 50 ms; with less motion asked for (the system setting), a steady glow instead.
+    const steady = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    for (let gap = 140; !charged; gap = Math.max(50, gap * 0.72)) {
+      if (steady) rack.classList.add("charge-lit");
+      else rack.classList.toggle("charge-lit");
+      await sleep(gap);
+    }
+    rack.classList.remove("charge-lit");
+    boss.charging = false;
+    if (state.boss !== boss || boss.done || !state.game || state.ending) return; // the fight ended meanwhile
+    audio.effect("bossattack_impact.mp3");
+    const view = VIEWS[boss.kind.name];
+    const outcome = boss.attack();
+    if (outcome.guarded) log(`プロテクトプロンプトが ${boss.def.upper} の攻撃を防ぎました。`, "good", { hold: true });
+    else {
+      view.attacked(boss, outcome);
+      bossFlash();
+    }
+    updatePreview();
+    renderBoss();
+    if (FX.cardMotion) await sleep(340); // the cards fly in from the reserve
+    if (state.boss !== boss || boss.done || !state.game || state.ending) return;
+    if (boss.frenzy && !outcome.guarded && view.frenzyBlow) {
+      await sleep(500); // a beat later, so it is felt as a blow
+      if (state.boss !== boss || boss.done || !state.game || state.ending) return;
+      view.frenzyBlow(boss);
+      updatePreview();
+      renderBoss();
+      if (FX.cardMotion) await sleep(340);
+      if (state.boss !== boss || boss.done || !state.game || state.ending) return;
+    }
+    setBusy(false);
+    resumeClock();
+    $("formula").focus();
+    if (state.game.stackOver) endGame("stack"); // a thrown card was one too many
+  }
+
+  // ---------- Β's own view (parity): the mode, the two stacks, the bag ----------
+  const VIEWS = {
+    parity: {
+      frenzyText: "いつスタックが切り替わるか分からない。切り替わるたびに、使えない数字が送り込まれる",
+      frenzyLog: "切り替えの時期が読めなくなり、切り替わるたびに使えない数字を送り込んでくる。",
+      // The present stack shrinks away into the reserve (below the board, left); the waiting one comes
+      // out of it into the rack. (The DOM still shows the old stack when this is called.)
+      attacked(boss, outcome) {
+        const reserve = $("boss-reserve").getBoundingClientRect();
+        const to = { x: reserve.left + 24, y: reserve.top + reserve.height / 2 };
+        if (FX.cardMotion) for (const element of $("rack").querySelectorAll(".card:not(.empty)")) retreat(element, to);
+        state.picks.clear();
+        state.lastIds = new Set(); // every card of the incoming stack arrives
+        const fresh = renderStack();
+        renderReserve();
+        if (FX.cardMotion) flyIn(fresh, $("boss-reserve"));
+        const now = outcome.mode;
+        log(`${boss.def.upper} の攻撃：${now.name}モードになりました。${now.name}のスタックで戦います（使える数字は ${now.digits}）。`, "bad", { hold: true });
+      },
+      // 発狂: a beat after the switch, the familiar throws in a digit the new mode cannot use.
+      frenzyBlow(boss) {
+        const junk = boss.kind.throwDigit();
+        audio.effect("bossattack_impact.mp3");
+        bossFlash();
+        state.kick = 1.4;
+        renderStack();
+        renderReserve();
+        if (FX.cardMotion) flyIn([junk], $("boss-flash"));
+        log(`${boss.def.upper} が使えない数字 ${junk.symbol} を送り込んできた！`, "bad", { hold: true });
+      },
+      // The gauge's chip: the present mode and its digits.
+      chip(boss, chip) {
+        const now = boss.kind.now();
+        chip.className = `mode-chip ${boss.kind.parity}`;
+        chip.innerHTML = `${now.name}<small>${now.digits}</small>`;
+      },
+      caption(boss, hidden) {
+        const next = boss.kind.next();
+        return hidden ? `いつ${next.name}モードになるか分からない！ 切り替わると使えない数字が1枚入る`
+          : `あと ${boss.untilAttack} ドローで${next.name}モードへ`;
+      },
+    },
+  };
+
+  function retreat(element, to) {
+    const box = element.getBoundingClientRect();
+    const ghost = element.cloneNode(true);
+    ghost.classList.remove("picked", "matched", "arriving", "sealed");
+    const cardFont = getComputedStyle(element).getPropertyValue("--card-font");
+    if (cardFont) ghost.style.setProperty("--card-font", cardFont);
+    Object.assign(ghost.style, { position: "fixed", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`,
+                                 height: `${box.height}px`, margin: "0", zIndex: "50", pointerEvents: "none" });
+    document.body.append(ghost);
+    const dx = to.x - (box.left + box.width / 2);
+    const dy = to.y - (box.top + box.height / 2);
+    ghost.animate([{ transform: "none", opacity: 1 }, { transform: `translate(${dx}px, ${dy}px) scale(0.12)`, opacity: 0.5 }],
+                  { duration: 380, easing: "cubic-bezier(0.5, 0, 0.75, 0)", fill: "forwards" })
+      .finished.catch(() => {}).then(() => ghost.remove());
+  }
+
+  // The boss's strength left, on a tag at the foot of its ring, in the ring's colour. A blow counts it down.
+  function renderBossHp(boss, left) {
+    const box = $("boss-hp");
+    const now = Math.max(0, boss.hp);
+    box.classList.toggle("half", left < 0.5 && left >= RULES.FRENZY_AT);
+    box.classList.toggle("low", left < RULES.FRENZY_AT);
+    box.querySelector(".hp-max").textContent = `/ ${boss.def.hp}`;
+    const number = box.querySelector(".hp-now");
+    const from = state.bossHpShown;
+    state.bossHpShown = now;
+    if (from === undefined || from === null || from <= now || !FX.cardMotion) {
+      number.textContent = now;
+      return;
+    }
+    const started = performance.now();
+    const run = (state.bossHpRun = (state.bossHpRun || 0) + 1);
+    const step = (time) => {
+      if (state.bossHpRun !== run) return;
+      const t = Math.min(1, (time - started) / 450);
+      number.textContent = Math.round(from + (now - from) * (1 - (1 - t) ** 3));
+      if (t < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    box.classList.remove("struck");
+    void box.offsetWidth;
+    box.classList.add("struck");
+  }
+
+  // The attack to come, as a gauge: one cell per draw, filling towards the familiar's mark at its end;
+  // the cells redden as it nears, and the whole gauge throbs while the attack charges.
+  function renderAttackGauge(boss) {
+    const view = VIEWS[boss.kind.name];
+    const box = $("boss-attack");
+    const every = boss.every;
+    const hidden = Boolean(boss.frenzy); // in the frenzy the gauge gives nothing away
+    const filled = boss.charging ? every : hidden ? 0 : every - boss.untilAttack;
+    box.classList.toggle("charging", boss.charging);
+    box.classList.toggle("unknown", hidden && !boss.charging);
+    box.classList.toggle("near", !hidden && !boss.charging && boss.untilAttack <= 2);
+    if (!box.firstChild) {
+      box.innerHTML = `<div class="attack-row"><span class="mode-chip"></span><span class="attack-cells"></span>`
+        + `<span class="attack-mark"></span></div><div class="attack-caption"></div>`;
+      box.querySelector(".attack-mark").innerHTML = C.BOSS_GLYPHS[boss.def.key].lower;
+    }
+    view.chip(boss, box.querySelector(".mode-chip"));
+    const cells = box.querySelector(".attack-cells");
+    if (cells.children.length !== every) cells.innerHTML = "<i></i>".repeat(every);
+    [...cells.children].forEach((cell, index) => {
+      cell.className = index < filled ? (index >= every - 2 ? "on hot" : "on") : "";
+    });
+    box.querySelector(".attack-caption").textContent = boss.charging ? `${boss.def.upper} の攻撃が来る！` : view.caption(boss, hidden);
+  }
+
+  function mendText() {
+    const boss = state.boss;
+    if (!boss) return "";
+    if (boss.lives >= boss.maxLives) return "ドローのたびにHPが少しずつ回復する（今はHPが満タン）";
+    return `ドローのたびにHPが少しずつ回復する（次のハートまで ${Math.round(boss.mend * 100)}%）`;
+  }
+
+  // 持ち込み袋, chosen as スクラッチ is: press it, then click the stack's cards to put in and the cards in the
+  // bag (shown in its slot) to take out, then press it again. Up to 2 cards a bag. A card that comes out of
+  // the bag is 持ち込み (carried): it may be used in either mode, so a digit can be taken to the other stack.
+  const bagRoom = () => state.boss.kind.bagRoom();
+  const bagFree = () => {
+    const scratch = state.scratch;
+    return bagRoom() - state.boss.kind.bag.length + scratch.outs.size - scratch.marks.size;
+  };
+
+  function startBag(position) {
+    const boss = state.boss;
+    if (!boss) return;
+    if (!state.game.stack.length && !boss.kind.bag.length) {
+      audio.effect("error.mp3");
+      return log("入れるカードも、出すカードもありません。", "bad");
+    }
+    endScratch();
+    rememberFormula(); // ↶ 復元 brings it back
+    setFormula("");
+    state.scratch = { position, marks: new Set(), outs: new Set(), bag: true };
+    $("mode-bar").hidden = false;
+    $("mode-confirm").textContent = "入れる・出す";
+    refreshScratch();
+    renderItems();
+  }
+
+  function toggleBagOut(id) {
+    const outs = state.scratch.outs;
+    if (outs.has(id)) outs.delete(id);
+    else outs.add(id);
+    refreshScratch();
+    renderItems();
+  }
+
+  function refreshBag() {
+    const scratch = state.scratch;
+    $("mode-text").textContent = "持ち込み袋：入れるカードはスタックから、出すカードは袋の中からクリック"
+      + `（入れる ${scratch.marks.size}枚／出す ${scratch.outs.size}枚）。もう一度持ち込み袋を押すか「入れる・出す」で確定、Escでやめる`;
+    $("mode-confirm").disabled = !scratch.marks.size && !scratch.outs.size;
+    updatePreview();
+  }
+
+  function finishBag() {
+    const game = state.game;
+    const boss = state.boss;
+    const scratch = state.scratch;
+    if (!scratch.marks.size && !scratch.outs.size) return; // nothing chosen yet: keep choosing
+    let moved;
+    try {
+      moved = boss.kind.moveBag(scratch.marks, scratch.outs);
+    } catch (error) {
+      audio.effect("error.mp3");
+      return log(error.message, "bad");
+    }
+    const { putIn, takeOut } = moved;
+    endScratch();
+    state.picks.clear();
+    audio.effect("item.mp3");
+    if (putIn.length) log(`持ち込み袋に入れました: ${speedStackText(putIn)}`, "item-line");
+    if (takeOut.length) log(`持ち込み袋から出しました: ${speedStackText(takeOut)}`, "item-line");
+    afterChange($("items"));
+  }
+
+  // The bag's slot: its name on the left, what is in it on the right (clickable while choosing).
+  function bagContents(slot, nth) {
+    const boss = state.boss;
+    const box = document.createElement("span");
+    box.className = "bag-cards";
+    const choosing = state.scratch && state.scratch.bag;
+    const size = RULES.BAG_SIZE;
+    for (let i = nth * size; i < (nth + 1) * size; i++) { // two bags: the first ones, then the next
+      const card = boss ? boss.kind.bag[i] : null;
+      const chip = document.createElement("span");
+      if (!card) {
+        chip.className = "bag-card empty";
+      } else {
+        chip.className = `bag-card${/^[0-9]$/.test(card.symbol) ? "" : " operator"}`
+          + `${choosing && state.scratch.outs.has(card.id) ? " out" : ""}`;
+        chip.textContent = cardLabel(card.symbol);
+        // Dim if it would still be unusable when taken out now (it went in in this very mode).
+        if (boss.kind.stillSealedOut(card)) chip.classList.add("sealed");
+        if (choosing) {
+          chip.classList.add("choosable");
+          chip.addEventListener("click", (event) => {
+            event.stopPropagation();
+            toggleBagOut(card.id);
+          });
+        }
+      }
+      box.append(chip);
+    }
+    slot.append(box);
+  }
+
+  // 力の札 (held until used): the next three numbers made deal double damage.
+  function usePower(position, source) {
+    const game = state.game;
+    const boss = state.boss;
+    if (!boss) return;
+    rememberFormula();
+    setFormula("");
+    game.inventory.splice(position - 1, 1);
+    boss.usePower();
+    audio.effect("item.mp3");
+    log(`アイテム発動: 力の札　次の${boss.power}回、作ったときのダメージが2倍です。`, "item-line");
+    afterChange(source || $("items"));
+  }
+
+  // The waiting stack, small: still there to see.
+  function renderReserve() {
+    const boss = state.boss;
+    if (!boss || !boss.kind.waiting) return;
+    const { cards: waiting, limit, mode } = boss.kind.waiting();
+    const box = $("boss-reserve");
+    box.textContent = "";
+    const label = document.createElement("span");
+    label.className = "reserve-label";
+    const full = boss.frenzy && waiting.length >= limit;
+    label.textContent = `${mode.name} 待機 ${waiting.length}/${limit}`
+      + (full ? "　満杯！ 切り替わると送り込まれた数字であふれる" : "");
+    label.classList.toggle("danger", full);
+    const chips = document.createElement("span");
+    chips.className = "reserve-chips";
+    for (const card of waiting) {
+      const chip = document.createElement("i");
+      chip.className = isWild(card.symbol) ? "wild" : /^[0-9]$/.test(card.symbol) ? "" : "operator";
+      chip.textContent = cardLabel(card.symbol);
+      chips.append(chip);
+    }
+    box.append(label, chips);
+  }
+
+  // A number made in a boss fight: its cards gather in the middle of the screen into the formula,
+  // its 芸術点 are counted under it, and then it flies at the boss's heart, which flushes red and shakes.
+  async function bossStrike(source, positions, awards, pointsBefore, multiplier, made = state.game.target) {
+    const game = state.game;
+    const def = state.boss.def;
+    const strike = document.createElement("div");
+    strike.className = "boss-strike";
+    const line = document.createElement("div");
+    line.className = "strike-formula";
+    // Laid out whole first (hidden), so nothing moves as the characters appear one by one.
+    const chars = [...source].map((char) => {
+      const span = document.createElement("span");
+      span.textContent = char === "r" ? "√" : char;
+      span.className = "hidden";
+      return span;
+    });
+    const equal = document.createElement("span");
+    equal.className = "equal hidden";
+    equal.textContent = `=${made}`;
+    line.append(...chars, equal);
+    const power = document.createElement("div");
+    power.className = "strike-power";
+    power.hidden = true;
+    // The damage stands out most, over a faint sword; the sum that makes it is written small beside it.
+    power.innerHTML = `<span class="label">攻撃力</span><span class="base"></span><span class="times"></span><span class="eq">=</span>`
+      + `<span class="damage">${SWORD}<span class="total"></span></span>`;
+    const list = document.createElement("div");
+    list.className = "strike-awards";
+    strike.append(line, power, list);
+    document.body.append(strike);
+    // A long formula shrinks to fit the screen.
+    let size = parseFloat(getComputedStyle(line).fontSize);
+    while (size > 22 && line.scrollWidth > window.innerWidth * 0.9) {
+      size -= 3;
+      line.style.fontSize = `${size}px`;
+    }
+    strike.classList.add("on");
+    // As on the paper: one character at a time with its sound, each used card flying into its place.
+    const cards = [...$("rack").children];
+    let next = 0;
+    for (const [index, char] of [...source].entries()) {
+      if (index) await sleep(200);
+      const span = chars[index];
+      span.classList.remove("hidden");
+      const box = span.getBoundingClientRect();
+      const target = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+      if (!"()_lo".includes(char)) {
+        const element = cards[positions[next++]];
+        if (element) {
+          C.fly(element, target, { duration: 160 });
+          element.classList.add("gone");
+        }
+      } else if (keyButtons[char] && !narrowScreen()) {
+        C.fly(keyButtons[char], target, { duration: 160 });
+      }
+      audio.effect("10kansei_open.mp3");
+    }
+    await sleep(400);
+    equal.classList.remove("hidden");
+    renderStack(); // the used cards have gone into the formula
+    await audio.effect("10kansei_open.mp3"); // =20 comes as the characters did
+    // Under it, the attack: the base 4 (with 10kansei_last, as the 10 is completed on the paper), then
+    // its multiplier, which grows with each 芸術点 as the points do (the sounds as in Make10モード).
+    // 力の札 comes last, as one more award that doubles it.
+    power.hidden = false;
+    let times = multiplier;
+    // The = and the attack's value are there from the start, and change with each award.
+    const showTimes = () => {
+      power.querySelector(".times").textContent = `×${times}`;
+      power.querySelector(".total").textContent = `${RULES.MAKE_DAMAGE * times}`;
+      C.pulse(power.querySelector(".times"), { peak: 1.35, duration: 220 });
+      C.pulse(power.querySelector(".total"), { peak: 1.25, duration: 220 });
+    };
+    power.querySelector(".base").textContent = RULES.MAKE_DAMAGE;
+    showTimes();
+    audio.effect("10kansei_last.mp3");
+    let shown = pointsBefore + multiplier;
+    setPoints(shown, { pulse: true });
+    const doubled = state.boss.power > 0;
+    const chips = [...awards.map(([title, points]) => ({ title, points })), ...(doubled ? [{ title: "力の札", double: true }] : [])];
+    for (const [index, chip] of chips.entries()) {
+      await sleep(500);
+      const element = document.createElement("span");
+      element.textContent = chip.double ? "力の札 ×2" : `${chip.title}+${chip.points}`;
+      if (chip.double) element.className = "double";
+      list.append(element);
+      audio.effect(chip.title === "All Clear！" ? "Allclear.mp3" : `10kansei_gei${Math.min(index + 1, 5)}.mp3`);
+      if (chip.double) {
+        times *= 2;
+      } else {
+        times += chip.points * multiplier;
+        shown += chip.points * multiplier;
+        setPoints(shown, { pulse: true });
+      }
+      showTimes();
+    }
+    await sleep(450);
+    await sleep(320);
+    // At the heart (the first one; the emblem's centre when it has none).
+    const emblem = $("boss-emblem");
+    const box = emblem.getBoundingClientRect();
+    const [hx, hy] = C.BOSS_GLYPHS[def.key].hearts[0] || [50, 65];
+    const heart = { x: box.left + (hx / 100) * box.width, y: box.top + (hy / 130) * box.height };
+    const now = strike.getBoundingClientRect();
+    strike.classList.add("flying");
+    await strike.animate(
+      [{ transform: "translate(-50%, -50%)", opacity: 1 },
+       { transform: `translate(calc(-50% + ${heart.x - (now.left + now.width / 2)}px), calc(-50% + ${heart.y - (now.top + now.height / 2)}px)) scale(0.08)`,
+         opacity: 0.7 }],
+      { duration: 420, easing: "cubic-bezier(0.55, 0, 0.9, 0.4)", fill: "forwards" }).finished.catch(() => {});
+    strike.remove();
+    audio.effect("10kansei_equal.mp3");
+    emblem.classList.remove("hit");
+    void emblem.offsetWidth;
+    emblem.classList.add("hit");
+    setTimeout(() => emblem.classList.remove("hit"), 650);
+    const canvas = $("boss-particles").getBoundingClientRect();
+    state.bossParticles.burst(heart.x - canvas.left, heart.y - canvas.top, 26, 0.9);
+    state.kick = 1.2;
+    announcer.release();
+  }
+
+  function bossAfterMake(result) {
+    const boss = state.boss;
+    const blow = boss.afterMake(result);
+    log(`${boss.def.upper} に ${blow.amount} のダメージ！${blow.doubled ? "（力の札で2倍）" : ""}`, "good", { hold: true });
+    showDamage(blow.amount, "make");
+    if (blow.frenzy) frenzyShow(boss);
+    bossMadeEvent(boss);
+    if (blow.beaten) {
+      bossDefeated();
+      return true;
+    }
+    return false;
+  }
+
+  // The familiar's mark over the cards when the boss attacks.
+  function bossFlash() {
+    const flash = $("boss-flash");
+    if (!flash.dataset.cleared) {
+      flash.dataset.cleared = "1";
+      flash.addEventListener("animationend", () => {
+        flash.classList.remove("on");
+        flash.textContent = "";
+      });
+    }
+    flash.innerHTML = C.BOSS_GLYPHS[state.boss.def.key].lower;
+    flash.classList.remove("on");
+    void flash.offsetWidth; // start the animation again
+    flash.classList.add("on");
+  }
+
+  function bossOffers(game) {
+    return state.boss.offers(game.shopOffers(), game.rng);
+  }
+
+  function buyBossItem(entry) {
+    const game = state.game;
+    if (game.points < entry.price) {
+      audio.effect("error.mp3");
+      return log("ポイントが足りません。", "bad");
+    }
+    game.points -= entry.price;
+    game.lastDiscount = null;
+    const effect = applyBossItem(entry);
+    setPoints(game.points);
+    renderBoss();
+    purchased(entry, effect);
+  }
+
+  // What a boss item that acts at once does (bought, or from 打ち出の小槌): the line that says so.
+  function applyBossItem(entry) {
+    const effect = state.boss.applyItem(entry);
+    bossItemEvent(state.boss, entry);
+    renderBoss();
+    return effect;
+  }
+
+  // A game over in a boss fight: one heart, and the stack that was lost starts again. Giving up ends the fight.
+  async function bossGameOver(reason, { restart = false } = {}) {
+    const boss = state.boss;
+    if (restart) { // やり直し: the same boss from the start, nothing kept
+      const key = boss.def.key;
+      audio.stopMusic();
+      boss.done = true;
+      state.boss = null;
+      state.game = null;
+      return startBoss(key);
+    }
+    if (reason === "give_up") return bossFinish(false, "give_up");
+    const game = state.game;
+    // For ちなみに…: the stack before the card that sent it over.
+    const lost = reason === "stack" ? game.stack.slice(0, game.limit) : null;
+    const lives = boss.loseLife();
+    if (lives === 1) lastLife();
+    audio.effect("gameover.mp3", { level: audio.bgmLevel("gameover.mp3") });
+    state.kick = 1.6;
+    const why = reason === "timeout" ? "時間切れ" : reason === "zero" ? "ルール違反" : "スタックがあふれた";
+    if (lives <= 0) {
+      // ちなみに… for the last heart too: on the continue prompt, and on the result if it ends there.
+      const trivia = lost ? bossTriviaText(lost) : Promise.resolve("");
+      renderBoss(); // the last heart goes out under the prompt
+      const digit = boss.def.key;
+      if (boss.continues < RULES.CONTINUES && (await askContinue(boss, trivia))) {
+        C.spendPrime(profile, digit); // one prime stack of the temple's digit
+        C.saveProfile(storage, profile);
+        boss.continueFight();
+        resetBoard(boss, { all: true });
+        log(`コンティニュー！ ${digit}のプライムスタックを1つ使い、HPが全回復しました（この戦いのコンティニュー `
+          + `${boss.continues}/${RULES.CONTINUES}・残り${C.primeCount(profile, digit)}個）。`, "good", { hold: true });
+        return;
+      }
+      if (state.boss !== boss) return;
+      bossFinish(false, "lives");
+      // The result does not wait for the search: ちなみに… joins it when found.
+      const text = await trivia;
+      if (state.game === null && !$("result-screen").hidden && state.lastMode === "boss") {
+        $("result-trivia-text").textContent = text.replace(/^ちなみに /, "");
+        $("result-trivia").hidden = false;
+      }
+      return;
+    }
+    resetBoard(boss);
+    if (!lost) log(`${why}！ HPが1減りました（残り${lives}）。`, "bad", { hold: true });
+    else bossTrivia(lost);
+  }
+
+  // After a heart is lost: the stack that was lost (after a continue, every stack: BossFight did that)
+  // starts again; items, points and the combo stay. The first draw clears the log, so news comes after.
+  function resetBoard(boss, { all = false } = {}) {
+    const game = state.game;
+    endScratch();
+    closeWildMenu();
+    if (state.shop) {
+      state.shop = null;
+      state.scene = "play";
+      showShopPanel(false);
+    }
+    hideStage();
+    if (!all) boss.resetLost();
+    renderReserve();
+    game.over = null;
+    state.clock = new C.Clock(game.difficulty.thinkingTime, game.mainTimeCap, performance.now());
+    state.roundStarted = false;
+    state.shopHeld = false;
+    state.holdClear = false;
+    state.recall = null;
+    setFormula("");
+    setBusy(false);
+    afterChange();
+    drawCard(); // its first steps clear the log: the news comes after
+  }
+
+  // The continue, paid with a prime stack of the temple's digit: Enter / the button to go on, Esc / the
+  // other button to give up. Without a prime stack, only giving up is left.
+  function askContinue(boss, trivia) {
+    state.clock.pause(performance.now());
+    setBusy(true);
+    endScratch();
+    closeWildMenu();
+    if (state.shop) {
+      state.shop = null;
+      state.scene = "play";
+      showShopPanel(false);
+    }
+    const panel = $("boss-continue");
+    $("boss-continue-trivia").textContent = "";
+    trivia.then((text) => {
+      if (state.bossContinue) $("boss-continue-trivia").textContent = text;
+    });
+    const digit = boss.def.key;
+    const primes = C.primeCount(profile, digit);
+    const can = boss.canContinue(primes);
+    // 「[2のプライムスタック]を1つ使って、コンティニューしますか？」: the stack drawn as a card, with how many there are
+    const text = $("boss-continue-text");
+    text.textContent = "";
+    if (can) text.append(primeCard(digit, primes), "を1つ使って、コンティニューしますか？");
+    else if (boss.continues >= RULES.CONTINUES) text.append("この戦いでは、もうコンティニューできない。");
+    else text.append(primeCard(digit, 0), "が足りない。");
+    $("boss-continue-label").textContent = `コンティニュー（${RULES.CONTINUES - boss.continues}/${RULES.CONTINUES}）`;
+    $("boss-continue-yes").hidden = !can;
+    panel.querySelector(".boss-continue-note").hidden = !can;
+    panel.hidden = false;
+    return new Promise((resolve) => {
+      state.bossContinue = (yes) => {
+        state.bossContinue = null;
+        panel.hidden = true;
+        resolve(yes && can && state.boss === boss);
+      };
+      (can ? $("boss-continue-yes") : $("boss-continue-no")).focus();
+    });
+  }
+
+  // One life left: the HP frame turns red, and hurry sounds three times (once; it does not keep blinking).
+  async function lastLife() {
+    for (let i = 0; i < 3; i++) {
+      await sleep(i ? 1000 : 650); // after the game-over sound has begun, then once a second
+      audio.effect(HURRY_SOUND);
+    }
+  }
+
+  // ---------- The boss beaten: boss_defeat.mp3 charges for 4 seconds (each charge shorter and higher),
+  // holds a trembling high note for half a second, then bursts. The pictures keep the sound's time:
+  // the emblem swells and brightens with each charge, shakes in a white glare, and blows apart. ----------
+  const DEFEAT = {
+    sound: "boss_defeat.mp3",
+    beats: [0.36, 1.23, 1.91, 2.36, 2.73, 3.04, 3.3, 3.52, 3.68, 3.8, 3.88], // the charges (read from the sound)
+    tremble: 3.93,
+    blast: 4.49,
+    end: 6.4, // the burst has died away: the result comes
+  };
+
+  async function bossDefeated() {
+    const boss = state.boss;
+    if (!boss || boss.done || boss.defeating) return;
+    boss.defeating = true;
+    state.ending = true; // no attack, no draw, no clock from here
+    setBusy(true);
+    state.clock.pause(performance.now());
+    endScratch();
+    closeWildMenu();
+    if (state.shop) {
+      state.shop = null;
+      state.scene = "play";
+      showShopPanel(false);
+    }
+    $("boss-callout").hidden = true;
+    audio.stopMusic();
+    await defeatShow();
+    if (state.boss !== boss) return;
+    state.ending = false;
+    bossFinish(true);
+  }
+
+  function defeatShow() {
+    const stage = $("boss-stage");
+    const emblem = $("boss-emblem");
+    const glyph = C.BOSS_GLYPHS[state.boss.def.key];
+    const started = performance.now();
+    let elapsed = () => (performance.now() - started) / 1000; // until the sound is heard (or if it never is)
+    audio.effect(DEFEAT.sound, { onStart: (played) => { elapsed = played; } });
+    stage.classList.add("defeating");
+    // Two layers of cracks over the emblem (its own 100×130 units): gaps in the letter (kept to its strokes
+    // by a mask of the letter itself), and seams of light running out from the heart.
+    const svgNS = "http://www.w3.org/2000/svg";
+    const layer = (masked) => {
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("viewBox", "0 0 100 130");
+      svg.setAttribute("class", "defeat-cracks");
+      if (masked) {
+        const mask = `url("data:image/svg+xml;utf8,${encodeURIComponent(glyph.upper)}")`;
+        Object.assign(svg.style, { maskImage: mask, webkitMaskImage: mask, maskSize: "100% 100%", webkitMaskSize: "100% 100%" });
+      }
+      emblem.append(svg);
+      return svg;
+    };
+    const gaps = layer(true);
+    const seams = layer(false);
+    const shards = new Shards();
+    const random = Math.random;
+    const heart = glyph.hearts[0] || [50, 65];
+    const strokes = [[28, 30], [28, 60], [28, 90], [60, 26], [72, 40], [56, 58], [74, 80], [64, 98], [40, 100], [30, 46], [50, 74]];
+    const toScreen = ([px, py]) => {
+      const box = emblem.getBoundingClientRect();
+      return [box.left + (px / 100) * box.width, box.top + (py / 130) * box.height];
+    };
+    const crack = (svg, from, length, light) => {
+      const { d, end } = crackPath(random, from, random() * Math.PI * 2, length);
+      if (light) svg.append(crackLine(d, "#ffd66e", 3.2, "blur(1.2px)", 0.85));
+      svg.append(crackLine(d, light ? "#fffbe8" : "#f6f3e8", light ? 1.1 : 1.7));
+      if (random() < 0.5) { // now and then a branch
+        const branch = crackPath(random, end.mid, random() * Math.PI * 2, length * 0.45, 3);
+        svg.append(crackLine(branch.d, light ? "#fffbe8" : "#f6f3e8", light ? 0.8 : 1.1, "", 1, 80));
+      }
+      return end.tip;
+    };
+    const centre = () => {
+      const box = emblem.getBoundingClientRect();
+      const canvas = $("boss-particles").getBoundingClientRect();
+      return { x: box.left + box.width / 2 - canvas.left, y: box.top + box.height / 2 - canvas.top,
+               screenX: box.left + box.width / 2, screenY: box.top + box.height / 2 };
+    };
+    let beat = 0;
+    let blasted = false;
+    let flinch = 0;
+    return new Promise((resolve) => {
+      const frame = () => {
+        const t = elapsed();
+        const charge = Math.min(1, t / DEFEAT.tremble);
+        // Each charge is a blow: the emblem recoils and reddens, the heart flushes red, a crack runs out of
+        // the heart and another splits the letter, and dark shards fall from it. Harder as they come faster.
+        while (beat < DEFEAT.beats.length && t >= DEFEAT.beats[beat]) {
+          const k = (beat + 1) / DEFEAT.beats.length;
+          flinch = 1;
+          emblem.style.setProperty("--boss-gold", "#ff3b2f");
+          setTimeout(() => emblem.style.removeProperty("--boss-gold"), 170);
+          crack(seams, heart, 16 + 30 * k, true);
+          for (let i = 0; i < (k > 0.6 ? 2 : 1); i++) {
+            const tip = crack(gaps, strokes[Math.floor(random() * strokes.length)], 14 + 22 * k, false);
+            shards.spill(...toScreen(tip), 2 + Math.round(3 * k));
+          }
+          state.kick = Math.max(state.kick || 0, 0.3 + 0.9 * k);
+          beat += 1;
+        }
+        flinch *= 0.82;
+        if (!blasted) {
+          const hot = t >= DEFEAT.tremble;
+          if (hot) {
+            // White-hot: it trembles, and every crack burns white.
+            emblem.style.filter = "brightness(1.8) drop-shadow(0 0 22px rgba(255, 236, 170, 0.95))";
+            emblem.style.transform = "";
+            if (!stage.classList.contains("trembling")) {
+              for (const line of emblem.querySelectorAll(".defeat-cracks path")) line.setAttribute("stroke", "#ffffff");
+            }
+            stage.classList.add("trembling");
+            if (FX.cardMotion) {
+              const shake = 3 + 5 * Math.min(1, (t - DEFEAT.tremble) / (DEFEAT.blast - DEFEAT.tremble));
+              emblem.style.translate = `${((random() - 0.5) * 2 * shake).toFixed(1)}px ${((random() - 0.5) * 2 * shake).toFixed(1)}px`;
+            }
+          } else {
+            const red = flinch > 0.05 ? `sepia(${(flinch * 0.6).toFixed(2)}) saturate(${(1 + flinch * 4).toFixed(2)}) hue-rotate(-30deg) ` : "";
+            emblem.style.filter = `${red}drop-shadow(0 0 ${(2 + 10 * charge).toFixed(1)}px rgba(255, 214, 110, ${(0.3 + 0.5 * charge).toFixed(2)}))`;
+            if (FX.cardMotion) {
+              emblem.style.transform = `translate(-50%, -50%) scale(${(1 + 0.06 * flinch).toFixed(3)}) rotate(${(-3 * flinch).toFixed(2)}deg)`;
+            }
+          }
+        }
+        if (!blasted && t >= DEFEAT.blast) {
+          blasted = true;
+          emblem.style.translate = "";
+          emblem.style.transform = "";
+          emblem.style.filter = "";
+          stage.classList.remove("trembling");
+          stage.classList.add("blasted");
+          const at = centre();
+          state.bossParticles.burst(at.x, at.y, 90, 2.2);
+          shards.burst(at.screenX, at.screenY, 40);
+          state.kick = 3;
+          const flash = document.createElement("div");
+          flash.className = "defeat-flash";
+          flash.style.setProperty("--x", `${at.screenX}px`);
+          flash.style.setProperty("--y", `${at.screenY}px`);
+          document.body.append(flash);
+          flash.addEventListener("animationend", () => flash.remove());
+        }
+        shards.step();
+        if (t >= DEFEAT.end || performance.now() - started > (DEFEAT.end + 3) * 1000) {
+          shards.remove();
+          return resolve();
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+
+  // A jagged crack from a point at an angle: its path, where it ends, and a point partway for a branch.
+  function crackPath(random, [x, y], angle, length, steps = 5) {
+    let d = `M${x.toFixed(1)},${y.toFixed(1)}`;
+    let mid = [x, y];
+    for (let i = 0; i < steps; i++) {
+      angle += (random() - 0.5) * 1.1;
+      const step = (length / steps) * (0.7 + random() * 0.6);
+      x += Math.cos(angle) * step;
+      y += Math.sin(angle) * step;
+      d += ` L${x.toFixed(1)},${y.toFixed(1)}`;
+      if (i === 2) mid = [x, y];
+    }
+    return { d, end: { tip: [x, y], mid } };
+  }
+
+  // One line of a crack, drawn out along its length.
+  function crackLine(d, color, width, blur = "", opacity = 1, delay = 0) {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", color);
+    path.setAttribute("stroke-width", width);
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    if (blur) path.style.filter = blur;
+    path.style.opacity = opacity;
+    path.style.strokeDasharray = 200;
+    path.style.strokeDashoffset = 200;
+    path.animate([{ strokeDashoffset: 200 }, { strokeDashoffset: 0 }], { duration: 150, delay, easing: "ease-out", fill: "forwards" });
+    return path;
+  }
+
+  // Dark shards of the emblem: they fall from the cracks, and fly when it bursts.
+  class Shards {
+    constructor() {
+      this.canvas = document.createElement("canvas");
+      this.canvas.className = "defeat-shards";
+      this.canvas.width = innerWidth * devicePixelRatio;
+      this.canvas.height = innerHeight * devicePixelRatio;
+      document.body.append(this.canvas);
+      this.context = this.canvas.getContext("2d");
+      this.context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+      this.items = [];
+    }
+
+    add(x, y, vx, vy, size) {
+      if (FX.particles === false) return;
+      this.items.push({ x, y, vx, vy, size, turn: Math.random() * 6.28, spin: (Math.random() - 0.5) * 0.35, life: 1 });
+    }
+
+    spill(x, y, count) {
+      for (let i = 0; i < count; i++) this.add(x, y, (Math.random() - 0.5) * 2.4, -1 - Math.random() * 2, 2 + Math.random() * 4);
+    }
+
+    burst(x, y, count) {
+      for (let i = 0; i < count; i++) {
+        const angle = Math.random() * 6.28;
+        const speed = 2 + Math.random() * 6;
+        this.add(x, y, Math.cos(angle) * speed, Math.sin(angle) * speed - 1, 3 + Math.random() * 6);
+      }
+    }
+
+    step() {
+      const context = this.context;
+      context.clearRect(0, 0, innerWidth, innerHeight);
+      context.fillStyle = "#1d2a4c";
+      for (const shard of this.items) {
+        shard.vy += 0.18;
+        shard.x += shard.vx;
+        shard.y += shard.vy;
+        shard.turn += shard.spin;
+        shard.life -= 0.012;
+        if (shard.life <= 0) continue;
+        const s = shard.size;
+        context.save();
+        context.translate(shard.x, shard.y);
+        context.rotate(shard.turn);
+        context.globalAlpha = shard.life;
+        context.beginPath();
+        context.moveTo(-s, -s * 0.4);
+        context.lineTo(s * 0.8, -s * 0.6);
+        context.lineTo(s * 0.2, s);
+        context.closePath();
+        context.fill();
+        context.restore();
+      }
+      this.items = this.items.filter((shard) => shard.life > 0);
+    }
+
+    remove() {
+      this.canvas.remove();
+    }
+  }
+
+  // Put the emblem back as it was, for the next fight.
+  function resetDefeat() {
+    const emblem = $("boss-emblem");
+    $("boss-stage").classList.remove("defeating", "trembling", "blasted");
+    emblem.classList.remove("beat");
+    emblem.style.filter = "";
+    emblem.style.translate = "";
+    emblem.style.transform = "";
+    emblem.style.removeProperty("--boss-gold");
+    for (const layer of emblem.querySelectorAll(".defeat-cracks")) layer.remove();
+    for (const canvas of document.querySelectorAll(".defeat-shards")) canvas.remove();
+  }
+
+  // ちなみに…: right after a stack overflowed, a way it held to make the number (found in the background).
+  async function bossTrivia(cards) {
+    const boss = state.boss;
+    const text = await bossTriviaText(cards);
+    if (state.boss !== boss || boss.done) return;
+    log(text, "note-line", { hold: true });
+  }
+
+  // None found is worth saying too: it was not the player's fault.
+  async function bossTriviaText(cards) {
+    const game = state.game;
+    const usable = cards.filter((card) => !sealedCard(card));
+    const { answer, target } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 3);
+    return answer ? `ちなみに ${speedStackText(cards)} は ${answer.replace(/r/g, "√")} = ${target} でした。`
+      : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした。`;
+  }
+
+  function bossFinish(won, why = "") {
+    const game = state.game;
+    const boss = state.boss;
+    if (!game || !boss || boss.done) return;
+    boss.done = true;
+    state.ending = true;
+    setBusy(true);
+    hideStage();
+    endScratch();
+    closeWildMenu();
+    if (state.shop) {
+      state.shop = null;
+      state.scene = "play";
+      showShopPanel(false);
+    }
+    audio.music(won ? boss.def.clear || "clear.mp3" : "gameover.mp3", { loop: false });
+    $("boss-callout").hidden = true;
+    $("boss-flash").classList.remove("on");
+    $("boss-flash").textContent = "";
+    const def = boss.def;
+    const seconds = (performance.now() - state.started - (awayTime() - state.awayAtStart)) / 1000;
+    const minutes = Math.floor(seconds / 60);
+    $("again").textContent = "もう一度（同じ主）";
+    $("result-card").classList.toggle("cleared", won);
+    $("result-headline").textContent = won ? `撃破！ ${def.title} ${def.upper}（${def.name}）`
+      : why === "give_up" ? "撤退しました" : `敗北… ${def.upper} の体力は残り ${boss.hp}`;
+    $("result-sub").textContent = `巡礼・${C.TEMPLE_NAMES[Number(def.key)]}の神殿・${def.target}を作れ！`;
+    const news = bossRecord(boss, won, seconds);
+    const stats = $("result-stats");
+    stats.textContent = "";
+    for (const [label, text] of [
+      ["残りHP", `${Math.max(0, boss.lives)} / ${boss.maxLives}`],
+      ["コンティニュー", `${boss.continues}回`],
+      [`${def.upper} の残り体力`, `${Math.max(0, boss.hp)} / ${def.hp}`],
+      ["与えたダメージ", `${boss.dealt}`],
+      ["ドロー回数", `${game.score}`],
+      [game.weakSpots.length ? "数を作って攻撃した回数" : `${def.target}を作った回数`, `${game.makes}`],
+      ["プレイ時間", minutes ? `${minutes}分${Math.floor(seconds % 60)}秒` : `${Math.floor(seconds)}秒`],
+    ]) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = text;
+      stats.append(dt, dd);
+    }
+    const awards = $("result-awards");
+    awards.textContent = "";
+    for (const [title, count] of Object.entries(game.artAwardCounts)) {
+      const chip = document.createElement("span");
+      chip.textContent = `${title} ×${count}`;
+      awards.append(chip);
+    }
+    const highlight = $("result-highlight");
+    highlight.textContent = "";
+    if (game.highlight) {
+      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = ${String(C.evaluate(game.highlight.expression))}`);
+      const note = document.createElement("small");
+      note.textContent = `この戦いのハイライト（${game.highlight.awards.join(" / ") || "芸術点なし"}）`;
+      highlight.append(note);
+    }
+    setResultMode("result");
+    $("result-command").hidden = true;
+    $("result-trivia").hidden = true;
+    $("result-bests").textContent = news.firstWin ? "初撃破！" : news.best ? "最速撃破を更新！" : "";
+    const unlocked = tracker.thisGame;
+    $("result-achievements").textContent = unlocked.length
+      ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
+    $("result-achievements").hidden = !unlocked.length;
+    $("result-letter").hidden = true;
+    if (won) showLetter(def.key, news);
+    state.lastMode = "boss";
+    state.lastBoss = def.key;
+    state.game = null;
+    state.boss = null;
+    state.ending = false;
+    setBusy(false);
+    tracker.suppressed = false;
+    show("result-screen");
+    $("result-stamp").classList.remove("on");
+    // Beaten: a Victory!! stamp and fireworks, as a Make10モード clear has its Congratulation!!.
+    if (won) clearFanfare("Victory!!", () => !$("result-screen").hidden && state.lastMode === "boss");
+  }
+
+  // ---------- 巡礼モード: the keys, the tile in the menu, the temples (pilgrimage.js keeps the progress) ----------
+  const TETRACTYS_ROWS = [[0], [1, 2], [3, 4, 5], [6, 7, 8, 9]]; // the temples, laid out as the tetractys
+  const pilgrimageIsOpen = () => Boolean(profile.pilgrimage && profile.pilgrimage.open);
+
+  // A key appears faintly where its condition is shown, once it is met, until it is typed.
+  function renderKeys() {
+    for (const key of C.keyStates(profile)) {
+      const line = $(`key-${key.word}`);
+      if (!line) continue;
+      line.hidden = !key.met || key.entered || pilgrimageIsOpen();
+      line.textContent = `— ${key.word} —`;
+    }
+  }
+
+  // The tetractys of ten dots: a row lights with each key typed (monas: the top one ... tetras: the fourth).
+  function tetractysSvg(litRows) {
+    let dots = "";
+    TETRACTYS_ROWS.forEach((row, r) => row.forEach((_, i) => {
+      const x = 50 + (i - (row.length - 1) / 2) * 20;
+      const y = 14 + r * 18;
+      dots += `<circle cx="${x}" cy="${y}" r="5.5" class="${litRows.includes(r + 1) ? "lit" : ""}"/>`;
+    }));
+    return `<svg class="tetractys" viewBox="0 0 100 80" aria-hidden="true">${dots}</svg>`;
+  }
+
+  function renderPilgrimageTile() {
+    const tile = $("open-pilgrimage");
+    const open = pilgrimageIsOpen();
+    const lit = C.keyStates(profile).filter((key) => key.entered).map((key) => key.row);
+    tile.classList.toggle("sealed-tile", !open);
+    tile.disabled = !open;
+    tile.innerHTML = `${tetractysSvg(open ? [1, 2, 3, 4] : lit)}<span>${open ? "巡礼" : "？？？"}</span>`;
+    tile.style.setProperty("--keys", String(open ? 4 : lit.length));
+  }
+
+  // A key typed at the title. null: not a key (the usual commands go on).
+  function pilgrimageKey(text) {
+    const answer = C.enterKey(profile, toHalfWidth(text));
+    if (!answer) return null;
+    if (answer.result === "unmet") return null; // its time has not come: a wrong command like any other
+    if (answer.result === "used") {
+      audio.effect("error.mp3");
+      commandStatus("title-command-status", "その鍵は、もう差し込まれている。", true);
+      return true;
+    }
+    C.saveProfile(storage, profile);
+    renderPilgrimageTile();
+    renderKeys();
+    const tile = $("open-pilgrimage");
+    tile.classList.remove("awaken", "key-in");
+    void tile.offsetWidth;
+    if (answer.result === "opened") {
+      audio.effect("Allclear.mp3");
+      tile.classList.add("awaken");
+      renderTitle();
+      commandStatus("title-command-status", "四つの鍵がそろい、テトラクテュスが完成した。巡礼の道が開かれた。");
+    } else {
+      audio.effect("achieve.mp3");
+      tile.classList.add("key-in");
+      const count = profile.pilgrimage.keys.length;
+      commandStatus("title-command-status", `鍵が合った……（${count} / 4）`);
+    }
+    return true;
+  }
+
+  // A prime stack as a card: a number card with its colours turned round (dark, light figures); an
+  // operator's is dark red. count: how many there are, on a tag.
+  function primeCard(symbol, count = null) {
+    const card = document.createElement("span");
+    const digit = /^[0-9]$/.test(symbol);
+    card.className = `prime-card${digit ? "" : " operator"}${count === 0 ? " none" : ""}${symbol.length > 1 ? " wide" : ""}`;
+    const name = `${cardLabel(symbol)}のプライムスタック`;
+    card.title = count === null ? name : `${name}：${count}個`;
+    card.setAttribute("aria-label", card.title);
+    card.textContent = cardLabel(symbol);
+    if (symbol.length === 1) {
+      for (const place of ["top", "bottom"]) {
+        const corner = document.createElement("span");
+        corner.className = `corner ${place}`;
+        corner.textContent = "69".includes(symbol) ? `${symbol}.` : cardLabel(symbol);
+        corner.setAttribute("aria-hidden", "true");
+        card.append(corner);
+      }
+    }
+    if (count !== null) {
+      const tag = document.createElement("span");
+      tag.className = "prime-count";
+      tag.textContent = `×${count}`;
+      card.append(tag);
+    }
+    return card;
+  }
+
+  const pilgrimageView = { temple: null };
+
+  function showPilgrimage(digit = pilgrimageView.temple) {
+    if (!pilgrimageIsOpen()) return;
+    pilgrimageView.temple = digit;
+    renderPilgrimage();
+    show("pilgrimage-screen");
+  }
+
+  function renderPilgrimage() {
+    const letters = C.letters(profile);
+    $("pilgrimage-letters").innerHTML = letters.map((letter) => `<b class="${letter ? "got" : ""}">${letter || "·"}</b>`).join("");
+    const primes = $("pilgrimage-primes");
+    primes.textContent = "";
+    for (const digit of "0123456789") primes.append(primeCard(digit, C.primeCount(profile, digit)));
+    for (const operator of C.PRIME_OPERATORS) primes.append(primeCard(operator, C.primeCount(profile, operator)));
+    const grid = $("temple-grid");
+    grid.textContent = "";
+    for (const row of TETRACTYS_ROWS) {
+      const line = document.createElement("div");
+      line.className = "temple-row";
+      for (const index of row) line.append(templeTile(String(index)));
+      grid.append(line);
+    }
+    // テトラクテュスの神域: opens when every temple's boss has been beaten.
+    const all = letters.every(Boolean);
+    const sanctuary = document.createElement("button");
+    sanctuary.type = "button";
+    sanctuary.className = `button sanctuary-tile${all ? "" : " sealed-tile"}`;
+    sanctuary.disabled = true; // its boss is still to come
+    sanctuary.innerHTML = `<span class="sanctuary-name">テトラクテュスの神域</span><small>${all ? "扉は開いている……" : "すべての主を退けたとき、扉が開く"}</small>`;
+    grid.append(sanctuary);
+    renderTempleRoom();
+  }
+
+  function templeTile(digit) {
+    const place = profile.pilgrimage.temples[digit];
+    const def = C.BOSSES[digit];
+    const tile = document.createElement("button");
+    tile.type = "button";
+    const beaten = place && place.wins > 0;
+    const status = !def ? "静寂" : beaten ? `撃破 ✓ ${C.TEMPLE_LETTERS[Number(digit)]}` : place && place.opened ? "主が待つ" : "約束の理を示せ";
+    tile.className = `button temple-tile${pilgrimageView.temple === digit ? " on" : ""}${!def ? " quiet" : ""}${beaten ? " beaten" : ""}`;
+    tile.innerHTML = `<span class="temple-numeral">${C.TEMPLE_NAMES[Number(digit)]}</span>`
+      + `<span class="temple-label">${C.TEMPLE_NAMES[Number(digit)]}の神殿</span><small>${status}</small>`;
+    tile.addEventListener("click", () => {
+      pilgrimageView.temple = pilgrimageView.temple === digit ? null : digit;
+      renderPilgrimage();
+      if (pilgrimageView.temple !== null) $("temple-room").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+    return tile;
+  }
+
+  // The temple chosen: its words, the prime stacks to make 10 with, and once 10 is made, its boss.
+  function renderTempleRoom() {
+    const digit = pilgrimageView.temple;
+    const room = $("temple-room");
+    room.hidden = digit === null;
+    if (digit === null) return;
+    const def = C.BOSSES[digit];
+    const place = C.temple(profile, digit);
+    $("temple-name").textContent = `${C.TEMPLE_NAMES[Number(digit)]}の神殿`;
+    const proving = Boolean(def) && !place.opened;
+    $("temple-words").innerHTML = !def ? "この神殿は、まだ静まり返っている。"
+      : proving ? "愛した数字と<br>集めた演算子を以て<br>約束の理を示せ" : "約束の理は示された。";
+    $("temple-cards").hidden = !proving;
+    $("temple-form").hidden = !proving;
+    if (proving) {
+      const cards = $("temple-cards");
+      cards.textContent = "";
+      for (const symbol of [digit, ...C.PRIME_OPERATORS]) {
+        const count = C.primeCount(profile, symbol);
+        const card = primeCard(symbol, count);
+        if (count) {
+          card.classList.add("choosable");
+          card.addEventListener("click", () => {
+            const input = $("temple-input");
+            input.value += symbol === "r" ? "√" : symbol;
+            input.focus();
+          });
+        }
+        cards.append(card);
+      }
+    }
+    const boss = $("temple-boss");
+    boss.hidden = !(def && place.opened);
+    if (def && place.opened) {
+      $("temple-boss-name").textContent = `${def.title} ${def.upper}（${def.name}）`;
+      const best = place.bestSeconds;
+      $("temple-boss-record").textContent = place.fights
+        ? `挑戦 ${place.fights}回・撃破 ${place.wins}回（ノーコンティニュー ${place.winsNoContinue}回）`
+          + (best ? `・最速 ${Math.floor(best / 60)}分${Math.floor(best % 60)}秒` : "")
+        : "まだ挑んでいない。";
+      const primes = $("temple-boss-primes");
+      primes.textContent = "";
+      primes.append("コンティニューに使う ", primeCard(digit, C.primeCount(profile, digit)));
+    }
+  }
+
+  function proveAtTemple() {
+    const digit = pilgrimageView.temple;
+    const formula = toHalfWidth($("temple-input").value).replace(/√/g, "r").replace(/\s/g, "");
+    if (!formula) return;
+    try {
+      C.proveAtTemple(profile, digit, formula);
+    } catch (error) {
+      if (!(error instanceof C.ExpressionError)) throw error;
+      audio.effect("error.mp3");
+      $("temple-status").textContent = error.message;
+      $("temple-status").classList.add("bad");
+      return;
+    }
+    C.saveProfile(storage, profile);
+    audio.effect("Allclear.mp3");
+    $("temple-input").value = "";
+    $("temple-status").classList.remove("bad");
+    const def = C.BOSSES[digit];
+    $("temple-status").textContent = `約束の理が示された。${def.title}が目を覚ます……`;
+    renderPilgrimage();
+  }
+
+  // Prime stacks from this formula's awards (in every mode that plays for real; not with 裏コマンド).
+  function gatherPrimes(game) {
+    if (state.mode !== "game" && state.mode !== "speed") return; // not in the tutorial or 一問一答
+    if (state.mode === "game" && !state.boss && (state.commands || []).length) return;
+    const gained = C.gainPrimes(profile, game.lastAwards);
+    if (!gained.length) return;
+    C.saveProfile(storage, profile);
+    if (state.boss && pilgrimageIsOpen()) {
+      log(`プライムスタックを得た：${gained.map((symbol) => cardLabel(symbol)).join("・")}`, "note-line");
+    }
+  }
+
+  // ----- what the boss fight leaves: the record, the letter and the achievements -----
+  function bossRecord(boss, won, seconds) {
+    const key = boss.def.key;
+    const news = C.recordFight(profile, key, { won, continues: boss.continues, seconds });
+    if (won) {
+      tracker.unlockOutsideGame(`pilgrim_beat_${key}`);
+      if (boss.continues === 0) tracker.unlockOutsideGame(`pilgrim_conquer_${key}`);
+      if (key === "2" && boss.lives >= 5) tracker.unlockOutsideGame("two_swords");
+    }
+    C.saveProfile(storage, profile);
+    return news;
+  }
+
+  // 3本の矢 (Β): three numbers made while one mode lasts.
+  function bossMadeEvent(boss) {
+    if (boss.def.key === "2" && boss.kind.modeMakes >= 3) tracker.unlock("three_arrows");
+  }
+
+  // 点滅注意！ (Β): the attack every draw.
+  function bossItemEvent(boss) {
+    if (boss.def.key === "2" && boss.every === 1) tracker.unlock("blink_warning");
+  }
+
+  // The letter a beaten boss gives, under the result: the letter turns over, and TETRACHTYS so far.
+  function showLetter(digit, news) {
+    const box = $("result-letter");
+    const letter = C.TEMPLE_LETTERS[Number(digit)];
+    const row = C.letters(profile).map((each, index) =>
+      `<b class="${each ? "got" : ""}${index === Number(digit) ? " this" : ""}">${each || "·"}</b>`).join("");
+    box.innerHTML = `<div class="letter-tile">${letter}</div><div class="letter-text">`
+      + `<p>${news.letter ? `鍵の文字「${letter}」を手に入れた。` : `鍵の文字「${letter}」（獲得済み）`}</p>`
+      + `<p class="letter-row">${row}</p></div>`;
+    box.hidden = false;
+    box.classList.remove("on");
+    setTimeout(() => {
+      if (box.hidden) return;
+      box.classList.add("on");
+      if (news.letter) audio.effect("achieve.mp3");
+    }, 1500);
   }
 
   // ---------- スピードモード: as many points as possible in 120 seconds ----------
@@ -2329,7 +3847,8 @@
     speed.passesInRow = 0;
     speed.passedSinceMake = false;
     if (before.length >= 10 && result.used.length === before.length) speed.tenCards = true; // 今から本気出す
-    tracker.speedMadeTen(result.source); // びっくりするほど10
+    tracker.speedMadeTen(result.source, result); // びっくりするほど5・そうさせてもらってます
+    gatherPrimes(game);
     const allClear = game.lastAwards.some(([title]) => title === C.ALL_CLEAR);
     if (allClear) {
       speed.allClears += 1;
@@ -2683,6 +4202,7 @@
       item.addEventListener("click", () => startQuiz(problem));
       list.append(item);
     });
+    renderKeys();
     show("quiz-screen");
   }
 
@@ -2759,10 +4279,39 @@
       ], figure: [] },
     ] };
   }
+  // 巡礼モード: told as little as possible. Its tab is there from the start, as 「？？？」 until the mode
+  // opens; its second page hints (vaguely) at the four keys, not where they are.
+  function pilgrimageManual() {
+    const open = pilgrimageOpen();
+    return { key: "pilgrimage", title: open ? "巡礼" : "？？？", pages: [
+      { title: open ? "巡礼" : "？？？", link: null, figure: [], lines: [
+        "十の神殿には、それぞれ主が棲む。",
+        "約束の理を示した者だけが、主の前に立つことができる。",
+        "主は、自らの数を求める。その数を作れば、刃は主に届く。",
+        "主の業は、その名が語る。",
+        "力尽きても、愛した数字が残っていれば、再び立ち上がれる。",
+        "すべての主を退けたとき、神域への扉が開く。",
+      ] },
+      { title: "四つの鍵", link: null, figure: [], lines: [
+        "扉を開くには、四柱の神に認められ、四つの神託を受けよ。",
+        "",
+        "一つは幾度も栄光を掴みし誉れある者に。",
+        "二つは数多の難問を解き明かせし知恵ある者に。",
+        "三つは万斛の功績を積みし偉大なる者に。",
+        "四つは一瀉千里に事を成し遂げし機敏なる者に。",
+        "",
+        "神託を紡ぎ、命を下すべき場にて詠唱せよ。",
+        "その場は、初めより汝の眼前にある。",
+      ] },
+    ] };
+  }
+  const pilgrimageOpen = () => Boolean(profile.pilgrimage && profile.pilgrimage.open) || DEV_BOSS;
+
   const manualPlace = { tab: 0, page: 0 };
 
   function showManual() {
-    MANUAL = [...C.CONTENT.manual, speedManual()]; // with the keys as they are set now
+    // with the keys as they are set now
+    MANUAL = [...C.CONTENT.manual, speedManual(), pilgrimageManual()];
     show("manual-screen");
     fitManualHeight();
     renderManual();
@@ -2940,20 +4489,25 @@
   }
 
   // ---------- the 実績 page (browse_achievements) ----------
-  const achievementView = { tab: "normal", sort: "default", show: "all" };
+  const achievementView = { tab: "normal", mode: "all", sort: "default", show: "all" };
+  const ACHIEVEMENT_FILTERS = [["achievement-tab", "tab"], ["achievement-mode", "mode"], ["achievement-sort", "sort"],
+                               ["achievement-show", "show"]];
 
   function showAchievements() {
+    renderKeys();
     renderAchievements();
     show("achievements-screen");
   }
 
   function renderAchievements() {
-    const inTab = C.achievementView(tracker.rows(), { tab: achievementView.tab });
+    // The 巡礼 filter is 「？？？」 until the mode is open.
+    $("achievement-mode").querySelector('[data-value="pilgrimage"]').textContent = pilgrimageOpen() ? "巡礼" : "？？？";
+    const inTab = C.achievementView(tracker.rows(), { tab: achievementView.tab, mode: achievementView.mode });
     const done = inTab.filter(([, when]) => when).length;
     $("achievement-count").textContent = `${done} / ${inTab.length} 達成`;
     $("achievement-note").textContent = achievementView.tab === "hidden"
       ? "隠し実績：達成するまで条件は秘密。ヒントを頼りに探してください。" : "";
-    for (const [id, key] of [["achievement-tab", "tab"], ["achievement-sort", "sort"], ["achievement-show", "show"]]) {
+    for (const [id, key] of ACHIEVEMENT_FILTERS) {
       $(id).querySelectorAll("button").forEach((button) => {
         button.classList.toggle("on", button.dataset.value === achievementView[key]);
       });
@@ -2972,8 +4526,8 @@
       row.className = `achievement${when ? "" : " locked"}`;
       const rarity = document.createElement("span");
       rarity.className = "rarity";
-      rarity.textContent = entry.rarity;
-      rarity.style.color = RARITY_COLOR[entry.rarity];
+      rarity.textContent = entry.masked ? "？" : entry.rarity;
+      rarity.style.color = entry.masked ? "#c9c4b0" : RARITY_COLOR[entry.rarity];
       const name = document.createElement("span");
       name.className = "name";
       name.textContent = (when ? "★ " : "") + entry.name;
@@ -3062,7 +4616,7 @@
     $("clear-button").addEventListener("click", clearFormula);
     $("open-achievements").addEventListener("click", showAchievements);
     $("open-records").addEventListener("click", showRecords);
-    for (const [id, key] of [["achievement-tab", "tab"], ["achievement-sort", "sort"], ["achievement-show", "show"]]) {
+    for (const [id, key] of ACHIEVEMENT_FILTERS) {
       $(id).addEventListener("click", (event) => {
         const button = event.target.closest("button");
         if (!button) return;
@@ -3092,6 +4646,8 @@
     commandFields.title = makeCommandField("title-command-input", "title-command", titleCommand);
     commandFields.result = makeCommandField("result-command-input", "result-command", resultCommand);
     $("free-play").addEventListener("click", () => state.clearChoice && state.clearChoice(true));
+    $("boss-continue-yes").addEventListener("click", () => state.bossContinue && state.bossContinue(true));
+    $("boss-continue-no").addEventListener("click", () => state.bossContinue && state.bossContinue(false));
     $("finish-clear").addEventListener("click", () => state.clearChoice && state.clearChoice(false));
     window.addEventListener("keydown", (event) => {
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
@@ -3159,7 +4715,7 @@
       if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing || state.keyCapture) return;
       if (C.normalizeKey(event.key) !== C.currentKeys(config).restart) return;
       const playing = state.game && !$("play-screen").hidden && ["game", "speed"].includes(state.mode);
-      const onResult = !$("result-screen").hidden && !state.game && ["game", "speed"].includes(state.lastMode)
+      const onResult = !$("result-screen").hidden && !state.game && ["game", "speed", "boss"].includes(state.lastMode)
         && !$("result-command-input").value;
       if (!playing && !onResult) return;
       event.preventDefault();
@@ -3170,6 +4726,12 @@
     }, { capture: true });
     // In the shop, 1-9 buy and Enter / Esc leave. Esc also stops choosing for スクラッチ.
     window.addEventListener("keydown", (event) => {
+      if (state.bossContinue && ["Enter", "Escape", "y", "n"].includes(event.key)) { // the continue prompt
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (!event.repeat) state.bossContinue(event.key === "Enter" || event.key === "y");
+        return;
+      }
       if (state.keyCapture && !$("info-screen").hidden) {
         captureKey(event);
       } else if (state.next && event.key === "Enter" && !$("play-screen").hidden && !state.busy) {
@@ -3227,8 +4789,21 @@
       if (event.target.closest("button")) event.preventDefault();
     });
     $("again").addEventListener("click", () => (state.lastMode === "speed" ? startSpeed()
+      : state.lastMode === "boss" ? startBoss(state.lastBoss)
       : startGame(state.lastDifficulty || profile.last_difficulty, state.lastCommands || [])));
     $("open-speed").addEventListener("click", () => startSpeed());
+    $("open-pilgrimage").addEventListener("click", () => showPilgrimage());
+    $("temple-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      proveAtTemple();
+    });
+    $("temple-fight").addEventListener("click", () => startBoss(pilgrimageView.temple));
+    // 開発用: with #boss in the address (opened locally only), a button to fight Β at once (the keys and
+    // the temple skipped).
+    if (DEV_BOSS) {
+      $("open-boss").hidden = false;
+      $("open-boss").addEventListener("click", () => startBoss("2"));
+    }
     $("open-key-map").addEventListener("click", showKeyMap);
     $("to-title").addEventListener("click", () => {
       audio.stopMusic();
@@ -3255,6 +4830,7 @@
     window.addEventListener("keydown", unlock, { once: true, capture: true });
     state.backdrop = new C.Backdrop($("backdrop"));
     state.particles = new C.Particles($("stage-particles"));
+    state.bossParticles = new C.Particles($("boss-particles"));
     state.resultParticles = new C.Particles($("result-particles"));
     requestAnimationFrame(tick);
     renderTitle();
@@ -3264,8 +4840,7 @@
   setUp();
   // For the automatic browser checks only (index.html#test opened from a folder or this computer):
   // lets them set up a game state. Never on the published site.
-  const local = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
-  if (location.hash === "#test" && local) {
+  if (location.hash.startsWith("#test") && LOCAL) {
     window.CreaTEN.testState = state;
     window.CreaTEN.testRefresh = () => afterChange();
   }

@@ -310,6 +310,7 @@
       this.source = source;
       this.pos = 0;
       this.inventoryProcessing = false; // 在庫処理の鬼！: an operation with 0 or 1 took place
+      this.zeroPowerZero = false; // そうさせてもらってます: some 0 was raised to the power 0 (taken as 1)
     }
 
     parse() {
@@ -363,6 +364,7 @@
         if ((exponent.n < 0n ? -exponent.n : exponent.n) > 100n) {
           throw new ExpressionError("累乗の指数が大きすぎます。");
         }
+        if (value.isZero() && exponent.n === 0n) this.zeroPowerZero = true; // 0^0, (3-3)^(1'), …
         if (value.isZero() && exponent.n < 0n) {
           throw new ExpressionError("0を負の数で累乗しようとしました。", "fatal");
         }
@@ -535,9 +537,11 @@
   }
 
   // Everything Make10Game.submit checks before it changes the game. Throws ExpressionError.
-  // Returns { value, used, source, inventoryProcessing } for a formula that makes 10.
+  // Returns { value, used, source, inventoryProcessing, zeroPowerZero, target } for a formula that makes 10.
   // A ( left open at the end is closed there, in every mode (Make10Game.submit).
-  function checkFormula(stack, expression, { requireAll = false, prefer = null } = {}) {
+  // target: the number to make (10; a boss asks its own, as 20), or a list of them (a boss with its
+  // weak spots found): any one of them will do, and the result says which.
+  function checkFormula(stack, expression, { requireAll = false, prefer = null, target = 10 } = {}) {
     const source = closeParentheses(expression.split(" ").join(""));
     if (!source) throw new ExpressionError("式を入力してください。");
     if (/[^0-9+\-*/()^!r_log']/.test(source)) throw new ExpressionError("使用できない文字が含まれています。");
@@ -548,8 +552,11 @@
     }
     const parser = new ExpressionParser(source);
     const value = parser.parse();
-    if (!value.equals(10)) throw new ExpressionError(`計算結果は ${value} です。10ではありません。`);
-    return { value, used, source, inventoryProcessing: parser.inventoryProcessing };
+    const targets = Array.isArray(target) ? target : [target];
+    const made = targets.find((each) => value.equals(each));
+    if (made === undefined) throw new ExpressionError(`計算結果は ${value} です。${targets.join("・")}ではありません。`);
+    return { value, used, source, inventoryProcessing: parser.inventoryProcessing, zeroPowerZero: parser.zeroPowerZero,
+             target: made };
   }
 
   return {
