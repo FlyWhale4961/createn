@@ -51,8 +51,8 @@ jobs:
           mkdir -p _site/audio
           cp web/index.html web/style.css _site/
           cp -r web/js _site/js
-          cp *.mp3 _site/audio/
-          sed -i 's|<meta name="createn-audio-folder" content="../">|<meta name="createn-audio-folder" content="audio/">|' _site/index.html
+          cp audio/*.mp3 _site/audio/
+          sed -i 's|<meta name="createn-audio-folder" content="../audio/">|<meta name="createn-audio-folder" content="audio/">|' _site/index.html
           grep -q 'content="audio/"' _site/index.html # 書き換えに失敗したら止める
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

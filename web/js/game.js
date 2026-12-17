@@ -189,6 +189,7 @@
       this.applyExtraReward = null; // (entry) -> the line saying what one that acts at once did
       this.extraAwards = null; // a boss's own 芸術点: (used cards, source) -> [[title, points]]
       this.stackName = ""; // which stack the limit belongs to, where there are several (Β: "偶数の")
+      this.priceExtra = 0; // added to every price in the shop (Ε's 中の腕)
       this.cardFilter = null; // a boss's rule: (card) -> may this card be used now (Β: no sealed card)
       this.formulaRule = null; // a boss's rule: ({ source }) -> throws ExpressionError when it may not be written
       this.lastAwards = [];
@@ -331,7 +332,7 @@
         const immediate = this.applyImmediateItem(reward);
         result = `${source}から「${reward.name}」を入手し、即時発動しました！\n${immediate}`;
       } else {
-        this.inventory.push(reward);
+        this.inventory.push(reward.boss ? { ...reward } : reward); // a boss's item keeps its own state (癒しのアミュレット)
         result = `${source}から「${reward.name}」を入手しました！`;
       }
       this.lastRewardKey = reward.key;
@@ -547,13 +548,13 @@
           this.syncMallets();
           this.malletCounts.splice(this.inventory.slice(0, index).filter((held) => held.key === "magic_mallet").length, 1);
         }
-        this.inventory[index] = entry;
+        this.inventory[index] = entry.boss ? { ...entry } : entry;
         this.notify("discarded_for_purchase", discarded.key);
         this.notify("purchased_item", entry.key);
         return null;
       }
       this.points -= price;
-      this.inventory.push(entry);
+      this.inventory.push(entry.boss ? { ...entry } : entry); // a boss's item keeps its own state
       this.notify("purchased_item", entry.key);
       return null;
     }
@@ -614,10 +615,10 @@
       return UNLEASHED_KEYS.has(entry.key) ? this.difficulty.unleashedPrice : entry.price;
     }
 
-    // What the item costs now: VIP会員証 halves it (rounded down).
+    // What the item costs now: VIP会員証 halves it (rounded down); a boss may add to it (priceExtra).
     priceOf(entry) {
       const price = this.listPrice(entry);
-      return this.discountApplies(entry) ? Math.floor(price / 2) : price;
+      return (this.discountApplies(entry) ? Math.floor(price / 2) : price) + this.priceExtra;
     }
 
     // One charge counter per VIP会員証 held: new cards start full, cards given away drop theirs.

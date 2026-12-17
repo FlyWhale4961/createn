@@ -11,9 +11,14 @@
   // Tracks played quieter than the BGM setting (the same as MUSIC_GAIN in createn.py).
   const MUSIC_GAIN = { "createn.mp3": 0.6 };
 
+  // A sound effect is waited for at most this long (or its own length and a little more), so that a
+  // device that plays nothing never holds the game (the 「=10」 of iPhone Safari with sound not allowed).
+  const EFFECT_WAIT_MS = 4000;
+  const EFFECT_GRACE_MS = 300;
+
   class GameAudio {
     // folder: where the mp3 files are, relative to the page. makeAudio is replaced in tests.
-    constructor({ folder = "../", config = { bgm_volume: 50, se_volume: 100 }, makeAudio } = {}) {
+    constructor({ folder = "../audio/", config = { bgm_volume: 50, se_volume: 100 }, makeAudio } = {}) {
       this.folder = folder;
       this.bgmVolume = config.bgm_volume;
       this.seVolume = config.se_volume;
@@ -70,19 +75,45 @@
       }
     }
 
+    // How far into this piece of music it is playing now (seconds; a loop starts again from 0), or null
+    // when it is not the music playing (or it could not play). For pictures that keep time with the music.
+    musicPosition(file) {
+      const music = this.music_;
+      if (!music || music.file !== file || music.element.error || music.element.paused) return null;
+      return music.element.currentTime || 0;
+    }
+
+    // Jump within the music playing now (for the 開発用 timing panel).
+    seekMusic(file, seconds) {
+      if (this.music_ && this.music_.file === file) this.music_.element.currentTime = Math.max(0, seconds);
+    }
+
     // A sound effect. The promise resolves when it has finished (or could not play).
     // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
     // onStart(elapsed) is called once it is heard, with a function giving the seconds played so far
     // (for pictures that keep time with the sound).
+    // The promise never waits for ever: a sound that cannot play (or never says it ended) lets go
+    // after its length (once known) or EFFECT_WAIT_MS — the game must not stop on a silent device.
     effect(file, { level = null, onStart = null } = {}) {
       const element = this.makeAudio(this.url(file));
       element.volume = level ?? this.seVolume / 100;
       return new Promise((resolve) => {
+        const timer = setTimeout(resolve, EFFECT_WAIT_MS);
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
         if (onStart) element.addEventListener("playing", () => onStart(() => element.currentTime), { once: true });
-        element.addEventListener("ended", resolve);
-        element.addEventListener("error", resolve);
+        element.addEventListener("ended", done);
+        element.addEventListener("error", done);
+        element.addEventListener("loadedmetadata", () => {
+          if (Number.isFinite(element.duration)) {
+            clearTimeout(timer);
+            setTimeout(resolve, element.duration * 1000 + EFFECT_GRACE_MS);
+          }
+        });
         const attempt = element.play();
-        if (attempt && attempt.catch) attempt.catch(resolve);
+        if (attempt && attempt.catch) attempt.catch(done);
       });
     }
 
@@ -105,7 +136,7 @@
   // a folder (file://), so the page uses it only when served from a web address.
   class WebGameAudio {
     // makeContext and load are replaced in tests.
-    constructor({ folder = "../", config = { bgm_volume: 50, se_volume: 100 }, makeContext, load } = {}) {
+    constructor({ folder = "../audio/", config = { bgm_volume: 50, se_volume: 100 }, makeContext, load } = {}) {
       this.folder = folder;
       this.bgmVolume = config.bgm_volume;
       this.seVolume = config.se_volume;
@@ -138,10 +169,11 @@
       return this.context;
     }
 
-    // Call from a click or key press: browsers start sound only after the player has done something.
+    // Call from a click, a touch or a key press: browsers start sound only after the player has done
+    // something (iPhone and iPad also stop it — "interrupted" — after a call or the app was left).
     unlock() {
       const context = this.ensureContext();
-      if (context.state === "suspended" && context.resume) {
+      if (context.state !== "running" && context.resume) {
         const attempt = context.resume();
         if (attempt && attempt.catch) attempt.catch(() => {});
       }
@@ -173,10 +205,18 @@
       const gain = context.createGain();
       gain.gain.value = this.bgmLevel(parts[0].file);
       gain.connect(context.destination);
-      this.music_ = { sources: [], gain, file: parts[0].file };
+      const music = (this.music_ = { sources: [], gain, file: parts[0].file, parts, starts: null, failed: false });
       Promise.all(parts.map((part) => this.buffer(part.file))).then((buffers) => {
-        if (generation !== this.generation || buffers.some((buffer) => !buffer)) return;
+        if (generation !== this.generation) return;
+        if (buffers.some((buffer) => !buffer)) {
+          music.failed = true;
+          return;
+        }
         let at = context.currentTime + 0.05;
+        music.starts = parts.map((part, index) => {
+          const begin = at + buffers.slice(0, index).reduce((sum, buffer) => sum + buffer.duration, 0);
+          return { file: part.file, begin, duration: buffers[index].duration, loop: part.loop };
+        });
         parts.forEach((part, index) => {
           const source = context.createBufferSource();
           source.buffer = buffers[index];
@@ -213,12 +253,51 @@
       }
     }
 
+    // How far into this piece of music it is playing now (seconds; a loop starts again from 0), or null
+    // when it is not among the music playing (or it could not be read). 0 while it is still being read.
+    musicPosition(file) {
+      const music = this.music_;
+      if (!music || music.failed || !music.parts.some((part) => part.file === file)) return null;
+      if (!music.starts) return 0;
+      const part = music.starts.find((each) => each.file === file);
+      const t = this.context.currentTime - part.begin;
+      if (t < 0) return 0;
+      return part.loop ? t % part.duration : Math.min(t, part.duration);
+    }
+
+    // Jump within a looping piece played alone (for the 開発用 timing panel).
+    seekMusic(file, seconds) {
+      const music = this.music_;
+      if (!music || !music.starts || music.parts.length !== 1 || music.file !== file) return;
+      const part = music.starts[0];
+      for (const source of music.sources) {
+        try {
+          source.stop();
+        } catch (error) {
+          // already stopped
+        }
+      }
+      const context = this.context;
+      const source = context.createBufferSource();
+      source.buffer = music.sources[0].buffer;
+      source.loop = part.loop;
+      source.connect(music.gain);
+      const offset = Math.max(0, seconds) % part.duration;
+      source.start(context.currentTime, offset);
+      part.begin = context.currentTime - offset;
+      music.sources = [source];
+    }
+
     // A sound effect. The promise resolves when it has finished (or could not play).
     // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
+    // Never waits for ever either: on iPhone and iPad a context that is not running (not yet allowed,
+    // or interrupted) never says a sound ended, so it lets go after the sound's length.
     effect(file, { level = null, onStart = null } = {}) {
       this.ensureContext();
-      return this.buffer(file).then((buffer) => new Promise((resolve) => {
+      const loaded = Promise.race([this.buffer(file), new Promise((resolve) => setTimeout(() => resolve(null), EFFECT_WAIT_MS))]);
+      return loaded.then((buffer) => new Promise((resolve) => {
         if (!buffer) return resolve();
+        setTimeout(resolve, buffer.duration * 1000 + EFFECT_GRACE_MS);
         const source = this.context.createBufferSource();
         source.buffer = buffer;
         if (level === null) source.connect(this.seGain);

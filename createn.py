@@ -104,7 +104,7 @@ class GameAudio:
         return "" if error else status.value
 
     def _open(self, filename: str, alias: str) -> bool:
-        path = Path(__file__).resolve().parent / filename
+        path = sound_folder() / filename
         return self._command(f'open "{path}" type mpegvideo alias {alias}')
 
     def _bgm_level(self) -> int:
@@ -239,10 +239,15 @@ class GameAudio:
 ACHIEVEMENT_SOUND = "achieve.mp3"
 
 
+def sound_folder() -> Path:
+    """Where the sound files are: the audio folder next to the game (both versions share it)."""
+    return Path(__file__).resolve().parent / "audio"
+
+
 def achievement_sound(rarity: str) -> str:
     """achieve_<rarity>.mp3 if such a file is present (e.g. achieve_SS.mp3), else achieve.mp3."""
     special = f"achieve_{rarity}.mp3"
-    if (Path(__file__).resolve().parent / special).exists():
+    if (sound_folder() / special).exists():
         return special
     return ACHIEVEMENT_SOUND
 
@@ -302,15 +307,15 @@ ALL_CLEAR_SOUND = "Allclear.mp3"
 
 
 def first_present(*filenames: str) -> str | None:
-    """The first of these sound files that sits next to the game, or None."""
-    folder = Path(__file__).resolve().parent
+    """The first of these sound files that is in the audio folder, or None."""
+    folder = sound_folder()
     return next((name for name in filenames if (folder / name).exists()), None)
 ALL_CLEAR = "All Clear！"
 
 
 def equal_sound() -> str:
     """The "=10" hit; falls back to the reveal sound if the new file has not been added yet."""
-    if (Path(__file__).resolve().parent / EQUAL_SOUND).exists():
+    if (sound_folder() / EQUAL_SOUND).exists():
         return EQUAL_SOUND
     return "10kansei_open.mp3"
 

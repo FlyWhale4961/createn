@@ -24,7 +24,7 @@
   const DEFAULT_KEYS = Object.fromEntries(KEY_MAP_SYMBOLS.map((symbol) => [symbol, symbol]));
   Object.assign(DEFAULT_KEYS, { log: "l", restart: "c" }); // l types log; c starts again at once
   const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false,
-    key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
+    make10_music: "default", key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
 
   // Letters are one key whatever the case: Shift+K is k.
   const normalizeKey = (key) => (typeof key === "string" && /^[A-Za-z]$/.test(key) ? key.toLowerCase() : key);
@@ -232,6 +232,8 @@
       // As GameAudio reads config.json: the wait is on unless turned off, the lock button off unless on.
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
+      // Make10モードの曲: "default" (each difficulty's own) or a boss's key (only once that boss is beaten).
+      if (typeof data.make10_music === "string" && /^(default|\d)$/.test(data.make10_music)) config.make10_music = data.make10_music;
       // Version 2 kept extra keys beside the usual ones; as changed keys they behave the same, since
       // the usual key still types itself. All the changes are read first, and only then is a shared key
       // looked for: a key taken from a symbol that itself moved later in the list (")" on c, with

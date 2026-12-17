@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- 音声ファイルの場所。公開用の手順（.github/workflows/pages.yml）で audio/ に書き換わる -->
-  <meta name="createn-audio-folder" content="../">
+  <meta name="createn-audio-folder" content="../audio/">
   <title>CreaTEN（クリエイテン）</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="style.css">
@@ -57,6 +57,7 @@
             <button id="open-pilgrimage" class="button pilgrimage-tile" type="button"></button>
             <!-- 開発用：URLの末尾に #boss を付けたときだけ出る（解放の条件を飛ばして Β と戦う） -->
             <button id="open-boss" class="button gold" type="button" hidden>開発用：Β と戦う</button>
+            <button id="open-boss-5" class="button gold" type="button" hidden>開発用：Ε と戦う</button>
             <button id="open-quiz" class="button gold" type="button">一問一答</button>
             <button id="open-manual" class="button mint" type="button">ルール説明</button>
             <button id="open-items" class="button mint" type="button">アイテム一覧</button>
@@ -69,6 +70,9 @@
           <h2>設定</h2>
           <label class="slider">BGM <input id="bgm-volume" type="range" min="0" max="100" step="5"> <span id="bgm-value"></span></label>
           <label class="slider">効果音 <input id="se-volume" type="range" min="0" max="100" step="5"> <span id="se-value"></span></label>
+          <!-- 撃破したボスの曲を Make10モードで（ボスを1体でも倒すまでは出さない） -->
+          <label id="make10-music-row" class="music-choice" hidden>Make10モードの曲
+            <select id="make10-music"></select></label>
           <label class="check"><input id="shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
           <label class="check"><input id="show-shop-lock" type="checkbox"> ショップ縛りボタンを表示する</label>
           <button id="open-key-map" class="button mint space-top" type="button">キー割り当て</button>
@@ -384,6 +388,7 @@
   <script src="js/achievements.js"></script>
   <script src="js/records.js"></script>
   <script src="js/content.js"></script>
+  <script src="js/wording.js"></script>
   <script src="js/boss_glyphs.js"></script>
   <script src="js/boss.js"></script>
   <script src="js/pilgrimage.js"></script>

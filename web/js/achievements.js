@@ -144,7 +144,14 @@
     achievement("two_swords", "二刀流", "S", "［巡礼］二の神殿の主を、HPが5以上残った状態で撃破する"),
     achievement("three_arrows", "3本の矢", "S", "［巡礼］二の神殿の主との戦いで、モードが切り替わるまでに3回攻撃する"),
     achievement("blink_warning", "点滅注意！", "S", "［巡礼］二の神殿の主との戦いで、攻撃の頻度を1ドローにつき1回にする"),
-  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "2" }));
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "2" })).concat([
+    achievement("pilgrim_beat_5", "討伐-五", "B", "［巡礼］五の神殿の主を撃破する"),
+    achievement("pilgrim_conquer_5", "征服-五", "A", "［巡礼］五の神殿の主をノーコンティニューで撃破する"),
+    achievement("robustness", "ロバストネス", "S", "［巡礼］五の神殿の主を、HPが5以上残った状態で撃破する"),
+    achievement("my_turn", "ずっと俺のターン", "A", "［巡礼］五の神殿の主との戦いで、チャンスを3回続ける"),
+    achievement("samurai_mercy", "武士の情け", "S", "［巡礼］五の神殿の主との戦いで、すべての部位を壊す前に発狂させる"),
+    achievement("seize_the_chance", "機を見るに敏", "A", "［巡礼］五の神殿の主との戦いで、1回のチャンスの間に、数を作って合わせて25以上のダメージを与える"),
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "5" })));
 
   // The modes of the 実績 page's filter: ［スピード］ and ［巡礼］ mark theirs, the rest are Make10モード's.
   const ACHIEVEMENT_MODES = ["make10", "speed", "pilgrimage"];

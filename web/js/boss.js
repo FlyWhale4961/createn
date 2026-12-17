@@ -33,17 +33,25 @@
   // the boss's own). held: kept in the item slots; otherwise it acts when bought.
   const BOSS_ITEMS = [
     { key: "boss_power", boss: true, held: true, kind: "強化", name: "力の札", price: 3, description: "使うと、次の3回、作ったときのダメージが2倍" },
-    { key: "boss_guard", boss: true, kind: "防御", name: "プロテクトプロンプト", price: 1, description: "ボスの攻撃を1回防ぐ" },
+    { key: "boss_guard", boss: true, held: true, kind: "防御", name: "プロテクトプロンプト", price: 1, description: "使うと、次に来るボスの攻撃を1回防ぐ" },
     { key: "boss_heal", boss: true, held: true, kind: "回復", name: "癒しのアミュレット", price: 5,
-      description: "［パッシブ］ドローのたびにHPが少しずつ回復する（20ドローでハート1つ分）" },
+      description: "［パッシブ］ドローのたびにHPが少しずつ回復する（20ドローでハート1つ分）。回復するたびに1/3の確率で砕ける" },
     { key: "boss_vial", boss: true, kind: "回復", name: "エリクサーの空き瓶", price: 3, description: "最大HPが1増える" },
     // Β's own: how often it switches the stacks, and a bag to carry cards from one stack to the other.
     { key: "boss_faster", boss: true, kind: "Β", name: "スピードアップ", price: 1, description: "Β がスタックを切り替える間隔が1ドロー短くなる" },
     { key: "boss_slower", boss: true, kind: "Β", name: "スピードダウン", price: 1, description: "Β がスタックを切り替える間隔が1ドロー長くなる" },
-    { key: "boss_bag", boss: true, held: true, kind: "Β", name: "持ち込み袋", price: 3,
+    { key: "boss_bag", boss: true, held: true, kind: "Β", name: "持ち込み袋", price: 5,
       description: "［パッシブ］カードを2枚まで入れておき、いつでも取り出せる。もう一方のスタックへ運べる" },
+    // Ε's own (used from the item slots).
+    { key: "boss_accent", boss: true, held: true, kind: "Ε", name: "アクセント", price: 3,
+      description: "使うと、今の番の部位に印を付ける。その部位へのダメージが本体にも届く。発狂中は効かない" },
+    { key: "boss_unison", boss: true, held: true, kind: "Ε", name: "ユニゾン", price: 2,
+      description: "使うと、次の部位の番がチャンスになる。次がもともとチャンスなら、その次まで持ち越す" },
+    { key: "boss_fermata", boss: true, held: true, kind: "Ε", name: "フェルマータ", price: 1,
+      description: "使うと、次の番も今の番が続く。その次からは曲のとおり" },
   ];
   const SHARED_ITEMS = ["boss_guard", "boss_power", "boss_heal", "boss_vial"];
+  const AMULET_HEARTS = 3; // 癒しのアミュレット mends this many hearts on average: each one breaks it with 1/3
   const bossItem = (key) => BOSS_ITEMS.find((entry) => entry.key === key);
 
   // ---------- Β: even and odd (parityKind) ----------
@@ -189,6 +197,262 @@
     return kind;
   }
 
+  // ---------- Ε: five parts and the music (chorusKind) ----------
+  // Ε is made of five parts, one for each voice of its music (boss_5.mp3: 100 BPM, 4/4, 48 bars that loop).
+  // Each voice has 8 bars (its 4 to shine, then 4 of chorus): while they play, blows reach that part. The
+  // last 8 bars (gathering, then all singing as one) are the chance (チャンス): a number made reaches every
+  // part still standing (a draw none). The music moves the turns: the page reads where it is, sounds the
+  // charge a beat before the turn changes and calls switchTo with the impact. A standing part shields the
+  // body: a blow in its turn takes only the part (unless アクセント marks it), and reaches the body only
+  // once that part is broken (in the chance: once any part is broken).
+  // A standing part hinders the player in its own turn (妨害). In the frenzy every part comes back at once
+  // and hinders always — a little less hard — and no blow reaches a part any more: only the body.
+  const CHORUS = {
+    beat: 0.6, bar: 2.4, turn: 19.2, loop: 115.2, // seconds: a beat, a bar, a voice's 8 bars, the whole song
+    chargeBefore: 0.8, // the charge sounds this long before the music changes voice (1.33 beats)…
+    impactGap: 0, // …and the impact (with the change of turn) as soon as the charge has ended
+    // (both set by ear with the 開発用 timing panel, 2026-12-17; the impact may land a little before the
+    // music's own change)
+    partHp: 100,
+    // 妨害: [in its turn, in the frenzy]
+    stackCut: [3, 2], // 縦の柱: the stack's limit lower (cards over it are frozen till it ends)
+    drawDamage: [0, 0.1], // 上の腕: a draw's blow
+    priceUp: [3, 2], // 中の腕: every price in a shop opened while it hinders
+    drawTime: [0, 1], // 下の腕: seconds a draw adds
+    makeTime: [0, 3], // 下の腕: seconds a number made adds
+    artScale: [0, 0.5], // 心臓: the attack's multiplier: 0 = back to ×1; else multiplied by this
+  };
+  const EPSILON_PARTS = [
+    // hindrance: in its turn; frenzied: in the frenzy (the same hindrance, a little less hard).
+    { key: "pillar", name: "縦の柱", numeral: "Ⅰ", voice: "メロ1", hindrance: "スタックの上限 −3", frenzied: "スタックの上限 −2" },
+    { key: "upper", name: "上の腕", numeral: "Ⅱ", voice: "メロ2", hindrance: "ドローでダメージを与えられない",
+      frenzied: "ドローのダメージが0.1になる" },
+    { key: "middle", name: "中の腕", numeral: "Ⅲ", voice: "メロ3", hindrance: "ショップの値段 +3P", frenzied: "ショップの値段 +2P" },
+    { key: "lower", name: "下の腕", numeral: "Ⅳ", voice: "メロ4", hindrance: "ドローでも数を作っても時間が増えない",
+      frenzied: "時間はドローで+1秒、数を作って+3秒しか増えない" },
+    { key: "heart", name: "心臓", numeral: "Ⅴ", voice: "バス", hindrance: "攻撃力の倍率が×1になる", frenzied: "攻撃力の倍率が半分になる" },
+  ];
+  const CHANCE = EPSILON_PARTS.length; // the turn after the five voices: every part at once (チャンス)
+
+  // Which turn the music is in at this many seconds: 0–4 a part's, 5 the chance.
+  function turnAt(seconds) {
+    const t = ((seconds % CHORUS.loop) + CHORUS.loop) % CHORUS.loop;
+    return Math.min(CHANCE, Math.floor(t / CHORUS.turn + 1e-9)); // 96 / 19.2 is 4.999… in floating point
+  }
+
+  function chorusKind(fight) {
+    const game = fight.game;
+    const kind = {
+      name: "chorus",
+      turn: 0, // the turn in force (usually the music's; ユニゾン and フェルマータ may change it)
+      musicTurn: 0, // the music's own turn, as last landed
+      hp: Object.fromEntries(EPSILON_PARTS.map((part) => [part.key, CHORUS.partHp])),
+      blocked: false, // this turn's hindrance stopped by プロテクトプロンプト
+      limitCut: 0, // how far 縦の柱 has lowered the limit just now
+      pillarOn: false,
+      frozen: [], // cards over its limit: out of the stack (see-through, not usable) till it ends
+      accents: new Set(), // parts marked by アクセント: their blows reach the body too
+      unison: 0, // ユニゾン waiting: the next part's turn becomes the chance
+      fermata: null, // フェルマータ waiting: the next turn is this one again
+      chanceRun: 0, // chances in a row (ずっと俺のターン at 3)
+      turnCount: 0, // turns so far (each switch one more), so one chance can be told from the next
+      chanceDamage: { turn: -1, total: 0 }, // the damage dealt in one chance (機を見るに敏 at 25)
+      mercy: false, // the frenzy came with a part still standing (武士の情け)
+
+      part(turn = this.turn) {
+        return turn < CHANCE ? EPSILON_PARTS[turn] : null;
+      },
+      standing(key) {
+        return this.hp[key] > 0;
+      },
+      anyBroken() {
+        return EPSILON_PARTS.some((part) => !this.standing(part.key));
+      },
+      // How hard a hindrance is: in its turn, or (a little less) in the frenzy.
+      strength(values) {
+        return values[fight.frenzy ? 1 : 0];
+      },
+      // What a part's hindrance does now (in the frenzy its own, lighter numbers).
+      hindranceText(part) {
+        return fight.frenzy ? part.frenzied : part.hindrance;
+      },
+      // The parts that hinder the player now.
+      hindrances() {
+        const on = new Set();
+        const now = this.part();
+        if (fight.frenzy) {
+          for (const part of EPSILON_PARTS) if (this.standing(part.key)) on.add(part.key);
+          if (now && this.blocked) on.delete(now.key);
+        } else if (now && this.standing(now.key) && !this.blocked) on.add(now.key);
+        return on;
+      },
+      hindered(key) {
+        return this.hindrances().has(key);
+      },
+      // 縦の柱 in place. As its hindrance comes the limit drops, and cards over the new limit (chosen at
+      // random) are frozen: taken out of the stack, shown see-through, not usable — coming in costs no heart,
+      // and waiting does not help either. A draw over the limit costs a heart as usual. When it ends the
+      // limit is back and the frozen cards return (at the end of the stack). Returns the cards frozen now.
+      sync() {
+        const want = this.hindered("pillar") ? this.strength(CHORUS.stackCut) : 0;
+        const frozenNow = [];
+        if (want > this.limitCut) {
+          game.limit -= want - this.limitCut;
+          this.limitCut = want;
+          while (game.stack.length > game.limit) {
+            const [card] = game.stack.splice(Math.floor(fight.random() * game.stack.length), 1);
+            frozenNow.push(card);
+          }
+          this.frozen.push(...frozenNow);
+        } else if (want < this.limitCut) {
+          game.limit += this.limitCut - want;
+          this.limitCut = want;
+          const room = game.limit - game.stack.length;
+          const back = want === 0 ? this.frozen.length : Math.max(0, Math.min(this.frozen.length, room));
+          game.stack.push(...this.frozen.splice(0, back));
+        }
+        this.pillarOn = want > 0;
+        return frozenNow;
+      },
+      // 中の腕: what a shop opened now adds to its prices (decided as it opens, for the whole visit).
+      shopPriceUp() {
+        return this.hindered("middle") ? this.strength(CHORUS.priceUp) : 0;
+      },
+      // The music has moved on (Ε's attack): the turn it brings — or the one フェルマータ or ユニゾン
+      // put in its place — and its part, if it stands, hinders the player unless プロテクトプロンプト
+      // stops it for this turn.
+      switchTo(musicTurn) {
+        this.musicTurn = musicTurn;
+        let turn = musicTurn;
+        let by = null;
+        if (this.fermata !== null) {
+          turn = this.fermata;
+          this.fermata = null;
+          by = "fermata";
+        } else if (this.unison > 0 && musicTurn !== CHANCE) {
+          turn = CHANCE;
+          this.unison -= 1;
+          by = "unison";
+        }
+        this.chanceRun = turn === CHANCE ? (this.turn === CHANCE ? this.chanceRun + 1 : 1) : 0;
+        this.turnCount += 1;
+        this.turn = turn;
+        this.blocked = false;
+        const part = this.part();
+        const hinders = Boolean(part && this.standing(part.key));
+        let guarded = false;
+        if (hinders && fight.guards > 0) {
+          fight.guards -= 1;
+          this.blocked = guarded = true;
+        }
+        const frozen = this.sync();
+        return { turn, musicTurn, by, part, hinders, guarded, frozen, chanceRun: this.chanceRun };
+      },
+      // What the moment of writing a number decides (its blow lands a little later, after the show).
+      // heart: null, or how 心臓 changes the multiplier (0: back to ×1; 0.5: halved).
+      snapshot() {
+        return { turn: this.turn, turnCount: this.turnCount, heart: this.hindered("heart") ? this.strength(CHORUS.artScale) : null,
+                 makeTime: this.hindered("lower") ? this.strength(CHORUS.makeTime) : null };
+      },
+      drawDamage(base) {
+        return this.hindered("upper") ? this.strength(CHORUS.drawDamage) : base;
+      },
+      // 下の腕: the seconds a draw adds while it hinders (null: as usual).
+      drawTime() {
+        return this.hindered("lower") ? this.strength(CHORUS.drawTime) : null;
+      },
+      // Where a blow in this turn would go (without striking): the parts, and whether the body too.
+      targetsFor(turn = this.turn, { draw = false } = {}) {
+        if (fight.frenzy) return { parts: [], body: true }; // the parts can no longer be struck
+        if (turn < CHANCE) {
+          const part = EPSILON_PARTS[turn];
+          return this.standing(part.key) ? { parts: [part], body: this.accents.has(part.key) } : { parts: [], body: true };
+        }
+        const parts = draw ? [] : EPSILON_PARTS.filter((part) => this.standing(part.key));
+        return { parts, body: this.anyBroken() || parts.some((part) => this.accents.has(part.key)) };
+      },
+      // A blow in a turn: the turn's part takes it while it stands; once broken, the body does. In the
+      // chance a number reaches every standing part (a draw none), and the body once any part is broken.
+      hit(amount, turn = this.turn, { draw = false } = {}) {
+        const way = this.targetsFor(turn, { draw });
+        const targets = way.parts;
+        const body = way.body ? amount : 0;
+        const broken = [];
+        for (const part of targets) {
+          this.hp[part.key] = Math.max(0, this.hp[part.key] - amount);
+          if (this.hp[part.key] === 0) broken.push(part);
+        }
+        if (broken.length) this.sync();
+        return { targets, broken, body };
+      },
+      // Ε's own items, used from the item slots. Throws (an ExpressionError, kept) when it cannot be used now.
+      useItem(entry) {
+        if (entry.key === "boss_accent") {
+          const part = this.part();
+          if (fight.frenzy || !part || !this.standing(part.key)) {
+            throw new ExpressionError("今は印を付けられる部位がありません。部位の番に使ってください。");
+          }
+          if (this.accents.has(part.key)) throw new ExpressionError(`${part.name}にはもうアクセントが付いています。`);
+          this.accents.add(part.key);
+          return `${part.numeral} ${part.name}にアクセント！ この部位へのダメージが、本体にも届く。`;
+        }
+        if (entry.key === "boss_unison") {
+          this.unison += 1;
+          return "ユニゾン：次の部位の番が、チャンスになる。";
+        }
+        if (entry.key === "boss_fermata") {
+          if (this.fermata !== null) throw new ExpressionError("フェルマータはもう掛かっています。");
+          this.fermata = this.turn;
+          const part = this.part();
+          return `フェルマータ：次の番も${part ? `${part.numeral} ${part.name}` : "チャンス"}の番が続く。`;
+        }
+        return null;
+      },
+      // What is waiting, for the line of buffs under the gauge.
+      buffs() {
+        return [
+          this.unison ? `ユニゾン${this.unison > 1 ? ` ×${this.unison}` : ""}` : "",
+          this.fermata !== null ? "フェルマータ" : "",
+          ...[...this.accents].filter((key) => this.standing(key))
+            .map((key) => `アクセント ${EPSILON_PARTS.find((part) => part.key === key).numeral}`),
+        ].filter(Boolean);
+      },
+      // The damage of a number written in the chance (draws do not count), added to that one chance's (a chance carried on by
+      // フェルマータ or ユニゾン is a new one: each 8 bars count by themselves). The chance's total, or null.
+      tally(amount, at = null) {
+        const turn = at ? at.turn : this.turn;
+        const count = at ? at.turnCount : this.turnCount;
+        if (turn !== CHANCE || !amount) return null;
+        if (this.chanceDamage.turn !== count) this.chanceDamage = { turn: count, total: 0 };
+        this.chanceDamage.total += amount;
+        return this.chanceDamage.total;
+      },
+      // 発狂: every part comes back (and hinders from now on, always).
+      frenzied() {
+        this.mercy = EPSILON_PARTS.some((part) => this.standing(part.key)); // 武士の情け
+        for (const part of EPSILON_PARTS) this.hp[part.key] = CHORUS.partHp;
+        this.sync();
+      },
+      rule() {},
+      drawFilter() {
+        return true;
+      },
+      awards() {
+        return [];
+      },
+      resetPresent() {
+        game.stack = [];
+        this.frozen = []; // they were part of the stack that was lost
+        this.sync();
+      },
+      resetAll() {
+        this.resetPresent();
+      },
+    };
+    kind.sync();
+    return kind;
+  }
+
   // ---------- the bosses ----------
   // key: the temple's digit. attackEvery: draws between two attacks (until items or the frenzy change it).
   const BOSSES = {
@@ -199,6 +463,17 @@
       lore: "Β は偶数と奇数を司る。偶数モードと奇数モードにはそれぞれ専用のスタックがあり、Β の攻撃でモードが入れ替わると、"
         + "もう一方のスタックで戦うことになる（はじめは8ドローごとに入れ替わる）。ドローで引けるのはそのモードの数字だけで、"
         + "使えるのも原則としてそのモードの数字だけ。",
+    },
+    // Ε: no attack by draws (attackEvery null); its music moves the turns (chorusKind). No intro: one file loops.
+    "5": {
+      key: "5", upper: "Ε", lower: "ε", name: "イプシロン", title: "五の神殿の主", target: 50, hp: 500, lives: 5,
+      frenzyAt: 0.2, // its frenzy (every hindrance, always; no time added) is hard: it comes later, at 100
+      intro: null, music: "boss_5.mp3", clear: "boss_5_clear.mp3", attackEvery: null,
+      items: ["boss_accent", "boss_unison", "boss_fermata"], kind: chorusKind,
+      guards: "妨害", // what プロテクトプロンプト stops in this fight (by default: 攻撃)
+      lore: "Ε は五つの部位から成り、旋律が移るたびに、攻撃の届く部位も移り変わる。部位が残っているあいだ、本体には攻撃が届かず、"
+        + "その部位の番には妨害を受ける。壊せば妨害は消え、その部位の番には本体を叩ける。曲の終わりはチャンス。"
+        + "作った数が、残るすべての部位に届く。",
     },
   };
 
@@ -233,8 +508,13 @@
       game.cardFilter = (card) => !(this.kind.sealedCard && this.kind.sealedCard(card));
       game.extraAwards = (used, source) => this.kind.awards(used, source);
       // 打ち出の小槌 (and ビックリ箱) may give the fight's own items too.
-      game.extraRewards = () => [...SHARED_ITEMS, ...(def.items || [])].map(bossItem);
+      game.extraRewards = () => [...SHARED_ITEMS, ...(def.items || [])].map((key) => this.item(key));
       game.applyExtraReward = (entry) => this.applyItem(entry);
+    }
+
+    // The share of its strength under which it goes into its frenzy (a boss may have its own).
+    get frenzyAt() {
+      return this.def.frenzyAt ?? FRENZY_AT;
     }
 
     get targets() {
@@ -250,10 +530,11 @@
     damage(amount) {
       this.hp -= amount;
       this.dealt += amount;
-      const frenzy = !this.frenzy && this.hp > 0 && this.hp <= this.def.hp * FRENZY_AT;
+      const frenzy = !this.frenzy && this.hp > 0 && this.hp <= this.def.hp * this.frenzyAt;
       if (frenzy) {
         this.frenzy = true;
-        if (!this.charging) this.untilAttack = Math.min(this.untilAttack, this.nextAttack());
+        if (!this.charging && this.every) this.untilAttack = Math.min(this.untilAttack, this.nextAttack());
+        if (this.kind.frenzied) this.kind.frenzied(); // Ε: every part back, hindering always
       }
       return { beaten: this.hp <= 0, frenzy };
     }
@@ -262,25 +543,38 @@
     // A draw that went over the limit is settled first (a heart and that stack); the attack comes later.
     afterDraw() {
       const mended = this.mendStep();
-      const { beaten, frenzy } = this.damage(DRAW_DAMAGE);
+      const amount = this.kind.drawDamage ? this.kind.drawDamage(DRAW_DAMAGE) : DRAW_DAMAGE;
+      const parts = this.kind.hit ? this.kind.hit(amount, undefined, { draw: true }) : null; // Ε: its parts first
+      const { beaten, frenzy } = this.damage(parts ? parts.body : amount);
+      if (this.kind.sync) this.kind.sync();
       let attack = false;
-      if (!beaten) {
+      if (!beaten && this.every) {
         this.untilAttack -= 1;
         if (this.untilAttack <= 0 && !this.game.stackOver) {
           this.untilAttack = this.nextAttack();
           attack = true;
         }
       }
-      return { mended, beaten, frenzy, attack, amount: DRAW_DAMAGE };
+      return { mended, beaten, frenzy, attack, amount, body: parts ? parts.body : amount, parts };
     }
 
-    // A number made: MAKE_DAMAGE × the points it earned, twice that with 力の札.
-    afterMake(result) {
+    // A number made: MAKE_DAMAGE × the points it earned, twice that with 力の札. at: what the boss's kind
+    // decided when it was written (Ε: the turn it reaches, and 心臓's hindrance: everything ×1 — the art
+    // points and 力の札 too, which is spent all the same).
+    afterMake(result, at = null) {
       const doubled = this.power > 0;
       if (doubled) this.power -= 1;
       if (this.kind.made) this.kind.made();
-      const amount = MAKE_DAMAGE * result.earned * (doubled ? 2 : 1);
-      return { amount, doubled, ...this.damage(amount) };
+      const heart = at ? at.heart : null; // Ε's 心臓: 0 back to ×1, or a share of the multiplier
+      const times = result.earned * (doubled ? 2 : 1);
+      const amount = MAKE_DAMAGE * (heart === null ? times : heart === 0 ? 1 : times * heart);
+      const parts = this.kind.hit ? this.kind.hit(amount, at ? at.turn : undefined) : null;
+      const body = parts ? parts.body : amount;
+      const reached = parts && (parts.targets.length || body) ? amount : 0;
+      const chanceTotal = this.kind.tally ? this.kind.tally(reached, at) : null;
+      const blow = { amount, body, doubled, heart, parts, chanceTotal, ...this.damage(body) };
+      if (this.kind.sync) this.kind.sync();
+      return blow;
     }
 
     // The draws to the next attack: the usual count, or in the frenzy a random one around it (3–10 at 8).
@@ -301,15 +595,20 @@
 
     // ----- 癒しのアミュレット (passive): each draw mends a little of the next heart -----
     mendStep() {
-      const drops = this.game.inventory.filter((held) => held.key === "boss_heal").length;
-      if (!drops || this.lives >= this.maxLives) {
+      const amulets = this.game.inventory.filter((held) => held.key === "boss_heal");
+      if (!amulets.length || this.lives >= this.maxLives) {
         this.mend = 0;
         return false;
       }
-      this.mend = Math.round((this.mend + MEND_PER_DRAW * drops) * 1000) / 1000;
+      this.mend = Math.round((this.mend + MEND_PER_DRAW * amulets.length) * 1000) / 1000;
       if (this.mend < 1) return false;
       this.lives += 1;
       this.mend = this.lives >= this.maxLives ? 0 : Math.max(0, this.mend - 1);
+      // The heart is the oldest amulet's, which may break with it: 1 in AMULET_HEARTS (3 hearts on average).
+      if (this.random() < 1 / AMULET_HEARTS) {
+        this.game.inventory.splice(this.game.inventory.indexOf(amulets[0]), 1);
+        return "broke";
+      }
       return true;
     }
 
@@ -317,7 +616,28 @@
     // The shop: the usual items (no 解き放たれた ones) and one made for the fight.
     offers(usual, rng) {
       const keys = [...SHARED_ITEMS, ...(this.def.items || [])];
-      return [...usual.filter((entry) => !["unleashed_number", "unleashed_operator"].includes(entry.key)), bossItem(rng.choice(keys))];
+      return [...usual.filter((entry) => !["unleashed_number", "unleashed_operator"].includes(entry.key)), this.item(rng.choice(keys))];
+    }
+
+    // What プロテクトプロンプト stops in this fight: 攻撃, or (Ε) 妨害.
+    get guardsAgainst() {
+      return this.def.guards || "攻撃";
+    }
+
+    // An item as this fight sells it (プロテクトプロンプト says what it stops here).
+    item(key) {
+      const entry = bossItem(key);
+      if (key === "boss_guard") return { ...entry, description: `使うと、次に来る${this.guardsAgainst}を1回防ぐ` };
+      return entry;
+    }
+
+    // An item used from its slot (プロテクトプロンプト, Ε's): the line that says what it did; throws when it cannot be used now.
+    useItem(entry) {
+      if (entry.key === "boss_guard") {
+        this.guards += 1;
+        return `プロテクトプロンプト：次に来る ${this.def.upper} の${this.guardsAgainst}を1回防ぐ。`;
+      }
+      return this.kind.useItem ? this.kind.useItem(entry) : null;
     }
 
     // What an item that acts at once does: the line that says so.
@@ -371,7 +691,8 @@
 
   return {
     BOSSES, BOSS_ITEMS, SHARED_ITEMS, bossItem, BossFight, parityKind, PARITY, TEMPLE_LETTERS, templeLetter,
-    BOSS_RULES: { DRAW_DAMAGE, MAKE_DAMAGE, CONTINUES, FRENZY_AT, MEND_PER_DRAW, MAX_EVERY, BAG_SIZE, POWER_BLOWS,
+    chorusKind, EPSILON_PARTS, CHORUS, turnAt,
+    BOSS_RULES: { DRAW_DAMAGE, MAKE_DAMAGE, CONTINUES, FRENZY_AT, MEND_PER_DRAW, MAX_EVERY, BAG_SIZE, POWER_BLOWS, AMULET_HEARTS,
                   OPERATOR_SHARE, RULE_BREAK },
   };
 });

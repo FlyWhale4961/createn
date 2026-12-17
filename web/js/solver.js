@@ -57,7 +57,9 @@
   }
 
   // The search itself. It yields now and then (when it may pause); it throws TIMEOUT past the deadline.
-  function* search(items, { deadline, useAll = false, target = 10 }) {
+  // multifactorial: also k "!" cards in a row, the k-fold factorial (5!! = 5·3·1). Off by default, so the
+  // search stays the Python version's; the page asks for it in a second search when the first finds none.
+  function* search(items, { deadline, useAll = false, target = 10, multifactorial = false }) {
     const goal = target === 10 ? TEN : new Fraction(target).toString();
     const symbols = items.map((item) => item.symbol);
     const memo = new Map(); // sorted symbols -> Map(value string -> [Fraction, expression])
@@ -147,6 +149,24 @@
           }
         }
 
+        // k-fold factorials: this "!" card and the next k−1 cards that can be "!" (higher places only,
+        // so each group is tried once), around the value of the rest.
+        if (multifactorial && operations.includes("!")) {
+          const bangs = indices.filter((index) => index > opIndex && operatorValues(symbols[index]).includes("!"));
+          for (let order = 2; order <= Math.min(4, bangs.length + 1); order++) {
+            const group = bangs.slice(0, order - 1);
+            const rest = group.reduce((left, index) => left ^ (1 << index), remaining);
+            if (!rest) continue;
+            const inner = memo.get(keyOf(rest)) ?? (yield* solve(rest));
+            for (const [value, expression] of inner.values()) {
+              if (value.d !== 1n || value.n < 0n || value.n > 60n) continue;
+              let product = 1n;
+              for (let k = value.n; k > 1n && product <= BOUND; k -= BigInt(order)) product *= k;
+              if (product <= BOUND) add(result, new Fraction(product), `(${expression})${"!".repeat(order)}`);
+            }
+          }
+        }
+
         // Split the other cards around this binary operator card.
         let leftMask = (remaining - 1) & remaining;
         while (leftMask) {
@@ -207,10 +227,10 @@
   }
 
   // The answer at once (the page waits). null: no 10, or the time ran out (unless raiseOnTimeout).
-  function findTenExpression(items, { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10 } = {}) {
+  function findTenExpression(items, { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10, multifactorial = false } = {}) {
     items = [...items];
     if (!items.length) return null;
-    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target });
+    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target, multifactorial });
     try {
       for (;;) {
         const step = run.next();
@@ -227,11 +247,11 @@
   // options.slice (ms of work between pauses) may be raised while it runs, to hurry it.
   // With raiseOnTimeout, running out of time rejects (Error "timeout") instead of giving null.
   function findTenExpressionAsync(items, options = {}) {
-    const { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10 } = options;
+    const { timeLimit = 5, useAll = false, raiseOnTimeout = false, target = 10, multifactorial = false } = options;
     if (options.slice === undefined) options.slice = 12;
     items = [...items];
     if (!items.length) return Promise.resolve(null);
-    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target });
+    const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target, multifactorial });
     return new Promise((resolve, reject) => {
       const work = () => {
         const until = now() + options.slice;

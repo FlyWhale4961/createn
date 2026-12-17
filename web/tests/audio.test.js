@@ -185,3 +185,14 @@ test("an effect can be played at the music's volume", () => {
   audio.effect("error.mp3");
   assert.deepEqual(elements.map((element) => element.volume), [0.3, 0.9]);
 });
+
+test("a sound effect never holds the game: a context that does not run still lets go after the sound's length", async () => {
+  const { audio, context } = makeWebAudio();
+  context.state = "interrupted"; // iPhone: no sound allowed (or after a call); onended never comes
+  const started = Date.now();
+  await audio.effect("short.mp3"); // its length: 1 s in the fake
+  const waited = Date.now() - started;
+  assert.ok(waited >= 1000 && waited < 2500, `waited ${waited} ms`);
+  audio.unlock();
+  assert.equal(context.state, "running"); // any later tap wakes it, not only a suspended one
+});

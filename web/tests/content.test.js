@@ -88,3 +88,15 @@ test("the achievements that open a 一問一答 problem say so as their reward",
     assert.equal(entry.reward.includes(QUIZ_REWARD), QUIZ_REWARD_KEYS.has(entry.key), entry.key);
   }
 });
+
+test("every line wording.js words its own way is a line of content.js", () => {
+  const { WEB_WORDING } = require("../js/wording.js");
+  const lines = new Set();
+  const walk = (value) => {
+    if (typeof value === "string") lines.add(value);
+    else if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") Object.values(value).forEach(walk);
+  };
+  walk(CONTENT);
+  for (const line of Object.keys(WEB_WORDING)) assert.ok(lines.has(line), `not in content.js: ${line}`);
+});

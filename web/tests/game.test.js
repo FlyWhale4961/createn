@@ -128,12 +128,12 @@ test("a clicked card is the one used, even when an older card has the same symbo
   assert.deepEqual(game.stack.map((card) => card.id), [1]);
 });
 
-test("every sound the page plays is in the game folder", () => {
+test("every sound the page plays is in the game's audio folder", () => {
   const fs = require("node:fs");
   const path = require("node:path");
-  const root = path.join(__dirname, "..", "..");
+  const root = path.join(__dirname, "..", "..", "audio");
   const names = new Set();
-  for (const file of ["app.js", "game.js", "audio.js", "achievements.js"]) {
+  for (const file of ["app.js", "game.js", "audio.js", "achievements.js", "boss.js"]) {
     const text = fs.readFileSync(path.join(__dirname, "..", "js", file), "utf8");
     for (const match of text.matchAll(/[\w-]+\.mp3/g)) names.add(match[0]);
   }
@@ -238,4 +238,14 @@ test("a boss's weak spots: any number that counts will do, and the result says w
   assert.ok(game.lastAwards.some(([title]) => title === "プリミティブ！")); // a weak spot written as it is
   game.stack = [..."2+3"].map((symbol, index) => ({ id: index + 21, symbol }));
   assert.throws(() => game.submit("2+3"), /計算結果は 5 です。20・30ではありません。/);
+});
+
+test("the search can also use k-fold factorials when asked (5!! = 15), and not otherwise", () => {
+  const { findTenExpression } = require("../js/solver.js");
+  const { checkFormula } = require("../js/expression.js");
+  const cards = ["4", "!", "!", "+", "2"].map((symbol, index) => ({ id: index + 1, symbol }));
+  assert.equal(findTenExpression(cards), null); // the desktop version's search: none
+  const answer = findTenExpression(cards, { multifactorial: true });
+  assert.ok(answer && answer.includes("!!"), answer);
+  assert.equal(checkFormula(cards, answer).value.toString(), "10"); // 4!! + 2 = 8 + 2
 });

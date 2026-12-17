@@ -67,7 +67,7 @@ test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 un
   const names = (mode) => achievementView(tracker.rows(), { tab: "normal", mode }).map(([entry]) => entry.name);
   assert.ok(names("speed").includes("リセマラ") && !names("speed").includes("はじめの一歩"));
   assert.ok(names("make10").includes("はじめの一歩") && !names("make10").includes("リセマラ"));
-  assert.deepEqual(names("pilgrimage"), Array(5).fill("？？？"));
+  assert.deepEqual(names("pilgrimage"), Array(11).fill("？？？"));
   // Masked rows go last in either rarity order.
   assert.equal(achievementView(tracker.rows(), { tab: "normal", sort: "rarity_up" }).at(-1)[0].masked, true);
   tracker.profile.pilgrimage = { open: true, temples: { 2: { opened: true } } };

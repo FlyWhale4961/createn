@@ -50,6 +50,19 @@ test("a draw: 2 damage, the countdown, and the attack when it runs out (not on a
   assert.equal(boss.untilAttack, 8);
 });
 
+test("プロテクトプロンプト is kept in a slot in every boss fight, and says what it stops there", () => {
+  const { boss } = fight();
+  const guard = boss.item("boss_guard");
+  assert.equal(guard.held, true);
+  assert.match(guard.description, /次に来る攻撃を1回防ぐ/);
+  assert.match(boss.useItem(guard), /Β の攻撃を1回防ぐ/);
+  assert.equal(boss.guards, 1);
+  assert.deepEqual(boss.attack(), { guarded: true });
+  assert.ok(boss.offers([], { choice: () => "boss_guard" }).at(-1).held);
+  const { boss: epsilonFight } = epsilon();
+  assert.match(epsilonFight.item("boss_guard").description, /次に来る妨害を1回防ぐ/);
+});
+
 test("Β's attack switches the stack (each with its own limit); プロテクトプロンプト stops one", () => {
   const { game, boss } = fight();
   game.stack.push(...cards(game, "2+4"));
@@ -159,7 +172,7 @@ test("ルールブレイク！ with a wild number as a digit of the other mode, 
 
 test("癒しのアミュレット: a twentieth of a heart a draw; nothing saved up at full HP", () => {
   const { game, boss } = fight();
-  game.inventory.push(bossItem("boss_heal"));
+  game.inventory.push({ ...bossItem("boss_heal") }); // as bought: its own copy
   for (let i = 0; i < 5; i++) boss.afterDraw();
   assert.equal(boss.mend, 0);
   boss.loseLife();
@@ -189,4 +202,198 @@ test("hearts and continues: a lost heart resets that stack; a continue, every he
 
 test("the temples' letters spell TETRACHTYS", () => {
   assert.equal([..."0123456789"].map(templeLetter).join(""), "TETRACHTYS");
+});
+
+// ---------- Ε (chorusKind) ----------
+const { CHORUS, EPSILON_PARTS, turnAt } = require("../js/boss.js");
+function epsilon() {
+  const game = new Game({ difficulty: "hard", seed: 7 });
+  return { game, boss: new BossFight(BOSSES["5"], game, { random: () => 0.5 }) };
+}
+
+test("Ε: the music's turns — 8 bars (19.2 s) for each part, then the chance's 8, looping at 115.2 s", () => {
+  assert.ok(Math.abs(CHORUS.loop - 48 * CHORUS.bar) < 1e-9);
+  assert.deepEqual([0, 19.19, 19.2, 57.6, 95.9, 96, 115.1, 115.2, 134.4].map(turnAt), [0, 0, 1, 3, 4, 5, 5, 0, 1]);
+  const { game, boss } = epsilon();
+  assert.equal(game.target, 50);
+  assert.equal(boss.hp, 500);
+  assert.equal(boss.untilAttack, null); // no attack by draws
+  assert.deepEqual([...boss.kind.hindrances()], ["pillar"]); // the first turn is 縦の柱's
+});
+
+test("Ε: each part hinders in its own turn only; the chance brings none", () => {
+  const { game, boss } = epsilon();
+  const limit = game.limit + boss.kind.limitCut; // Hard's
+  assert.equal(game.limit, limit - 3); // 縦の柱
+  boss.kind.switchTo(1);
+  assert.equal(game.limit, limit);
+  assert.equal(boss.afterDraw().amount, 0); // 上の腕: no blow by drawing
+  boss.kind.switchTo(2);
+  assert.equal(boss.kind.shopPriceUp(), 3); // 中の腕 (for a shop opened now)
+  boss.kind.switchTo(3);
+  assert.equal(boss.kind.shopPriceUp(), 0);
+  assert.equal(boss.kind.snapshot().makeTime, 0); // 下の腕: no time
+  assert.equal(boss.kind.drawTime(), 0);
+  boss.kind.switchTo(4);
+  assert.equal(boss.kind.drawTime(), null);
+  assert.equal(boss.kind.snapshot().heart, 0); // 心臓: ×1
+  boss.usePower();
+  assert.equal(boss.afterMake({ earned: 9 }, boss.kind.snapshot()).amount, BOSS_RULES.MAKE_DAMAGE); // 力の札 too
+  boss.kind.switchTo(5);
+  assert.equal(boss.kind.hindrances().size, 0);
+});
+
+test("Ε: 縦の柱 — the limit 3 lower; cards over it frozen at random till the turn ends", () => {
+  const { game, boss } = epsilon();
+  const base = game.limit + boss.kind.limitCut;
+  boss.kind.switchTo(1);
+  game.stack = cards(game, "123456789".slice(0, base - 1));
+  const turn = boss.kind.switchTo(0);
+  assert.equal(game.limit, base - 3);
+  assert.equal(turn.frozen.length, 2); // base−1 cards, base−3 room
+  assert.equal(game.stack.length, base - 3);
+  assert.equal(game.gameOver, false); // coming in costs no heart
+  game.stack.push(...cards(game, "+")); // a draw over the limit
+  boss.afterDraw();
+  assert.equal(game.stackOver, true); // a heart, as usual
+  game.stack.pop();
+  boss.kind.switchTo(1);
+  assert.equal(game.limit, base);
+  assert.equal(game.stack.length, base - 1); // the frozen ones are back
+  assert.deepEqual(boss.kind.frozen, []);
+});
+
+test("Ε: a standing part shields the body; once broken its turn reaches the body; the chance reaches every part", () => {
+  const { boss } = epsilon();
+  boss.kind.switchTo(1);
+  const at = boss.kind.snapshot();
+  boss.kind.switchTo(2); // the music moved on while the blow was on its way
+  const blow = boss.afterMake({ earned: 5 }, at);
+  assert.equal(blow.amount, 20);
+  assert.equal(blow.body, 0);
+  assert.equal(boss.kind.hp.upper, 80);
+  assert.equal(boss.kind.hp.middle, 100);
+  assert.equal(boss.hp, 500); // the body is shielded
+  boss.kind.switchTo(5);
+  assert.equal(boss.afterDraw().body, 0); // a draw in the chance reaches nothing while every part stands
+  boss.afterMake({ earned: 20 }, boss.kind.snapshot());
+  assert.deepEqual(EPSILON_PARTS.map((part) => boss.kind.hp[part.key]), [20, 0, 20, 20, 20]);
+  assert.equal(boss.hp, 500);
+  boss.afterMake({ earned: 1 }, boss.kind.snapshot()); // the chance with a part broken: the body too
+  assert.equal(boss.hp, 500 - 4);
+  const turn = boss.kind.switchTo(1); // a broken part's turn: no hindrance, the blows reach the body
+  assert.equal(turn.hinders, false);
+  assert.equal(boss.afterDraw().body, BOSS_RULES.DRAW_DAMAGE);
+  assert.equal(boss.hp, 500 - 4 - 2);
+});
+
+test("Ε: the frenzy at 100 — every part back, hindering a little less hard, and only the body is struck", () => {
+  const { game, boss } = epsilon();
+  boss.kind.switchTo(5);
+  boss.kind.hp.heart = 0;
+  boss.damage(399);
+  assert.equal(boss.frenzy, false);
+  boss.damage(1);
+  assert.equal(boss.frenzy, true);
+  assert.deepEqual(EPSILON_PARTS.map((part) => boss.kind.hp[part.key]), [100, 100, 100, 100, 100]);
+  const base = game.limit + boss.kind.limitCut;
+  assert.equal(boss.kind.limitCut, 2); // 縦の柱 −2
+  assert.equal(boss.kind.shopPriceUp(), 2); // 中の腕 +2P
+  assert.equal(boss.kind.drawTime(), 1); // 下の腕 +1 s a draw…
+  assert.equal(boss.kind.snapshot().makeTime, 3); // …and +3 s a number
+  assert.equal(boss.afterDraw().body, 0.1); // 上の腕: a tenth
+  const blow = boss.afterMake({ earned: 6 }, boss.kind.snapshot()); // 心臓: the multiplier halved
+  assert.deepEqual(blow.parts.targets, []);
+  assert.equal(blow.body, BOSS_RULES.MAKE_DAMAGE * 3);
+  assert.ok(base > 0);
+});
+
+test("Ε's items: プロテクトプロンプト kept in a slot, アクセント, ユニゾン, フェルマータ", () => {
+  const { boss } = epsilon();
+  const guard = boss.item("boss_guard");
+  assert.equal(guard.held, true);
+  boss.useItem(guard);
+  assert.equal(boss.kind.switchTo(1).guarded, true);
+  // アクセント: the turn's part; its blows reach the body too.
+  boss.useItem(bossItem("boss_accent"));
+  boss.afterMake({ earned: 5 }, boss.kind.snapshot());
+  assert.equal(boss.kind.hp.upper, 80);
+  assert.equal(boss.hp, 480);
+  assert.throws(() => boss.useItem(bossItem("boss_accent")), /もうアクセント/);
+  boss.kind.switchTo(5);
+  assert.throws(() => boss.useItem(bossItem("boss_accent")), /印を付けられる部位がありません/);
+  // フェルマータ in the chance: the next turn is the chance again, then the music's.
+  boss.useItem(bossItem("boss_fermata"));
+  assert.deepEqual([boss.kind.switchTo(0).turn, boss.kind.switchTo(1).turn], [5, 1]);
+  // ユニゾン: the next part's turn becomes the chance (the chance itself does not use it up).
+  boss.useItem(bossItem("boss_unison"));
+  assert.equal(boss.kind.switchTo(2).turn, 5);
+  boss.useItem(bossItem("boss_unison"));
+  assert.equal(boss.kind.switchTo(5).turn, 5);
+  assert.equal(boss.kind.switchTo(0).turn, 5);
+  assert.equal(boss.kind.unison, 0);
+});
+
+test("癒しのアミュレット: each heart it mends breaks it 1 time in 3 (3 hearts on average)", () => {
+  const mend = (roll) => {
+    const { game, boss } = fight([roll]);
+    game.inventory = [{ ...bossItem("boss_heal") }];
+    boss.lives = 1;
+    let result = false;
+    for (let i = 0; i < 20; i++) result = boss.mendStep() || result;
+    return { result, lives: boss.lives, left: game.inventory.length };
+  };
+  assert.deepEqual(mend(0.2), { result: "broke", lives: 2, left: 0 }); // under 1/3: the heart, and it breaks
+  assert.deepEqual(mend(0.5), { result: true, lives: 2, left: 1 }); // the heart, and it stays
+  assert.equal(BOSS_RULES.AMULET_HEARTS, 3);
+});
+
+test("Ε: a heart lost in 縦の柱's turn keeps the limit where it was (not lowered twice)", () => {
+  const { game, boss } = epsilon();
+  const base = game.limit + boss.kind.limitCut;
+  boss.loseLife();
+  boss.resetLost();
+  assert.equal(game.limit, base - 3);
+  boss.continueFight();
+  assert.equal(game.limit, base - 3);
+  boss.kind.switchTo(1);
+  assert.equal(game.limit, base);
+});
+
+test("Ε: chances in a row (ずっと俺のターン) — the music's own, フェルマータ and ユニゾン all count", () => {
+  const run = (steps) => {
+    const { boss } = epsilon();
+    let last = null;
+    for (const step of steps) {
+      if (typeof step === "number") last = boss.kind.switchTo(step);
+      else boss.useItem(bossItem(step));
+    }
+    return last.chanceRun;
+  };
+  assert.equal(run([5, "boss_fermata", 0, "boss_fermata", 1]), 3); // the music's chance, フェルマータ, フェルマータ
+  assert.equal(run([1, "boss_unison", 2, "boss_fermata", 3, "boss_unison", 4]), 3); // ユニゾン, フェルマータ, ユニゾン
+  assert.equal(run(["boss_unison", 4, 5, "boss_fermata", 0]), 3); // ユニゾン into the music's chance, then フェルマータ
+  assert.equal(run([5, 0]), 0);
+});
+
+test("Ε: 機を見るに敏 counts one chance's damage (a carried-on chance starts again); 武士の情け: a part standing at the frenzy", () => {
+  const { boss } = epsilon();
+  boss.kind.switchTo(5);
+  const at = boss.kind.snapshot();
+  assert.equal(boss.afterMake({ earned: 3 }, at).chanceTotal, 12);
+  assert.equal(boss.afterDraw().chanceTotal, undefined); // draws do not count
+  assert.equal(boss.afterMake({ earned: 4 }, boss.kind.snapshot()).chanceTotal, 28);
+  boss.useItem(bossItem("boss_fermata"));
+  boss.kind.switchTo(0); // the chance again: a new one
+  assert.equal(boss.afterMake({ earned: 1 }, boss.kind.snapshot()).chanceTotal, 4);
+  boss.kind.switchTo(1);
+  assert.equal(boss.afterMake({ earned: 1 }, boss.kind.snapshot()).chanceTotal, null);
+  boss.kind.hp.upper = 0; // one broken, the rest standing
+  boss.damage(400);
+  assert.equal(boss.frenzy, true);
+  assert.equal(boss.kind.mercy, true);
+  const other = epsilon().boss;
+  for (const part of EPSILON_PARTS) other.kind.hp[part.key] = 0;
+  other.damage(400);
+  assert.equal(other.kind.mercy, false);
 });

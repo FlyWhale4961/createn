@@ -3571,7 +3571,8 @@ class QuizTests(unittest.TestCase):
 class ClearSoundTests(unittest.TestCase):
     def test_first_present_picks_the_first_existing_file(self):
         with tempfile.TemporaryDirectory() as folder:
-            Path(folder, "b.mp3").write_text("")
+            Path(folder, "audio").mkdir()
+            Path(folder, "audio", "b.mp3").write_text("")
             with patch("createn.__file__", str(Path(folder) / "createn.py")):
                 self.assertEqual(createn.first_present("a.mp3", "b.mp3", "c.mp3"), "b.mp3")
                 self.assertIsNone(createn.first_present("a.mp3"))
