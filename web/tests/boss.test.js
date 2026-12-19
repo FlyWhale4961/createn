@@ -58,7 +58,7 @@ test("プロテクトプロンプト is kept in a slot in every boss fight, and 
   assert.match(boss.useItem(guard), /Β の攻撃を1回防ぐ/);
   assert.equal(boss.guards, 1);
   assert.deepEqual(boss.attack(), { guarded: true });
-  assert.ok(boss.offers([], { choice: () => "boss_guard" }).at(-1).held);
+  assert.ok(boss.offers([], { sample: () => ["boss_guard"] }).at(-1).held);
   const { boss: epsilonFight } = epsilon();
   assert.match(epsilonFight.item("boss_guard").description, /次に来る妨害を1回防ぐ/);
 });
@@ -396,4 +396,229 @@ test("Ε: 機を見るに敏 counts one chance's damage (a carried-on chance sta
   for (const part of EPSILON_PARTS) other.kind.hp[part.key] = 0;
   other.damage(400);
   assert.equal(other.kind.mercy, false);
+});
+
+// ---------- Γ ----------
+function gamma(random = () => 0) {
+  const game = new Game({ difficulty: "hard", seed: 7 });
+  return { game, boss: new BossFight(BOSSES["3"], game, { random }) };
+}
+
+test("Γ: its attack turns a card into Γ; in the frenzy a digit 1–9 into Γn too (or a second Γ); nothing to turn, nothing", () => {
+  const { game, boss } = gamma();
+  assert.equal(game.target, 30);
+  assert.equal(boss.untilAttack, null); // no attack by draws: it strikes back after every number made
+  assert.equal(BOSSES["3"].counter, true);
+  game.stack = cards(game, "5+");
+  let outcome = boss.attack();
+  assert.deepEqual(outcome.changed.map(({ from, card }) => [from, card.symbol]), [["5", "Γ"]]);
+  assert.equal(game.stack[0].from, "5");
+  boss.frenzy = true;
+  game.stack = cards(game, "+70");
+  outcome = boss.attack(); // the frenzy's two blows: the + first, then (followUp, a moment later) 7 (not 0)
+  assert.deepEqual(outcome.changed.map(({ card }) => card.symbol), ["Γ"]);
+  assert.deepEqual(boss.kind.followUp().changed.map(({ card }) => [card.from, card.symbol]), [["7", "Γ7"]]);
+  assert.deepEqual(boss.kind.followUp().changed, []); // nothing left
+  game.stack = cards(game, "+0*");
+  outcome = boss.attack();
+  assert.deepEqual(outcome.changed.map(({ card }) => card.symbol), ["Γ"]); // no digit 1–9: two Γ
+  assert.deepEqual(boss.kind.followUp().changed.map(({ card }) => card.symbol), ["Γ"]);
+  assert.equal(game.stack.filter((card) => card.symbol === "Γ").length, 2);
+  game.stack = [];
+  assert.equal(boss.attack().empty, true); // 空城の計
+  game.stack = cards(game, "Γ");
+  assert.deepEqual(boss.attack().changed, []);
+});
+
+test("Γ's items: 半額シール halves a digit (3 → 1.5, 6 → 3) and again (1.5 → 0.75); 解毒薬 turns a Γ card back", () => {
+  const { game, boss } = gamma();
+  const half = boss.item("half_sticker");
+  const recur = boss.item("boss_recur");
+  assert.equal(half.name, "半額シール");
+  const [three, six, plus] = cards(game, "36+");
+  assert.deepEqual(boss.kind.useOn(half, three), { before: "3", after: "1.5" });
+  assert.deepEqual(boss.kind.useOn(half, three), { before: "1.5", after: "0.75" });
+  assert.deepEqual(boss.kind.useOn(half, six), { before: "6", after: "3" });
+  assert.throws(() => boss.kind.useOn(half, plus), /1〜9/);
+  game.stack = [plus];
+  boss.attack();
+  assert.deepEqual(boss.kind.useOn(recur, plus), { before: "Γ", after: "+" });
+  const five = { id: 99, symbol: "Γ5", from: "5" };
+  assert.deepEqual(boss.kind.useOn(recur, five), { before: "Γ5", after: "5" });
+  assert.throws(() => boss.kind.useOn(recur, five), /Γのカード/);
+});
+
+test("半額シール is this version's own item: sold by the page's games (not a plain one, as the Python version), bosses' too", () => {
+  const { PAGE_CATALOG } = require("../js/game.js");
+  assert.ok(!SHOP_CATALOG.some((entry) => entry.key === "half_sticker"));
+  assert.ok(PAGE_CATALOG.some((entry) => entry.key === "half_sticker"));
+  assert.ok(new Game({ pageItems: true }).catalog.some((entry) => entry.key === "half_sticker"));
+  const page = (key) => new BossFight(BOSSES[key], new Game({ difficulty: "hard", pageItems: true }), { random: () => 0 });
+  assert.ok(page("3").game.catalog.some((entry) => entry.key === "half_sticker"));
+  assert.ok(page("2").game.catalog.some((entry) => entry.key === "half_sticker"));
+  const game = new Game({ pageItems: true });
+  const card = { id: 1, symbol: "9" };
+  const seen = [];
+  while (game.halvable(card)) seen.push(game.halveCard(card).after);
+  assert.deepEqual(seen, ["4.5", "2.25", "1.125"]); // three times from a digit
+  const six = { id: 2, symbol: "6" };
+  const sixes = [];
+  while (game.halvable(six)) sixes.push(game.halveCard(six).after);
+  assert.deepEqual(sixes, ["3", "1.5", "0.75", "0.375"]);
+  assert.throws(() => game.halveCard(card), /これ以上/);
+});
+
+test("Γ's cards in a formula: g(5) takes a Γ5 card (or Γ and 5), 1.5 a 1.5 card; Γ earns 算数ではなく数学！ (オイラーの申し子！ is no more)", () => {
+  const { configureMath, findItems, checkFormula } = require("../js/expression.js");
+  configureMath({ lazy: true, freeRootPi: true });
+  try {
+    const { game } = gamma();
+    const stack = [{ id: 1, symbol: "Γ5" }, { id: 2, symbol: "+" }, { id: 3, symbol: "6" }, { id: 4, symbol: "Γ" }, { id: 5, symbol: "5" }];
+    assert.deepEqual(findItems(stack, "g(5)+6").map((card) => card.id), [1, 2, 3]);
+    assert.deepEqual(findItems(stack, "g5+6").map((card) => card.id), [1, 2, 3]); // without brackets too
+    assert.deepEqual(findItems(stack.filter((card) => card.id !== 1), "g(5)+6").map((card) => card.id), [4, 5, 2, 3]);
+    const halfStack = [{ id: 1, symbol: "1.5" }, { id: 2, symbol: "!" }, { id: 3, symbol: "/" }, { id: 4, symbol: "*" }, { id: 5, symbol: "4" }, { id: 6, symbol: "0" }];
+    const checked = checkFormula(halfStack, "1.5!/rpi*40", { target: 30 });
+    assert.deepEqual(checked.used.map((card) => card.id), [1, 2, 4, 5, 6]); // the ÷ of ÷√π is free
+    assert.equal(checked.halfFactorial, true);
+    const has = (name) => game.lastAwards.some(([title]) => title === name);
+    game.stack = [{ id: 11, symbol: "Γ5" }, { id: 12, symbol: "+" }, { id: 13, symbol: "6" }];
+    assert.deepEqual(game.submit("g(5)+6").used.map((card) => card.id), [11, 12, 13]);
+    assert.ok(has("算数ではなく数学！") && !has("オイラーの申し子！")); // 6 has no Γ
+    game.stack = [{ id: 21, symbol: "Γ5" }, { id: 22, symbol: "+" }, { id: 23, symbol: "Γ" }, { id: 24, symbol: "4" }];
+    game.submit("g(5)+g4");
+    assert.ok(has("算数ではなく数学！") && !has("オイラーの申し子！")); // every number inside a Γ: the same now
+    game.stack = [{ id: 31, symbol: "Γ" }, { id: 32, symbol: "4" }, { id: 33, symbol: "!" }, { id: 34, symbol: "*" }, { id: 35, symbol: "5" }];
+    game.submit("g(4)*5");
+    assert.ok(has("算数ではなく数学！") && !has("オイラーの申し子！"));
+  } finally {
+    configureMath({ lazy: false, freeRootPi: false });
+  }
+});
+
+test("Γ's free ÷√π only takes away a half-integer's √π: at most once for each, and never cancelling itself", () => {
+  const { configureMath, checkFormula } = require("../js/expression.js");
+  configureMath({ lazy: true, freeRootPi: true });
+  try {
+    const st = (symbols) => symbols.map((symbol, id) => ({ id, symbol }));
+    const check = (formula, symbols) => () => checkFormula(st(symbols), formula, { target: 30 });
+    assert.throws(check("30/rpi*rpi", ["3", "0", "*", "√", "π"]), /半整数のΓも!もありません/);
+    assert.doesNotThrow(check("(1/2)!*2/rpi*30", ["1", "/", "2", "!", "*", "2", "*", "3", "0"]));
+    assert.doesNotThrow(check("g(1/2)/rpi*30", ["Γ", "1", "/", "2", "*", "3", "0"]));
+    assert.throws(check("g(1/2)/rpi/rpi*rpi*30", ["Γ", "1", "/", "2", "*", "√", "π", "*", "3", "0"]), /1回まで/);
+    assert.throws(check("(3/2)!/rpi/((1/2)!/rpi)*20", ["3", "/", "2", "!", "/", "1", "/", "2", "!", "*", "2", "0"]), /打ち消す/);
+    assert.throws(check("rpi*30", ["*", "3", "0"]), /カード|ありません|足り/); // √π alone (not ÷√π) takes √ and π cards
+  } finally {
+    configureMath({ lazy: false, freeRootPi: false });
+  }
+});
+
+test("Γ aims as it charges (only those cards blink); a card no longer there when it lands is missed", () => {
+  const { game, boss } = gamma();
+  game.stack = cards(game, "5+");
+  const aimed = boss.kind.aim();
+  assert.deepEqual(aimed.map((card) => card.symbol), ["5"]);
+  game.stack = game.stack.filter((card) => card !== aimed[0]); // used during the charge
+  const outcome = boss.attack();
+  assert.deepEqual(outcome.changed, []);
+  assert.equal(outcome.dodged, true);
+  assert.equal(game.stack[0].symbol, "+");
+  boss.kind.aim();
+  game.stack = [];
+  assert.equal(boss.attack().empty, true); // 空城の計
+});
+
+test("Γ's free ÷√π: /rpi takes no card (not even the ÷), and the search finds formulas with it", () => {
+  const { configureMath, evaluate, checkFormula } = require("../js/expression.js");
+  const { deepSearchNow } = require("../js/solver.js");
+  configureMath({ lazy: true, freeRootPi: true });
+  try {
+    assert.equal(String(evaluate("g(2.5)/rpi")), "3/4");
+    assert.equal(String(evaluate("g(6)*g(2.5)/rpi")), "90");
+    const st = (symbols) => symbols.map((symbol, id) => ({ id, symbol }));
+    const checked = checkFormula(st(["Γ", "6", "*", "Γ", "2.5"]), "g(6)*g(2.5)/rpi", { target: 90 });
+    assert.equal(checked.used.length, 5); // no ÷ card taken
+    const found = deepSearchNow(st(["Γ", "6", "*", "Γ", "2.5"]), { target: 90, freeRootPi: true, timeLimit: 5 });
+    assert.ok(found.expression && String(evaluate(found.expression)) === "90", found.expression);
+    assert.doesNotThrow(() => checkFormula(st(["Γ", "6", "*", "Γ", "2.5"]), found.expression, { target: 90 }));
+  } finally {
+    configureMath({ lazy: false, freeRootPi: false });
+  }
+});
+
+test("Γ's cards and the breakers: Γn and half cards are numbers (数字ブレイカー), Γ is an operator (演算子ブレイカー)", () => {
+  const { game } = gamma();
+  game.stack = [{ id: 1, symbol: "Γ5" }, { id: 2, symbol: "1.5" }, { id: 3, symbol: "Γ" }];
+  assert.deepEqual(game.breakStack("digit_breaker").map((card) => card.symbol).sort(), ["1.5", "Γ5"]);
+  assert.deepEqual(game.stack.map((card) => card.symbol), ["Γ"]);
+  assert.deepEqual(game.breakStack("operator_breaker").map((card) => card.symbol), ["Γ"]);
+});
+
+test("Β and 半額シール's decimals: a number that is not whole is neither even nor odd (usable in both modes, no ルールブレイク！)", () => {
+  const { configureMath } = require("../js/expression.js");
+  configureMath({ lazy: true });
+  try {
+    const { game, boss } = fight();
+    assert.equal(boss.kind.parity, "even");
+    game.stack = cards(game, ["2.5", "*", "8"]);
+    boss.kind.stacks.even = game.stack;
+    game.submit("2.5*8"); // 20, with a 5 written inside 2.5
+    assert.ok(!game.lastAwards.some(([title]) => title === "ルールブレイク！"));
+    assert.deepEqual(game.stack, []);
+  } finally {
+    configureMath({ lazy: false });
+  }
+});
+
+test("Γ's fight: a wild operator may be Γ (wildGamma), in matching and in the deep search; not elsewhere", () => {
+  const { configureMath, findItems, WILD_OPERATOR } = require("../js/expression.js");
+  const { deepSearchNow } = require("../js/solver.js");
+  const st = (symbols) => symbols.map((symbol, id) => ({ id, symbol }));
+  assert.equal(BOSSES["3"].wildGamma, true);
+  configureMath({ lazy: true, freeRootPi: true, wildGamma: true });
+  try {
+    assert.deepEqual(findItems(st([WILD_OPERATOR, "5", "+", "6"]), "g(5)+6").map((card) => card.symbol), [WILD_OPERATOR, "5", "+", "6"]);
+    const found = deepSearchNow(st([WILD_OPERATOR, "5"]), { target: 24, freeRootPi: true, wildGamma: true, timeLimit: 5 });
+    assert.ok(found.expression && found.expression.includes("g"), found.expression); // 24 = Γ(5): only as Γ
+    configureMath({ wildGamma: false });
+    assert.throws(() => findItems(st([WILD_OPERATOR, "5", "+", "6"]), "g(5)+6"), /Γ/);
+  } finally {
+    configureMath({ lazy: false, freeRootPi: false, wildGamma: false });
+  }
+});
+
+test("半額シール's preview: what a card would become, without using it", () => {
+  const game = new Game({ pageItems: true });
+  assert.equal(game.halvedSymbol("7"), "3.5");
+  assert.equal(game.halvedSymbol("6"), "3");
+  assert.equal(game.halvedSymbol("3.5"), "1.75");
+});
+
+test("the boss items on the shelf: 1, +1 for each 武器陳列棚, +1 every 100 draws", () => {
+  const { game, boss } = fight();
+  const own = () => boss.offers([], game.rng).length;
+  assert.equal(own(), 1);
+  assert.match(boss.applyItem(bossItem("boss_rack")), /2になりました/);
+  assert.equal(own(), 2);
+  game.score = 100;
+  assert.equal(boss.bossSlots, 3);
+  const shown = boss.offers([], game.rng).map((entry) => entry.key);
+  assert.equal(new Set(shown).size, 3); // all different
+});
+
+test("Γ's fight: ハッキングプロトコル may write Γ; a Γ from it has nothing for 解毒薬 to go back to", () => {
+  const { game } = gamma();
+  assert.deepEqual(game.hackingExtra, ["Γ"]);
+  const { curable } = require("../js/boss.js");
+  assert.equal(curable({ symbol: "Γ" }), false);
+  assert.equal(curable({ symbol: "Γ", from: "6" }), true);
+  assert.equal(curable({ symbol: "Γ5" }), true);
+  game.stack = cards(game, "1234567890");
+  let seen = false;
+  for (let i = 0; i < 40 && !seen; i++) {
+    game.inventory = [require("../js/game.js").ITEM_BY_KEY.hacking];
+    game.activateItem(1);
+    seen = game.stack.some((card) => card.symbol === "Γ");
+  }
+  assert.ok(seen);
 });

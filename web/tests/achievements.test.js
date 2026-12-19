@@ -67,7 +67,7 @@ test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 un
   const names = (mode) => achievementView(tracker.rows(), { tab: "normal", mode }).map(([entry]) => entry.name);
   assert.ok(names("speed").includes("リセマラ") && !names("speed").includes("はじめの一歩"));
   assert.ok(names("make10").includes("はじめの一歩") && !names("make10").includes("リセマラ"));
-  assert.deepEqual(names("pilgrimage"), Array(11).fill("？？？"));
+  assert.deepEqual(names("pilgrimage"), Array(19).fill("？？？"));
   // Masked rows go last in either rarity order.
   assert.equal(achievementView(tracker.rows(), { tab: "normal", sort: "rarity_up" }).at(-1)[0].masked, true);
   tracker.profile.pilgrimage = { open: true, temples: { 2: { opened: true } } };
@@ -307,4 +307,29 @@ test("an item 打ち出の小槌 sets off at once sounds item.mp3 only", () => {
   for (let i = 0; i < 10; i++) game.draw();
   assert.match(game.takeNotices().join(), /即時発動/);
   assert.deepEqual(game.takeNoticeSounds(), ["item.mp3"]);
+});
+
+test("おつとめ品 is this version's own: listed with the page's items (半額シール), not in the Python version's list", () => {
+  const { PAGE_CATALOG } = require("../js/game.js");
+  const page = new Tracker({ profile: {}, catalog: PAGE_CATALOG, difficulties: DIFFICULTIES });
+  const plain = new Tracker({ profile: {}, catalog: SHOP_CATALOG, difficulties: DIFFICULTIES });
+  assert.ok(page.achievements.some((entry) => entry.key === "bargain_goods" && entry.name === "おつとめ品" && entry.rarity === "B"));
+  assert.ok(page.achievements.some((entry) => entry.key === "use_half_sticker"));
+  assert.ok(!plain.achievements.some((entry) => entry.key === "bargain_goods"));
+});
+
+test("Happy New Year！ (hidden, this version's own): this year's number, whichever year it is", () => {
+  const { PAGE_CATALOG } = require("../js/game.js");
+  const page = new Tracker({ profile: {}, catalog: PAGE_CATALOG, difficulties: DIFFICULTIES });
+  const entry = page.achievements.find((each) => each.key === "happy_new_year");
+  assert.equal(entry.condition, `${new Date().getFullYear()}を作る`);
+  assert.equal(entry.hidden, true);
+  assert.equal(entry.hint, "時期によって難易度が上下しそうです");
+  const { checkFormula } = require("../js/expression.js");
+  try {
+    checkFormula([{ id: 1, symbol: "2" }, { id: 2, symbol: "0" }, { id: 3, symbol: "2" }, { id: 4, symbol: "6" }], "2026");
+    assert.fail("2026 is not 10");
+  } catch (error) {
+    assert.ok(error.value.equals(2026)); // the page compares it with this year
+  }
 });

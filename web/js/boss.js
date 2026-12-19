@@ -29,14 +29,16 @@
   const TEMPLE_LETTERS = "TETRACHTYS"; // beating the boss of temple n gives its n-th letter (from 0)
   const RULE_BREAK = ["ルールブレイク！", 1]; // Β: a digit of the other mode (carried, or a wild one) in the number
 
-  // Sold in a boss fight's shop beside the usual items: one of these each time (the shared ones and
-  // the boss's own). held: kept in the item slots; otherwise it acts when bought.
+  // Sold in a boss fight's shop beside the usual items: one of these each time, more with 武器陳列棚 and
+  // every RACK_DRAWS draws (bossSlots; the shared ones and the boss's own). held: kept in the item slots;
+  // otherwise it acts when bought.
   const BOSS_ITEMS = [
     { key: "boss_power", boss: true, held: true, kind: "強化", name: "力の札", price: 3, description: "使うと、次の3回、作ったときのダメージが2倍" },
     { key: "boss_guard", boss: true, held: true, kind: "防御", name: "プロテクトプロンプト", price: 1, description: "使うと、次に来るボスの攻撃を1回防ぐ" },
     { key: "boss_heal", boss: true, held: true, kind: "回復", name: "癒しのアミュレット", price: 5,
       description: "［パッシブ］ドローのたびにHPが少しずつ回復する（20ドローでハート1つ分）。回復するたびに1/3の確率で砕ける" },
     { key: "boss_vial", boss: true, kind: "回復", name: "エリクサーの空き瓶", price: 3, description: "最大HPが1増える" },
+    { key: "boss_rack", boss: true, kind: "強化", name: "武器陳列棚", price: 5, description: "ボス戦専用アイテムの陳列数を永続的に+1" },
     // Β's own: how often it switches the stacks, and a bag to carry cards from one stack to the other.
     { key: "boss_faster", boss: true, kind: "Β", name: "スピードアップ", price: 1, description: "Β がスタックを切り替える間隔が1ドロー短くなる" },
     { key: "boss_slower", boss: true, kind: "Β", name: "スピードダウン", price: 1, description: "Β がスタックを切り替える間隔が1ドロー長くなる" },
@@ -49,10 +51,119 @@
       description: "使うと、次の部位の番がチャンスになる。次がもともとチャンスなら、その次まで持ち越す" },
     { key: "boss_fermata", boss: true, held: true, kind: "Ε", name: "フェルマータ", price: 1,
       description: "使うと、次の番も今の番が続く。その次からは曲のとおり" },
+    // Γ's own (used from the item slots on a card the player then clicks). 半額シール (half_sticker), an item of
+    // every mode (game.js PAGE_ITEMS), is in the usual shelves; the boss's own slot shows only boss items.
+    { key: "boss_recur", boss: true, held: true, kind: "Γ", name: "解毒薬", price: 1, select: "gamma", uses: 3,
+      description: "使ってΓのカードを1枚選ぶと、元のカードに戻る" }, // 3 uses: the guide says so, the slot counts them
   ];
-  const SHARED_ITEMS = ["boss_guard", "boss_power", "boss_heal", "boss_vial"];
+  const SHARED_ITEMS = ["boss_guard", "boss_power", "boss_heal", "boss_vial", "boss_rack"];
+  const RACK_DRAWS = 100; // every this many draws of a fight, one more boss item on the shelf
   const AMULET_HEARTS = 3; // 癒しのアミュレット mends this many hearts on average: each one breaks it with 1/3
   const bossItem = (key) => BOSS_ITEMS.find((entry) => entry.key === key);
+
+  // ---------- Γ: the gamma function (gammaKind) ----------
+  // Its attack turns a card of the stack into Γ (the card keeps what it was, for 解毒薬). In its frenzy it
+  // also turns a digit 1–9 into Γn (the number Γ(n): Γ5 is 24); with no such digit, a second card into Γ.
+  // With nothing in the stack the attack finds nothing (空城の計). In this fight ÷√π (/rpi) takes no card.
+  const isGammaCard = (card) => card.symbol === "Γ" || /^Γ[0-9]$/.test(card.symbol);
+  const isHalfCard = (card) => /^[0-9]+\.[0-9]+$/.test(card.symbol); // 半額シール's: 1.5, 0.75
+  // 解毒薬 on a card: a Γ card back to what it was, Γ5 to 5. { before, after }; throws when it is not a Γ card.
+  // (Also the guide's, with no fight.)
+  // (A Γ that was never anything else, from ハッキングプロトコル, has nothing to go back to.)
+  const curable = (card) => /^Γ[0-9]$/.test(card.symbol) || (card.symbol === "Γ" && card.from !== undefined);
+  function cureCard(card) {
+    if (!curable(card)) throw new ExpressionError("解毒薬は、元に戻せるΓのカードに使ってください。");
+    const before = card.symbol;
+    card.symbol = card.symbol === "Γ" ? card.from : card.symbol.slice(1);
+    delete card.from;
+    return { before, after: card.symbol };
+  }
+
+  function gammaKind(fight) {
+    const game = fight.game;
+    return {
+      name: "gamma",
+      changed: [], // what the last attack did: [{ card, from }]
+      drawFilter: () => true,
+      rule() {},
+      awards: () => [],
+      // The cards the coming attack aims at (chosen as it starts charging; the page makes only them blink):
+      // one card to become Γ, and in the frenzy a digit 1–9 to become Γn (with no such digit, another card to Γ).
+      aimed: null,
+      aim() {
+        const aims = [];
+        const plain = (card) => !isGammaCard(card) && !aims.some((each) => each.card === card);
+        const pick = (filter) => {
+          const list = game.stack.filter(filter);
+          return list.length ? list[Math.floor(fight.random() * list.length)] : null;
+        };
+        const first = pick(plain);
+        if (first) aims.push({ card: first, gamma: false });
+        if (fight.frenzy) {
+          const digit = pick((card) => plain(card) && /^[1-9]$/.test(card.symbol));
+          if (digit) aims.push({ card: digit, gamma: true });
+          else {
+            const second = pick(plain);
+            if (second) aims.push({ card: second, gamma: false });
+          }
+        }
+        this.aimed = aims;
+        return aims.map(({ card }) => card);
+      },
+      // The blow: the first card aimed at changes, if it is still in the stack (and still what it was aimed
+      // as). A card used meanwhile is missed (dodged); with nothing in the stack at all, nothing happens
+      // (空城の計). In the frenzy the second aim is a second blow a moment later (followUp), as Β's.
+      pending: [],
+      strike(aims) {
+        const changed = [];
+        for (const { card, gamma } of aims) {
+          if (!game.stack.includes(card) || isGammaCard(card)) continue;
+          if (gamma && !/^[1-9]$/.test(card.symbol)) continue;
+          changed.push({ card, from: card.symbol });
+          card.from = card.symbol;
+          card.symbol = gamma ? `Γ${card.symbol}` : "Γ";
+        }
+        return changed;
+      },
+      attack() {
+        if (!this.aimed) this.aim();
+        const aims = this.aimed;
+        this.aimed = null;
+        this.pending = [];
+        if (!game.stack.length) return { kind: "gamma", empty: true, changed: [] };
+        const changed = this.strike(aims.slice(0, 1));
+        this.pending = aims.slice(1);
+        this.changed = changed;
+        return { kind: "gamma", empty: false, changed, dodged: aims.length > 0 && !changed.length };
+      },
+      // The frenzy's second blow (what attack left aimed): { changed } — empty when nothing was left.
+      followUp() {
+        const aims = this.pending;
+        this.pending = [];
+        const changed = this.strike(aims);
+        if (changed.length) this.changed = changed;
+        return { kind: "gamma", changed };
+      },
+      // Whether an item that is used on a card may be used on this one (解毒薬; 半額シール is the game's).
+      choosable(entry, card) {
+        if (entry.key === "boss_recur") return curable(card);
+        if (entry.key === "half_sticker") return game.halvable(card);
+        return false;
+      },
+      // 解毒薬 (and 半額シール) on the card chosen: { before, after } (throws when it may not).
+      useOn(entry, card) {
+        if (entry.key === "half_sticker") return game.halveCard(card);
+        return cureCard(card);
+      },
+      // A heart lost, or a continue: the stack starts again.
+      resetPresent() {
+        game.stack = [];
+      },
+      resetAll() {
+        game.stack = [];
+      },
+    };
+  }
 
   // ---------- Β: even and odd (parityKind) ----------
   // Two stacks, one for each mode; the boss's attack switches the mode, and with it the stack. Only the
@@ -60,6 +171,10 @@
   // and a card carried in 持ち込み袋 to the other mode (or a thrown one, once the mode has changed)
   // works in both. In its frenzy it throws a digit of the other mode into each stack that comes in.
   const PARITY = { even: { name: "偶数", digits: "0 2 4 6 8", rest: 0 }, odd: { name: "奇数", digits: "1 3 5 7 9", rest: 1 } };
+
+  // The formula without its decimals (半額シール's 1.5): a number that is not whole is neither even nor odd,
+  // so its digits are no mode's (usable in both, and no ルールブレイク！ either).
+  const digitChars = (source) => source.replace(/[0-9]+\.[0-9]+/g, "");
 
   function parityKind(fight) {
     const game = fight.game;
@@ -103,7 +218,7 @@
           if (wrong.length) refuse(wrong);
           return;
         }
-        const wrong = [...source].filter((symbol) => this.sealed(symbol));
+        const wrong = [...digitChars(source)].filter((symbol) => this.sealed(symbol));
         const free = game.stack.filter((card) => card.symbol === WILD_NUMBER || (card.carried && this.sealed(card.symbol))).length;
         if (wrong.length > free) refuse(wrong);
       },
@@ -111,7 +226,7 @@
       // from a carried card or a wild one (the formula's digits are its cards, wild ones as they were used).
       awards(used, source = "") {
         const broken = used.some((card) => card.carried && this.sealed(card.symbol))
-          || [...source].some((symbol) => this.sealed(symbol));
+          || [...digitChars(source)].some((symbol) => this.sealed(symbol));
         return broken ? [RULE_BREAK] : [];
       },
       made() {
@@ -464,6 +579,16 @@
         + "もう一方のスタックで戦うことになる（はじめは8ドローごとに入れ替わる）。ドローで引けるのはそのモードの数字だけで、"
         + "使えるのも原則としてそのモードの数字だけ。",
     },
+    // Γ: no attack by draws (attackEvery null); it strikes back after every number made (counter), turning a
+    // card left in the stack into Γ; in its frenzy a digit into Γn too.
+    "3": {
+      key: "3", upper: "Γ", lower: "γ", name: "ガンマ", title: "三の神殿の主", target: 30, hp: 1000, lives: 5,
+      intro: null, music: "boss_3.mp3", clear: "boss_3_clear.mp3", attackEvery: null, counter: true,
+      items: ["boss_recur"], kind: gammaKind, freeRootPi: true, wildGamma: true, hackingExtra: ["Γ"],
+      // (What Γ(n) is, half-integers and ÷√π are in its guide: only what the guide does not say here.)
+      lore: "Γ はガンマ関数を司る。数を作るたびに反撃し、スタックに残ったカードを1枚 Γ に変えてしまう。",
+      frenzyText: "攻撃のたびに、Γ に変えるのに加えて、数字を1枚 Γn に変えてくる",
+    },
     // Ε: no attack by draws (attackEvery null); its music moves the turns (chorusKind). No intro: one file loops.
     "5": {
       key: "5", upper: "Ε", lower: "ε", name: "イプシロン", title: "五の神殿の主", target: 50, hp: 500, lives: 5,
@@ -491,6 +616,7 @@
       this.frenzy = false;
       this.continues = 0;
       this.power = 0; // blows still doubled by 力の札
+      this.racks = 0; // 武器陳列棚 bought: one more boss item on the shelf each
       this.guards = 0; // attacks プロテクトプロンプト still stops
       this.dealt = 0;
       this.hits = 0; // hearts lost
@@ -510,6 +636,7 @@
       // 打ち出の小槌 (and ビックリ箱) may give the fight's own items too.
       game.extraRewards = () => [...SHARED_ITEMS, ...(def.items || [])].map((key) => this.item(key));
       game.applyExtraReward = (entry) => this.applyItem(entry);
+      game.hackingExtra = def.hackingExtra || []; // ハッキングプロトコル may write these too (Γ's: Γ)
     }
 
     // The share of its strength under which it goes into its frenzy (a boss may have its own).
@@ -577,9 +704,14 @@
       return blow;
     }
 
+    // The frenzy makes the attack's time hard to read (Β's), unless the boss keeps its count (Γ's).
+    get unpredictable() {
+      return this.frenzy && !this.def.steadyFrenzy;
+    }
+
     // The draws to the next attack: the usual count, or in the frenzy a random one around it (3–10 at 8).
     nextAttack() {
-      if (!this.frenzy) return this.every;
+      if (!this.unpredictable) return this.every;
       const low = Math.max(1, this.every - 5);
       return low + Math.floor(this.random() * (this.every + 2 - low + 1));
     }
@@ -614,9 +746,15 @@
 
     // ----- items -----
     // The shop: the usual items (no 解き放たれた ones) and one made for the fight.
+    // How many boss items the shelf shows: 1, +1 for each 武器陳列棚, +1 every RACK_DRAWS draws.
+    get bossSlots() {
+      return 1 + this.racks + Math.floor(this.game.score / RACK_DRAWS);
+    }
+
     offers(usual, rng) {
       const keys = [...SHARED_ITEMS, ...(this.def.items || [])];
-      return [...usual.filter((entry) => !["unleashed_number", "unleashed_operator"].includes(entry.key)), this.item(rng.choice(keys))];
+      const own = rng.sample(keys, Math.min(this.bossSlots, keys.length)).map((key) => this.item(key));
+      return [...usual.filter((entry) => !["unleashed_number", "unleashed_operator"].includes(entry.key)), ...own];
     }
 
     // What プロテクトプロンプト stops in this fight: 攻撃, or (Ε) 妨害.
@@ -626,7 +764,7 @@
 
     // An item as this fight sells it (プロテクトプロンプト says what it stops here).
     item(key) {
-      const entry = bossItem(key);
+      const entry = bossItem(key) || this.game.itemEntry(key); // a fight may list an item of every mode (half_sticker)
       if (key === "boss_guard") return { ...entry, description: `使うと、次に来る${this.guardsAgainst}を1回防ぐ` };
       return entry;
     }
@@ -651,6 +789,10 @@
       if (entry.key === "boss_vial") {
         this.maxLives += 1;
         return `最大HPが${this.maxLives}になりました。`;
+      }
+      if (entry.key === "boss_rack") {
+        this.racks += 1;
+        return `ボス戦専用アイテムの陳列数が${this.bossSlots}になりました。`;
       }
       return "";
     }
@@ -691,6 +833,7 @@
 
   return {
     BOSSES, BOSS_ITEMS, SHARED_ITEMS, bossItem, BossFight, parityKind, PARITY, TEMPLE_LETTERS, templeLetter,
+    gammaKind, isGammaCard, isHalfCard, cureCard, curable, RACK_DRAWS,
     chorusKind, EPSILON_PARTS, CHORUS, turnAt,
     BOSS_RULES: { DRAW_DAMAGE, MAKE_DAMAGE, CONTINUES, FRENZY_AT, MEND_PER_DRAW, MAX_EVERY, BAG_SIZE, POWER_BLOWS, AMULET_HEARTS,
                   OPERATOR_SHARE, RULE_BREAK },

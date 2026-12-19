@@ -57,6 +57,7 @@
             <button id="open-pilgrimage" class="button pilgrimage-tile" type="button"></button>
             <!-- 開発用：URLの末尾に #boss を付けたときだけ出る（解放の条件を飛ばして Β と戦う） -->
             <button id="open-boss" class="button gold" type="button" hidden>開発用：Β と戦う</button>
+            <button id="open-boss-3" class="button gold" type="button" hidden>開発用：Γ と戦う</button>
             <button id="open-boss-5" class="button gold" type="button" hidden>開発用：Ε と戦う</button>
             <button id="open-quiz" class="button gold" type="button">一問一答</button>
             <button id="open-manual" class="button mint" type="button">ルール説明</button>
@@ -89,6 +90,20 @@
     </section>
 
     <!-- プレイ（並びはデスクトップ版と同じ：左に時計とスタック、右の紙にポイントと記録） -->
+    <!-- ポーズ：盤面を隠して時計と曲を止める。ここからギブアップもできる -->
+    <div id="pause-screen" class="pause-screen" hidden>
+      <div class="pause-card">
+        <h2>ポーズ中</h2>
+        <p id="pause-mode" class="pause-mode"></p>
+        <dl id="pause-stats" class="pause-stats"></dl>
+        <div class="pause-buttons">
+          <button id="pause-resume" class="button gold big" type="button">再開</button>
+          <button id="pause-give-up" class="button ghost" type="button">ギブアップ</button>
+        </div>
+        <p class="note">Enter か Esc でも再開できます。</p>
+      </div>
+    </div>
+
     <section id="play-screen" class="screen" hidden>
       <div class="play-layout">
         <div class="play-head">
@@ -263,6 +278,7 @@
             <div id="temple-boss-record" class="temple-boss-record"></div>
             <div id="temple-boss-primes" class="temple-boss-primes"></div>
             <button id="temple-fight" class="button gold big" type="button">主に挑む</button>
+            <button id="temple-guide" class="button mint" type="button" hidden>手引きを見る</button>
           </div>
         </div>
       </div>

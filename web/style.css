@@ -952,3 +952,61 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 @media (prefers-reduced-motion: reduce) {
   .pilgrimage-tile.key-in .tetractys, .pilgrimage-tile.awaken, .result-letter.on .letter-tile { animation: none; }
 }
+
+/* ---------- Γ's fight ---------- */
+/* Γn (a digit the boss put Γ on) and n/2 (半分の札): numbers, with a violet edge and a pale violet face. */
+.card.gamma-number { background: #efe6fb; box-shadow: 0 4px 0 #8d6bc4; color: #3d2a66; }
+.card.half-number { background: #e8f3fb; box-shadow: 0 4px 0 #6b9cc4; color: #24435e; }
+/* Chosen, they turn the chosen colour like every other card (their own colour stays in the edge below). */
+.card.gamma-number.picked, .card.half-number.picked { background: var(--pick); color: var(--ink); }
+.card.gamma-hit { animation: gamma-hit 0.7s ease-out; }
+@keyframes gamma-hit {
+  0% { transform: scale(1.25) rotate(-6deg); filter: brightness(1.8); }
+  60% { transform: scale(0.96) rotate(2deg); }
+  100% { transform: none; filter: none; }
+}
+@media (prefers-reduced-motion: reduce) { .card.gamma-hit { animation: none; outline: 3px solid #b48ae8; } }
+.mode-chip.gamma-chip { background: #ede2fb; color: #4a2f7a; }
+.boss-reserve:has(.gamma-key) { flex-direction: row; align-items: center; gap: 8px; }
+.key.gamma-key { min-width: 64px; height: 42px; font: 700 1.15rem var(--mono); border-radius: 8px; border: none; cursor: pointer;
+  background: #ede2fb; color: #4a2f7a; box-shadow: 0 3px 0 #8d6bc4; }
+.key.gamma-key:active { transform: translateY(2px); box-shadow: 0 1px 0 #8d6bc4; }
+.rack .card.charge-lit { filter: brightness(1.45) saturate(1.2); box-shadow: 0 0 16px 3px rgba(255, 214, 110, 0.85); }
+.tuning-panel.music-panel { left: auto; right: 12px; width: 360px; }
+.music-panel input[type="range"] { width: 140px; vertical-align: middle; }
+
+/* Γ's fight: the chart of Γ and ! (integers and half-integers), just above the log; 早見表 puts it away.
+   It scrolls inside; what the stack can make now is on top, the rest pale. */
+.gamma-chart { display: none; position: relative; margin: 4px 0 8px; padding: 4px 10px 6px;
+  background: #f6f0fd; border: 2px solid #b79be0; border-radius: 10px; color: #2a1f3d; }
+.gamma-chart.open { display: block; }
+.gamma-chart-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.76rem; color: #5a4a72; }
+.gamma-chart-close { border: none; background: none; font-size: 1.1rem; cursor: pointer; color: #4a2f7a; line-height: 1; }
+.gamma-chart-tables { display: flex; gap: 14px; align-items: flex-start; max-height: 132px; overflow-y: auto; }
+.gamma-chart table { border-collapse: collapse; font: 600 0.9rem var(--mono); }
+.gamma-chart table:first-child { flex: 0 0 auto; }
+.gamma-chart table:last-child { flex: 1; }
+.gamma-chart th, .gamma-chart td { padding: 1px 5px; text-align: left; border-bottom: 1px solid #e0d3f3; white-space: nowrap; }
+.gamma-chart thead th { position: sticky; top: 0; background: #f6f0fd; color: #6b5394; font-size: 0.78rem; }
+.gamma-chart tbody th { color: #4a2f7a; }
+.gamma-chart tr.far { opacity: 0.38; }
+.key.gamma-key.chart-key { font-family: inherit; font-size: 0.95rem; min-width: 72px; }
+.key.gamma-key.chart-key.on { background: #b79be0; color: #fff; }
+
+/* Choosing a card for 解毒薬 or 半額シール: the cards it may go on are framed, each with what it would become. */
+.card.pick-target { outline: 3px dashed #c99a2e; outline-offset: -5px; }
+.card .pick-preview { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); z-index: 2;
+  padding: 1px 8px; border-radius: 999px; background: #c99a2e; color: #fff; font: 700 1rem var(--mono);
+  white-space: nowrap; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3); pointer-events: none; }
+
+/* ポーズ: covers the whole page (the stack cannot be studied meanwhile). */
+.pause-screen { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--ink), #000 30%); }
+.pause-screen[hidden] { display: none; }
+.pause-card { width: min(440px, 100%); background: var(--paper); color: var(--ink); border-radius: 14px; padding: 22px 26px; text-align: center; }
+.pause-card h2 { margin: 0 0 4px; font-size: 1.6rem; }
+.pause-mode { margin: 0 0 14px; color: #5a6670; }
+.pause-stats { display: grid; grid-template-columns: auto auto; gap: 6px 18px; justify-content: center; text-align: left; margin: 0 0 18px; }
+.pause-stats dt { color: #5a6670; }
+.pause-stats dd { margin: 0; font-weight: 700; }
+.pause-buttons { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }

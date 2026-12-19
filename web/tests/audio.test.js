@@ -196,3 +196,14 @@ test("a sound effect never holds the game: a context that does not run still let
   audio.unlock();
   assert.equal(context.state, "running"); // any later tap wakes it, not only a suspended one
 });
+
+test("ポーズ: the music stops where it is (its place stays known) and goes on from there", () => {
+  const { audio, elements } = makeAudio();
+  audio.music("boss_5.mp3");
+  elements[0].currentTime = 12.5;
+  audio.pauseMusic();
+  assert.equal(elements[0].paused, true);
+  assert.equal(audio.musicPosition("boss_5.mp3"), 12.5); // what keeps time with the music waits there
+  audio.resumeMusic();
+  assert.equal(elements[0].paused, false);
+});

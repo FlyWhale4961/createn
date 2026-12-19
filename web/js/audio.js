@@ -75,11 +75,23 @@
       }
     }
 
+    // ポーズ: the music stops where it is, and goes on from there.
+    pauseMusic() {
+      this.paused = true;
+      if (this.music_) this.music_.element.pause();
+    }
+
+    resumeMusic() {
+      this.paused = false;
+      if (this.music_) this.play(this.music_.element);
+    }
+
     // How far into this piece of music it is playing now (seconds; a loop starts again from 0), or null
     // when it is not the music playing (or it could not play). For pictures that keep time with the music.
+    // (Paused by ポーズ, it stays where it stopped.)
     musicPosition(file) {
       const music = this.music_;
-      if (!music || music.file !== file || music.element.error || music.element.paused) return null;
+      if (!music || music.file !== file || music.element.error || (music.element.paused && !this.paused)) return null;
       return music.element.currentTime || 0;
     }
 
@@ -173,6 +185,7 @@
     // something (iPhone and iPad also stop it — "interrupted" — after a call or the app was left).
     unlock() {
       const context = this.ensureContext();
+      if (this.paused) return; // ポーズ: stays stopped until it is over
       if (context.state !== "running" && context.resume) {
         const attempt = context.resume();
         if (attempt && attempt.catch) attempt.catch(() => {});
@@ -251,6 +264,21 @@
         this.music_.gain.disconnect();
         this.music_ = null;
       }
+    }
+
+    // ポーズ: everything the context plays stops where it is (its clock too, so the music's place and
+    // what keeps time with it stay put), and goes on from there.
+    pauseMusic() {
+      this.paused = true;
+      if (this.context && this.context.suspend) {
+        const attempt = this.context.suspend();
+        if (attempt && attempt.catch) attempt.catch(() => {});
+      }
+    }
+
+    resumeMusic() {
+      this.paused = false;
+      this.unlock();
     }
 
     // How far into this piece of music it is playing now (seconds; a loop starts again from 0), or null

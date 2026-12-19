@@ -87,6 +87,7 @@
       winsNoContinue: toCount(saved.winsNoContinue),
       bestSeconds: Number.isFinite(saved.bestSeconds) && saved.bestSeconds > 0 ? saved.bestSeconds : null,
       letter: saved.letter === true, // its letter of TETRACHTYS has been given
+      tutorial: saved.tutorial === true, // its boss's guide has been seen (Γ's; shown before the first fight)
     };
   }
 

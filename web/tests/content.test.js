@@ -100,3 +100,24 @@ test("every line wording.js words its own way is a line of content.js", () => {
   walk(CONTENT);
   for (const line of Object.keys(WEB_WORDING)) assert.ok(lines.has(line), `not in content.js: ${line}`);
 });
+
+test("the page's tutorial (the first step split: cards, then keys) and Γ's guide can all be solved", () => {
+  const { webTutorialSteps, GAMMA_GUIDE } = require("../js/wording.js");
+  const { configureMath, checkFormula } = require("../js/expression.js");
+  const steps = webTutorialSteps(CONTENT.tutorial.steps);
+  assert.deepEqual(steps.slice(0, 2).map((step) => step.via), ["cards", "keys"]);
+  assert.equal(steps.length, CONTENT.tutorial.steps.length + 1);
+  const stack = (symbols) => symbols.map((symbol, id) => ({ id, symbol }));
+  for (const [formula, step] of [["3+7", steps[0]], ["6+4", steps[1]]]) {
+    assert.equal(String(checkFormula(stack(step.symbols), formula, { target: 10 }).value), "10");
+  }
+  configureMath({ lazy: true, freeRootPi: true });
+  try {
+    const answers = ["g(5)+6", "24+6", "g(2.5)/rpi*40"]; // (the second after 解毒薬 has cured the 6)
+    GAMMA_GUIDE.steps.forEach((step, i) => {
+      assert.equal(String(checkFormula(stack(step.symbols), answers[i], { target: 30 }).value), "30", step.title);
+    });
+  } finally {
+    configureMath({ lazy: false, freeRootPi: false });
+  }
+});

@@ -91,11 +91,11 @@
   // 「どうしようもないよね」's proof runs a little at a time beside the game; at the end it hurries.
   let proofOptions = null;
   const tracker = new C.Tracker({
-    profile, catalog: C.SHOP_CATALOG, difficulties: C.DIFFICULTIES,
+    profile, catalog: C.PAGE_CATALOG, difficulties: C.DIFFICULTIES, // this version's own items too (半額シール)
     save: () => C.saveProfile(storage, tracker.profile),
     notify: (achievement) => announcer.announce(achievement),
     prover: (cards) => {
-      proofOptions = { timeLimit: 20, slice: 4, multifactorial: true }; // a 5!! counts too
+      proofOptions = { timeLimit: 20, slice: 4, freeRootPi: freeRootPi(), wildGamma: wildGamma() }; // the deep search: only a search through everything proves it
       return C.provesNoTen(cards, proofOptions);
     },
   });
@@ -479,13 +479,22 @@
     }, ms + 20);
   }
 
+  // What a card writes into the formula: √ is r, π is pi, Γ is g; Γ's cards Γ5 and 3/2 are g(5) and (3/2).
+  function formulaOfCard(symbol) {
+    const special = { "√": "r", "π": "pi", "Γ": "g" }[symbol];
+    if (special) return special;
+    if (/^Γ[0-9]$/.test(symbol)) return `g(${symbol[1]})`;
+    return symbol;
+  }
+
   function clickCard(card, element) {
     if (state.busy || !state.game || state.scene !== "play" || inputHeld()) return;
+    if (state.scratch && state.scratch.pick) return useItemOn(card);
     if (state.scratch) return toggleScratchMark(card.id);
     closeWildMenu();
     if (state.picks.has(card.id)) unpick(card.id);
     else if (isWild(card.symbol)) return openWildMenu(card, element); // a wild card asks what it stands for
-    else pick(card.id, card.symbol === "√" ? "r" : card.symbol);
+    else pick(card.id, formulaOfCard(card.symbol));
     updatePreview();
   }
 
@@ -494,11 +503,13 @@
     [C.WILD_NUMBER]: [..."0123456789"],
     [C.WILD_OPERATOR]: ["+", "-", "*", "/", "^", "!", "r", "log", "'"],
   };
+  // What a wild card may be now: in Γ's fight a wild operator may be Γ too.
+  const wildTokens = (symbol) => (symbol === C.WILD_OPERATOR && wildGamma() ? [...WILD_TOKENS[symbol], "g"] : WILD_TOKENS[symbol]);
 
   function openWildMenu(card, element) {
     const menu = $("wild-menu");
     menu.textContent = "";
-    for (const token of WILD_TOKENS[card.symbol]) {
+    for (const token of wildTokens(card.symbol)) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = `button ${/[0-9]/.test(token) ? "digit" : "mint"}`;
@@ -642,6 +653,12 @@
         return true;
       }
       state.logTail = null;
+      // p is π, written pi (like l for log): the i typed after it is taken as already there.
+      if (key.toLowerCase() === "p" || key === "π") {
+        typeIntoFormula("pi");
+        state.logTail = "i";
+        return true;
+      }
       typeIntoFormula(toHalfWidth(key));
       return true;
     }
@@ -842,10 +859,18 @@
     showKeyMap();
   }
 
+  // How a formula looks, character by character: r is √, and the page's p and g are π and Γ (not the g of log).
+  function formulaLooks(source) {
+    return [...source].map((char, index) => (char === "r" ? "√"
+      : char === "p" && source[index + 1] === "i" ? "π" : char === "i" && source[index - 1] === "p" ? ""
+        : char === "g" && source.slice(index - 2, index) !== "lo" ? "Γ" : char));
+  }
+  const pretty = (source) => formulaLooks(String(source)).join("");
+
   // Full-width letters and symbols (and ー, ×, ÷, −, ’) as the game's own symbols, one for one.
   function toHalfWidth(text) {
-    const special = { "ー": "-", "−": "-", "‐": "-", "×": "*", "÷": "/", "’": "'", "′": "'", "　": " ", "√": "r" };
-    return text.replace(/[\uFF01-\uFF5Eー−‐×÷’′　√]/g, (char) =>
+    const special = { "ー": "-", "−": "-", "‐": "-", "×": "*", "÷": "/", "’": "'", "′": "'", "　": " ", "√": "r", "π": "pi", "Γ": "g" };
+    return text.replace(/[\uFF01-\uFF5Eー−‐×÷’′　√πΓ]/g, (char) =>
       special[char] ?? String.fromCharCode(char.charCodeAt(0) - 0xFEE0));
   }
 
@@ -909,7 +934,7 @@
 
   // How a symbol looks on a card (and in the buttons and chips): × and ÷ for * and /, √ for r. The formula
   // keeps what is typed (* and /; × and ÷ typed are taken as them).
-  const SYMBOL_LOOKS = { "*": "×", "/": "÷", r: "√" };
+  const SYMBOL_LOOKS = { "*": "×", "/": "÷", r: "√", p: "π", g: "Γ" };
   function symbolLabel(symbol) {
     return SYMBOL_LOOKS[symbol] || symbol;
   }
@@ -948,9 +973,10 @@
       if (!card) {
         element.className = "card empty";
       } else {
-        const operator = !/^[0-9]$/.test(card.symbol);
+        const operator = !/^[0-9]$/.test(card.symbol) && !/^(Γ[0-9]|[0-9]+\.[0-9]+)$/.test(card.symbol);
         element.className = `card${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}` +
-          `${card.symbol.length > 1 ? " wide" : ""}`;
+          `${card.symbol.length > 1 ? " wide" : ""}${/^Γ[0-9]$/.test(card.symbol) ? " gamma-number" : ""}` +
+          `${/^[0-9]+\.[0-9]+$/.test(card.symbol) ? " half-number" : ""}`;
         element.dataset.id = card.id;
         element.textContent = cardLabel(card.symbol);
         if (card.symbol.length === 1) {
@@ -964,6 +990,15 @@
           }
         }
         element.title = "クリックで式に入れる／もう一度クリックで外す";
+        // Choosing a card for 解毒薬 or 半額シール: each card it may go on shows what it would become.
+        const becomes = pickPreview(card);
+        if (becomes !== null) {
+          element.classList.add("pick-target");
+          const badge = document.createElement("span");
+          badge.className = "pick-preview";
+          badge.textContent = `→ ${cardLabel(becomes)}`;
+          element.append(badge);
+        }
         element.addEventListener("click", () => clickCard(card, element));
       }
       rack.append(element);
@@ -990,6 +1025,7 @@
       rack.append(element);
     }
     if (state.boss) sealCards();
+    if ($("gamma-chart")) sortGammaChart();
     const fresh = game.stack.filter((card) => !state.lastIds.has(card.id));
     state.lastIds = new Set(game.stack.map((card) => card.id));
     const full = game.stack.length >= game.limit;
@@ -1287,18 +1323,23 @@
 
   // The 10 is revealed one character at a time; each used card leaves its place and flies into the
   // formula; then "=10", then each award, each with its sound, points and burst (show_ten_completion).
+  // Which card flies into which character of the formula: place in the formula -> place in the rack.
+  const flightsOf = (result, before) => new Map(result.used.map((card, index) => [result.places[index], before.indexOf(card)]));
+
   async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1, { points = true } = {}) {
     showStage();
     const cards = [...$("rack").children];
-    let next = 0;
+    const looks = formulaLooks(source);
+    // positions: the characters that took a card (log: its g; pi: its p; a free √π: none), and its place in the
+    // rack. The others ( ) _ and the rest of log come from their key.
     for (const [index, char] of [...source].entries()) {
+      if (!looks[index]) continue; // the i of pi
       if (index) await sleep(200);
-      const shown = char === "r" ? "√" : char;
+      const shown = looks[index];
       const target = stageAddChar(shown);
-      // The three letters of log use one card; ( ) and _ are not cards: they come from their key.
-      const consumes = !"()_lo".includes(char);
+      const consumes = positions.has(index);
       if (consumes) {
-        const element = cards[positions[next++]];
+        const element = cards[positions.get(index)];
         if (element) {
           C.fly(element, target, { duration: 160 });
           element.classList.add("gone");
@@ -1359,7 +1400,7 @@
       persistenceAsked = true;
       C.requestPersistence(navigator); // ask once, from this click
     }
-    const game = new C.Game({ difficulty: difficultyKey });
+    const game = new C.Game({ difficulty: difficultyKey, pageItems: true });
     game.unlimitedTime = commands.includes("time");
     game.operatorsUnleashed = commands.includes("operator");
     game.numbersUnleashed = commands.includes("number");
@@ -1370,6 +1411,7 @@
     state.lastIds = new Set();
     state.started = performance.now();
     state.awayAtStart = awayTime();
+    state.pausedTotal = 0; // ポーズ (not counted in the play time)
     state.clock = new C.Clock(game.difficulty.thinkingTime, game.difficulty.timeCap, performance.now());
     state.recall = null;
     state.kick = 0;
@@ -1526,6 +1568,9 @@
       game.safetyNetFired = false;
       log("セーフティーネットが発動！ スタックをすべて消去しました。", "good", { hold: true });
       state.kick = 1.6; // the backdrop surges, like a narrow escape
+      const cards = game.safetyNetCards || [];
+      game.safetyNetCards = null;
+      if (cards.length && (state.mode === "game" || state.mode === "speed")) overflowTrivia(game, cards); // ちなみに…
     }
     state.clock.cap = game.mainTimeCap;
     if (game.timeFrozen) state.clock.pause(performance.now()); // 近未来の懐中時計 holds the time
@@ -1575,6 +1620,7 @@
     } catch (error) {
       announcer.release();
       if (!(error instanceof C.ExpressionError)) throw error;
+      newYearCheck(error);
       audio.effect("error.mp3");
       if (state.stagePhase === "done") hideStage(); // a new message: back to the log
       if (error.fatal) {
@@ -1585,7 +1631,7 @@
       // the formula back. The message shows the formula, so what went wrong can still be seen.
       rememberFormula();
       setFormula("");
-      log(`入力エラー：${formula.trim().replace(/r/g, "√")}`, "bad formula-line");
+      log(`入力エラー：${pretty(formula.trim())}`, "bad formula-line");
       log(withCardLooks(error.message), "bad");
       state.errorHint = `${withCardLooks(error.message)}（${touchScreen ? "↶" : "↑"}で復元）`;
       updatePreview();
@@ -1597,9 +1643,9 @@
     setBusy(true);
     $("hint").textContent = "";
     state.clock.pause(performance.now());
-    const positions = result.used.map((card) => before.indexOf(card));
+    const positions = flightsOf(result, before);
     const at = state.boss && state.boss.kind.snapshot ? state.boss.kind.snapshot() : null; // Ε: the turn written in
-    log(`${result.target}を作りました: ${result.source.replace(/r/g, "√")} = ${result.target}（+${result.earned}P）`, "good");
+    // (No 「10を作りました: …（+nP）」 line here any more: it told the points before the celebration did.)
     if (state.boss) await bossStrike(result.source, positions, game.lastAwards, pointsBefore, result.multiplier, result.target, at);
     else await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
@@ -1615,6 +1661,11 @@
     updateCounters();
     renderItems();
     input.focus();
+    // Γ strikes back after every number made (on the cards left in the stack).
+    if (state.boss && state.boss.def.counter && state.game === game && !game.gameOver) {
+      await sleep(250);
+      if (state.boss && !state.boss.done && state.game === game && !state.ending) await bossAttack();
+    }
   }
 
   // ---------- items ----------
@@ -1644,16 +1695,17 @@
       label.className = "item-label";
       const name = document.createElement("span");
       name.className = "item-name";
-      name.textContent = `a${i + 1}: ${held ? game.itemLabel(i) : "空"}${passive ? "　◆常時" : ""}`;
+      const searching = held && state.cheatSearch && state.cheatSearch.held === held ? "　探しています…" : "";
+      name.textContent = `a${i + 1}: ${held ? game.itemLabel(i) : "空"}${passive ? "　◆常時" : ""}${searching}`;
       label.append(name);
       button.append(label);
       if (held) {
         const description = document.createElement("span");
         description.className = "item-desc";
-        description.textContent = bag ? "押してから、入れるカード・出すカードを選ぶ" : held.key === "boss_heal" ? mendText() : held.description;
+        description.textContent = bag ? "押してから、入れるカード・出すカードを選ぶ" : held.key === "boss_heal" ? mendText() : describe(held);
         label.append(description);
         if (bag) bagContents(button, game.inventory.slice(0, i).filter((each) => each.key === "boss_bag").length);
-        button.title = `${held.name}\n${held.description}`;
+        button.title = `${held.name}\n${describe(held)}`;
       }
       // Passive items cannot be used, but they can still be given up in the shop.
       const usable = Boolean(held) && (exchanging
@@ -1671,6 +1723,7 @@
     const held = game.inventory[position - 1];
     if (!held) return;
     if (held.key === "boss_bag") return state.scratch && state.scratch.bag ? finishScratch() : startBag(position);
+    if (held.select) return state.scratch && state.scratch.pick === held ? endScratch() : startItemPick(position, held);
     if (held.key === "scratch") {
       if (state.scratch && !state.scratch.bag) return finishScratch(); // second press: remove what was chosen
       if (state.picks.size) {
@@ -1695,23 +1748,65 @@
     if (held && held.key === "boss_bag") return startBag(position);
     if (held && held.key === "boss_power") return usePower(position, source);
     if (held && held.boss && ["boss_accent", "boss_unison", "boss_fermata", "boss_guard"].includes(held.key)) return useBossItem(position, held);
-    const options = {};
-    if (held && held.key === "cheat_sheet") {
-      // The search runs a little at a time so the page keeps moving; the clock waits for it.
-      setBusy(true);
-      state.clock.pause(performance.now());
-      $("hint").textContent = `カンニングペーパー：${targetsText(game)}を作れるカードを探しています…`;
-      // In a boss fight: its number, with only the cards that may be used now.
-      // None found is null: undefined would let the game search again, with every card.
-      const usable = game.usableStack();
-      options.cheatExpression = (await findAnyTarget(usable, [game.target, ...game.weakSpots], 5)).answer ?? null;
-      resumeClock();
-      setBusy(false);
-      if (state.game !== game || game.gameOver) return;
+    if (held && held.key === "cheat_sheet") return useCheatSheet(held, source);
+    return applyItem(position, targets, {}, held, source);
+  }
+
+  // カンニングペーパー: the search runs beside the game (nothing stops, the clock goes on). When it ends, the
+  // sheet is used: found, with the item sound; none found, with the error sound (and the sheet is kept).
+  // If the stack changed meanwhile so that the formula no longer fits, it searches again.
+  async function useCheatSheet(held, source) {
+    const game = state.game;
+    if (state.cheatSearch && state.cheatSearch.game === game) {
+      log("カンニングペーパーで探しているところです。", "note-line");
+      return;
     }
+    const search = (state.cheatSearch = { game, held });
+    renderItems();
+    const live = () => state.cheatSearch === search && state.game === game && !game.gameOver;
+    const say = (deeper) => {
+      if (live()) $("hint").textContent = `カンニングペーパー：${targetsText(game)}を作れるカードを${deeper ? "さらに" : ""}探しています…`;
+    };
+    log("カンニングペーパー：探し始めました。", "item-line");
+    let expression = null;
+    try {
+      for (;;) {
+        say(false);
+        // In a boss fight: its number, with only the cards that may be used now.
+        const usable = game.usableStack();
+        expression = (await findAnyTarget(usable, [game.target, ...game.weakSpots], 5, () => say(true))).answer ?? null;
+        if (!live()) return;
+        // Wait while something else holds the screen (a shop, the 10 being shown, an attack).
+        while (live() && (state.busy || state.scene !== "play" || inputHeld())) await sleep(150);
+        if (!live()) return;
+        if (expression === null) break;
+        try {
+          C.findItems(game.usableStack(), expression);
+          break;
+        } catch (error) {
+          if (!(error instanceof C.ExpressionError)) throw error;
+          log("カンニングペーパー：スタックが変わったので探し直しています…", "note-line");
+        }
+      }
+    } finally {
+      if (state.cheatSearch === search) state.cheatSearch = null;
+      if (state.game === game) renderItems();
+    }
+    const position = game.inventory.indexOf(held) + 1;
+    if (!position) return updatePreview(); // the sheet is gone (sold, broken…)
+    // None found is null: undefined would let the game search again, with every card.
+    await applyItem(position, [], { cheatExpression: expression }, held, source, { missed: expression === null });
+    updatePreview();
+  }
+
+  async function applyItem(position, targets, options, held, source, { missed = false } = {}) {
+    const game = state.game;
     // As in the window version, using an item empties the field; ↶ 復元 brings the formula back.
-    rememberFormula();
-    setFormula("");
+    // (Not when カンニングペーパー finishes its search later: the player may be writing.)
+    if (options.cheatExpression === undefined) {
+      rememberFormula();
+      setFormula("");
+    }
     const scoreBefore = game.score;
     let result;
     try {
@@ -1724,7 +1819,7 @@
       updatePreview();
       return;
     }
-    audio.effect("item.mp3");
+    audio.effect(missed ? "error.mp3" : "item.mp3");
     if (game.itemAllClear) {
       game.itemAllClear = false;
       audio.effect("Allclear.mp3");
@@ -1782,6 +1877,13 @@
   function refreshScratch() {
     if (!state.scratch) return;
     if (state.scratch.bag) return refreshBag();
+    if (state.scratch.pick) {
+      const held = state.scratch.pick;
+      $("mode-text").textContent = `${held.name}：${held.select === "number" ? "半分にする数字のカード" : "元に戻すΓのカード"}`
+        + "をクリック。もう一度アイテムを押すかEscでやめる";
+      $("mode-confirm").hidden = true;
+      return updatePreview();
+    }
     const count = state.scratch.marks.size;
     $("mode-text").textContent = `スクラッチ：消すカードをクリック（${count}/${scratchLimit()}枚）。`
       + "もう一度スクラッチを押すか「選んだカードを消す」で確定、Escでやめる";
@@ -1801,11 +1903,86 @@
   // Stop choosing (after removing, on やめる / Esc, or when something else happens).
   function endScratch() {
     if (!state.scratch) return;
+    const picking = Boolean(state.scratch.pick);
     state.scratch = null;
+    if (picking && state.game) renderStack(); // the cards' previews go
     $("mode-bar").hidden = true;
     $("mode-confirm").textContent = "選んだカードを消す";
+    $("mode-confirm").hidden = false;
     renderItems();
     updatePreview();
+  }
+
+  // Happy New Year！ (hidden): a formula that came to this year's number (in play: Make10, a boss, スピード).
+  function newYearCheck(error) {
+    if (error.value && error.value.equals(new Date().getFullYear())) tracker.unlock("happy_new_year");
+  }
+
+  // An item's description as the page words it (wording.js WEB_ITEM_TEXT), with a tag for what it is:
+  // ［即時発動］ (it acts the moment it is bought: the shared ones' 「購入時に…」) and ［パッシブ］ (as the boss items).
+  const IMMEDIATE_TAG = "［即時発動］";
+  function describe(entry, tagged = true) {
+    let text = C.WEB_ITEM_TEXT[entry.key] ?? entry.description;
+    const immediate = C.IMMEDIATE_ITEM_KEYS.has(entry.key) || (entry.boss === true && !entry.held);
+    if (immediate) text = text.replace(/^購入時[にの、]/, "");
+    text = text.replace(/^パッシブ：/, "［パッシブ］");
+    if (!tagged) return text.replace(/^［パッシブ］/, "");
+    return immediate ? IMMEDIATE_TAG + text : text;
+  }
+
+  // ---------- items used on a card (半額シール; Γ's 解毒薬): press it, then click the card it is for ----------
+  // 半額シール is the game's (every mode); 解毒薬 is Γ's fight's.
+  const pickable = (held, card) => (held.key === "half_sticker" ? state.game.halvable(card)
+    : state.boss ? state.boss.kind.choosable(held, card)
+    : held.key === "boss_recur" && C.curable(card)); // Γ's guide
+  // What a card would become with the item being used on it (null: not a card for it, or no item chosen).
+  function pickPreview(card) {
+    const held = state.scratch && state.scratch.pick;
+    if (!held || !pickable(held, card)) return null;
+    if (held.key === "half_sticker") return state.game.halvedSymbol(card.symbol);
+    return card.symbol === "Γ" ? card.from : card.symbol.slice(1); // 解毒薬: what it was
+  }
+
+  function startItemPick(position, held) {
+    if (!state.game.stack.some((card) => pickable(held, card))) {
+      audio.effect("error.mp3");
+      return log(held.select === "number" ? "半分にできる数字のカード（1〜9か、半分にした数）がありません。" : "元に戻せるΓのカードがありません。", "bad");
+    }
+    endScratch();
+    state.scratch = { position, marks: new Set(), pick: held };
+    $("mode-bar").hidden = false;
+    refreshScratch();
+    renderItems();
+    renderStack(); // each card it may go on shows what it would become
+  }
+
+  function useItemOn(card) {
+    const game = state.game;
+    const held = state.scratch.pick;
+    let change;
+    try {
+      change = held.key === "half_sticker" ? game.halveCard(card)
+        : state.boss ? state.boss.kind.useOn(held, card) : C.cureCard(card); // (no fight: Γ's guide)
+    } catch (error) {
+      if (!(error instanceof C.ExpressionError)) throw error;
+      audio.effect("error.mp3");
+      return log(error.message, "bad");
+    }
+    // 解毒薬 is used three times in all (any of them at once, or one by one): kept until the last.
+    if (held.uses !== undefined) held.uses -= 1;
+    const spent = held.uses === undefined || held.uses <= 0;
+    if (spent) endScratch();
+    const index = game.inventory.indexOf(held);
+    if (spent && index >= 0) game.inventory.splice(index, 1);
+    state.picks.delete(card.id);
+    if (held.key === "half_sticker" && !game.halvable(card)) tracker.unlock("bargain_goods"); // おつとめ品
+    audio.effect("item.mp3");
+    log(`アイテム発動: ${held.name}　${cardLabel(change.before)} が ${cardLabel(change.after)} になった。`
+      + (held.uses > 0 ? `（残り${held.uses}回）` : ""), "item-line", { hold: true });
+    // Still some uses left: keep choosing, if there is another Γ card (else stop; it stays for later).
+    if (!spent && !game.stack.some((each) => pickable(held, each))) endScratch();
+    else if (!spent) refreshScratch();
+    afterChange($("items"));
   }
 
   // ---------- ショップ縛り (shown only when turned on in the settings) ----------
@@ -1846,6 +2023,10 @@
       rememberFormula();
       setFormula("");
       hideStage();
+      // The messages still held (打ち出の小槌, ちなみに…) come back after the shop, with the time they had left.
+      const now = performance.now();
+      state.shopKept = [...$("log").children].filter((line) => Number(line.dataset.until || 0) > now)
+        .map((line) => ({ line, left: Number(line.dataset.until) - now }));
       $("log").textContent = "";
       log(`ショップ（${C.SHOP_TIME_LIMIT}秒）`, "heading");
       log("買えるのは1回に1つです。赤字はポイント不足です。");
@@ -1902,10 +2083,11 @@
       top.className = "offer-top";
       top.append(span("offer-name", `${index + 1}. ${entry.name}`),
                  span(`offer-price${affordable ? "" : " short"}`, price !== listed ? `${listed}→${price}P` : `${price}P`));
-      button.append(top, span("offer-desc", entry.description));
-      const status = game.itemStatus(entry);
+      button.append(top, span("offer-desc", describe(entry)));
+      const status = entry.key === "boss_rack" && state.boss ? `（ボス戦専用アイテムの陳列数） ${state.boss.bossSlots} → ${state.boss.bossSlots + 1}`
+        : game.itemStatus(entry);
       if (status) button.append(span("offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`));
-      button.title = `${entry.name}（${price}P）\n${entry.description}`;
+      button.title = `${entry.name}（${price}P）\n${describe(entry)}`;
       button.disabled = !(ready && affordable);
       button.addEventListener("click", () => buyOffer(index));
       box.append(button);
@@ -1966,9 +2148,9 @@
       log(`VIP会員証を使いました: ${listed}P → ${paid}P` + (left.length ? `（残り${left[0]}回）` : "（使い切りました）"));
     }
     if (result === null) {
-      log(`「${entry.name}」を入手しました！（${entry.description}）`, "good");
+      log(`「${entry.name}」を入手しました！（${describe(entry)}）`, "good");
     } else {
-      log(`「${entry.name}」を購入し、即時発動しました！（${entry.description}）`, "good");
+      log(`「${entry.name}」を購入し、即時発動しました！（${describe(entry, false)}）`, "good");
       for (const line of forScreen(result).split("\n")) log(line);
     }
     shop.phase = "wait";
@@ -2001,6 +2183,14 @@
     state.game.priceExtra = 0;
     state.scene = "play";
     showShopPanel(false);
+    const kept = state.shopKept || [];
+    state.shopKept = null;
+    const now = performance.now();
+    for (const { line, left } of kept) {
+      line.dataset.until = String(now + left);
+      line.classList.add("held-over");
+      $("log").append(line);
+    }
     resumeClock();
     afterChange();
     renderShopLock();
@@ -2026,6 +2216,12 @@
       remaining = Math.max(0, (shop.deadline - now) / 1000);
       limit = C.SHOP_TIME_LIMIT;
       if (remaining <= 0) return shopTimedOut();
+      // The last five seconds of the shop: hurry.mp3 each second, as the game's clock does.
+      const second = Math.ceil(remaining);
+      if (second <= 5 && (shop.hurryAt === undefined || second < shop.hurryAt)) {
+        shop.hurryAt = second;
+        audio.effect(HURRY_SOUND);
+      }
     }
     seconds.textContent = `${Math.ceil(remaining)} 秒`;
     seconds.style.color = remaining <= 5 ? COLORS.DANGER : COLORS.GOLD;
@@ -2111,7 +2307,7 @@
     setBusy(true);
     if (toTitle || restart) audio.stopMusic();
     else jingle("gameover.mp3"); // the clear had its jingle at the moment of clearing
-    const seconds = (performance.now() - state.started - (awayTime() - state.awayAtStart)) / 1000;
+    const seconds = playSeconds();
     if (proofOptions) proofOptions.slice = 40; // finish the first-ten proof at full speed
     await tracker.gameEnded(game, reason);
     const record = C.makeRecord(game, reason, seconds, new Date(), tracker.thisGame.map((entry) => entry.name),
@@ -2180,7 +2376,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = 10`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -2214,12 +2410,15 @@
     const ids = new Set(cards.map((card) => card.id));
     const proven = tracker.hopelessIds;
     const run = (state.triviaRun = (state.triviaRun || 0) + 1);
-    let hint = null;
+    let found = { expression: null, proven: true }; // no cards, or already proven while playing
     if (!(proven && proven.size === ids.size && [...proven].every((id) => ids.has(id))) && cards.length) {
       text.textContent = "残ったスタックで10を作れたか調べています…";
-      hint = await searchTen(cards, { timeLimit: 5 });
+      found = await searchTen(cards, { timeLimit: 5 }, () => {
+        if (state.triviaRun === run) text.textContent = "残ったスタックで10を作れたか、さらに調べています…";
+      });
     }
-    if (state.triviaRun === run) text.textContent = C.hintTrivia(hint);
+    if (state.triviaRun !== run) return;
+    text.textContent = found.expression ? C.hintTrivia(pretty(found.expression)) : noTenText(found.proven);
   }
 
   function commandLabel(commands) {
@@ -2268,7 +2467,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = 10`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -2333,12 +2532,13 @@
     document.querySelector(".points-line").hidden = practice;
     $("combo").hidden = mode !== "game";
     $("items").hidden = mode !== "game";
-    $("give-up").textContent = mode === "tutorial" || mode === "speed" ? "やめる" : "ギブアップ";
+    // Make10 and the boss fights: ポーズ (ギブアップ is in it). The tutorial, 一問一答 and スピード: as before.
+    $("give-up").textContent = mode === "tutorial" || mode === "speed" ? "やめる" : mode === "game" ? "ポーズ" : "ギブアップ";
   }
 
   // A practice stack: fixed cards, no clock (run_tutorial_step / run_quiz).
   function startPractice(mode, symbols, limit) {
-    const game = new C.Game({ difficulty: "hard", limit });
+    const game = new C.Game({ difficulty: "hard", limit, pageItems: true });
     game.stack = symbols.map((symbol, index) => ({ id: index + 1, symbol }));
     game.nextId = symbols.length + 1;
     game.unlimitedTime = true;
@@ -2394,7 +2594,7 @@
   const sealedCard = (card) => Boolean(state.boss && state.boss.kind.sealedCard && state.boss.kind.sealedCard(card));
 
   function startBoss(key = "2") {
-    openArena();
+    openArena(C.BOSSES[key]);
     return startGame("hard", [], { boss: C.BOSSES[key] });
   }
 
@@ -2411,14 +2611,16 @@
   function freshArenaParts() {
     for (const [id, clean] of arenaClean) $(id).replaceWith(clean.cloneNode(true));
   }
-  function openArena() {
+  function openArena(def = null) {
     closeArena();
+    C.configureMath({ freeRootPi: Boolean(def && def.freeRootPi), wildGamma: Boolean(def && def.wildGamma) });
     state.arena = { conductor: null, heldUntil: 0, hpShown: null, hpRun: 0, timers: new Set() };
   }
   function closeArena() {
     const arena = state.arena;
     state.arena = null;
     if (arena) for (const timer of arena.timers) clearTimeout(timer);
+    C.configureMath({ freeRootPi: false, wildGamma: false });
     freshArenaParts();
     for (const element of document.querySelectorAll("[data-arena]")) element.remove();
     // What the fight marked on the shared board.
@@ -2464,8 +2666,8 @@
     const ring = $("boss-ring");
     ring.style.strokeDasharray = `${RING}`;
     ring.style.strokeDashoffset = `${-RING * (1 - left)}`; // what is lost opens clockwise from the top
-    ring.classList.toggle("half", left < 0.5 && left >= boss.frenzyAt);
-    ring.classList.toggle("low", left < boss.frenzyAt);
+    ring.classList.toggle("half", left < 0.5 && !frenzyShown(boss, left));
+    ring.classList.toggle("low", frenzyShown(boss, left));
     $("boss-name").textContent = `${def.title} ${def.upper}（${def.name}）`;
     $("boss-target").textContent = `${def.target}を作れ！`;
     renderBossHp(boss, left);
@@ -2540,6 +2742,7 @@
     if (def.intro) audio.musicWithIntro(def.intro, def.music);
     else audio.music(def.music);
     if (boss.kind.name === "chorus") startConductor(boss);
+    if (DEV_BOSS) musicPanel(boss);
     await sleep(2200);
     if (state.boss !== boss) return;
     callout.hidden = true;
@@ -2557,6 +2760,8 @@
   function bossAfterDraw() {
     const boss = state.boss;
     const step = boss.afterDraw();
+    // Every RACK_DRAWS draws one more boss item goes on the shelf.
+    if (state.game.score % C.RACK_DRAWS === 0) log(`${state.game.score}ドロー：ボス戦専用アイテムの陳列数が${boss.bossSlots}になった。`, "item-line", { hold: true });
     if (step.mended) showMended(boss, step.mended === "broke");
     else if (state.game.inventory.some((held) => held.key === "boss_heal")) renderItems(); // the slot shows how far
     if (step.body) showDamage(step.body, "draw");
@@ -2607,23 +2812,35 @@
   const targetsText = (game) => [game.target, ...game.weakSpots].join("・");
 
   // A formula for any of the numbers (the main one first), within seconds in all: { answer, target } or {}.
-  async function findAnyTarget(cards, targets, seconds) {
+  // (seconds for each of the two searches; onDeeper: called when the deeper one starts)
+  // { answer, target } or { proven }: proven when none of the numbers can be made at all.
+  async function findAnyTarget(cards, targets, seconds, onDeeper = null) {
     const each = seconds / targets.length;
+    let proven = true;
     for (const target of targets) {
-      const answer = await searchTen(cards, { timeLimit: Math.max(0.5, each), target });
-      if (answer) return { answer, target };
+      const found = await searchTen(cards, { timeLimit: Math.max(0.5, each), target }, onDeeper);
+      if (found.expression) return { answer: found.expression, target };
+      proven = proven && found.proven;
     }
-    return {};
+    return { proven };
   }
 
-  // The search for ちなみに… and カンニングペーパー: first the usual one (the desktop version's), then —
-  // only when it finds none and two cards can be "!" — again with k-fold factorials (5!! = 5·3·1).
-  async function searchTen(cards, options) {
+  // The search for ちなみに… and カンニングペーパー, in two steps of timeLimit seconds each: first the quick
+  // one (the desktop version's), then — when it finds none — the deep one, which computes as the game
+  // does and goes through every formula it can (onDeeper is told, to say 「さらに調べています…」).
+  // { expression, proven }: proven when no formula makes it at all; false when it could not go through all.
+  async function searchTen(cards, options, onDeeper = null) {
     const first = await C.findTenExpressionAsync(cards, options);
-    const bangs = cards.filter((card) => card.symbol === "!" || card.symbol === C.WILD_OPERATOR).length;
-    if (first || bangs < 2) return first;
-    return C.findTenExpressionAsync(cards, { ...options, multifactorial: true });
+    if (first) return { expression: first, proven: false };
+    if (onDeeper) onDeeper();
+    return C.deepSearchAsync(cards, { ...options, freeRootPi: freeRootPi(), wildGamma: wildGamma() });
   }
+  // A boss fight where ÷√π (/rpi) takes no card (Γ's).
+  const freeRootPi = () => Boolean(state.boss && state.boss.def.freeRootPi);
+  const wildGamma = () => Boolean(state.boss && state.boss.def.wildGamma); // a wild operator may be Γ (Γ's)
+  // ちなみに… when no 10 was found: proven none, or not found (the search could not go through everything).
+  const noTenText = (proven, what = "10") => (proven ? `このスタックからは、どうやっても${what}を作れませんでした。`
+    : `このスタックから作れる${what}は見つかりませんでした。すべての式は調べきれませんでした。`);
 
   // 癒しのアミュレット filled a heart (BossFight.mendStep).
   function showMended(boss, broke = false) {
@@ -2642,6 +2859,8 @@
     const boss = state.boss;
     if (!boss || boss.charging) return;
     boss.charging = true;
+    // A boss that aims at cards (Γ): only they blink. Otherwise (Β) the whole rack blinks.
+    const aimed = boss.kind.aim ? boss.kind.aim() : null;
     setBusy(true);
     state.clock.pause(performance.now());
     renderBoss();
@@ -2650,12 +2869,23 @@
     const rack = $("rack");
     // Never faster than every 50 ms; with less motion asked for (the system setting), a steady glow instead.
     const steady = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Two aims (Γ's frenzy: two blows): they blink by turns, so the two blows are seen coming.
+    const lit = (on, last = false) => {
+      if (!aimed) return rack.classList.toggle("charge-lit", on);
+      aimed.forEach((card, index) => {
+        const element = rack.querySelector(`.card[data-id="${card.id}"]`);
+        const turn = !last && !steady && index % 2 ? !on : on;
+        if (element) element.classList.toggle("charge-lit", turn);
+      });
+      return on;
+    };
+    let on = false;
     for (let gap = 140; !charged; gap = Math.max(50, gap * 0.72)) {
-      if (steady) rack.classList.add("charge-lit");
-      else rack.classList.toggle("charge-lit");
+      on = steady ? true : !on;
+      lit(on);
       await sleep(gap);
     }
-    rack.classList.remove("charge-lit");
+    lit(false, true);
     boss.charging = false;
     if (state.boss !== boss || boss.done || !state.game || state.ending) return; // the fight ended meanwhile
     const view = VIEWS[boss.kind.name];
@@ -2671,8 +2901,8 @@
     renderBoss();
     if (FX.cardMotion) await sleep(340); // the cards fly in from the reserve
     if (state.boss !== boss || boss.done || !state.game || state.ending) return;
-    if (boss.frenzy && !outcome.guarded && view.frenzyBlow) {
-      await sleep(500); // a beat later, so it is felt as a blow
+    if (boss.frenzy && !outcome.guarded && view.frenzyBlow && (!view.hasBlow || view.hasBlow(boss))) {
+      await sleep(view.blowDelay ?? 500); // a beat later, so it is felt as a blow
       if (state.boss !== boss || boss.done || !state.game || state.ending) return;
       view.frenzyBlow(boss);
       updatePreview();
@@ -2731,6 +2961,68 @@
         return hidden ? `いつ${next.name}モードになるか分からない！ 切り替わると使えない数字が1枚入る`
           : `あと ${boss.untilAttack} ドローで${next.name}モードへ`;
       },
+    },
+  };
+
+  // ---------- Γ's own view (gamma): a card of the stack turned into Γ (and, in the frenzy, a digit into Γn) ----------
+  VIEWS.gamma = {
+    frenzyText: "反撃のたびに、カードを Γ に変えるだけでなく、数字を1枚 Γn に変えてくる",
+    frenzyLog: "反撃のたびに、カードを Γ に変えるだけでなく、数字を1枚 Γn に変えてくるようになった。",
+    attacked(boss, outcome) {
+      const name = boss.def.upper;
+      if (outcome.empty) {
+        log(`${name} の反撃：スタックは空っぽ。変えるカードがなかった！`, "good", { hold: true });
+        tracker.unlock("empty_fort"); // 空城の計
+        return;
+      }
+      if (!outcome.changed.length) {
+        log(`${name} の反撃：Γ に変えられるカードがなかった。`, "note-line", { hold: true });
+        return;
+      }
+      this.hit(outcome.changed);
+      log(`${name} の反撃：${this.what(outcome.changed)}変わった。`, "bad", { hold: true });
+      this.cruel(outcome.changed);
+    },
+    // The frenzy's second blow (a moment after the first, without a second charge, as Β's).
+    blowDelay: 320,
+    hasBlow: (boss) => boss.kind.pending.length > 0,
+    frenzyBlow(boss) {
+      const { changed } = boss.kind.followUp();
+      if (!changed.length) return;
+      audio.effect("boss_attack_impact.mp3");
+      bossFlash();
+      state.kick = 1.4;
+      this.hit(changed);
+      log(`${boss.def.upper} の追撃：${this.what(changed)}変わった。`, "bad", { hold: true });
+      this.cruel(changed);
+    },
+    // 非道: a wild card turned into Γ.
+    cruel(changed) {
+      if (changed.some(({ from }) => from === C.WILD_NUMBER || from === C.WILD_OPERATOR)) tracker.unlock("cruelty");
+    },
+    hit(changed) {
+      for (const { card } of changed) state.picks.delete(card.id);
+      renderStack();
+      for (const { card } of changed) {
+        const element = $("rack").querySelector(`.card[data-id="${card.id}"]`);
+        if (!element) continue;
+        element.classList.remove("gamma-hit");
+        void element.offsetWidth;
+        element.classList.add("gamma-hit");
+      }
+    },
+    what: (changed) => changed.map(({ card, from }) => `${cardLabel(from)} が ${cardLabel(card.symbol)} に`).join("、"),
+    // No count: it strikes back after every number made.
+    gauge(boss, box) {
+      if (box.dataset.kind !== "gamma") {
+        box.dataset.kind = "gamma";
+        box.innerHTML = `<div class="attack-row"><span class="mode-chip gamma-chip">Γ<small>Γ(n) = (n−1)!</small></span>`
+          + `<span class="attack-mark"></span></div><div class="attack-caption"></div>`;
+        box.querySelector(".attack-mark").innerHTML = C.BOSS_GLYPHS[boss.def.key].lower;
+      }
+      box.classList.toggle("charging", boss.charging);
+      box.querySelector(".attack-caption").textContent = boss.charging ? `${boss.def.upper} の反撃が来る！`
+        : `${boss.def.target}を作るたびに反撃：残ったカードが Γ に${boss.frenzy ? "、数字が Γn にも" : ""}`;
     },
   };
 
@@ -3008,6 +3300,83 @@
   } catch (error) {
     // nothing kept
   }
+  // ---------- 開発用：BGM の音量を比べる (#test-boss only) ----------
+  // The boss's music at another volume, to be compared by ear with createn (played at its own 60%). The slider is
+  // the volume against the composer's file (boss_3.mp3 is kept at 90% of it: so 90 is how it is now). Kept in this
+  // browser only; the value is to be baked into the file afterwards. The loudness shown is measured (LUFS) and
+  // only a guide: the ear decides.
+  const DEV_MUSIC_KEY = "createn-dev-music-gain";
+  const MUSIC_BASE = { "boss_3.mp3": 75 }; // the file's own level against the original, in %
+  const MUSIC_LUFS = { "createn.mp3": -9.5, "boss_3.mp3": -14.6, "boss_2_loop.mp3": -13.5, "boss_5.mp3": -15.8 }; // the files as they are
+  function devMusicKept() {
+    try {
+      return JSON.parse(localStorage.getItem(DEV_MUSIC_KEY) || "{}");
+    } catch (error) {
+      return {};
+    }
+  }
+  function applyDevMusic() {
+    for (const [file, percent] of Object.entries(devMusicKept())) C.MUSIC_GAIN[file] = percent / (MUSIC_BASE[file] ?? 100);
+    audio.setVolume("bgm", audio.bgmVolume); // the music playing now takes it at once
+  }
+  function musicPanel(boss) {
+    const old = $("music-panel");
+    if (old) old.remove();
+    const file = boss.def.music;
+    const base = MUSIC_BASE[file] ?? 100;
+    const panel = document.createElement("div");
+    panel.id = "music-panel";
+    panel.className = "tuning-panel music-panel";
+    panel.dataset.arena = ""; // goes with the fight
+    panel.innerHTML = `<b>BGMの音量（開発用）：${file}</b>`
+      + `<label>元の曲に対して <input type="range" id="music-gain" min="30" max="130" step="1"> <input type="number" id="music-gain-number" min="30" max="130" step="1"> %</label>`
+      + `<div class="tuning-buttons"><button type="button" id="music-this">この曲を流す</button>`
+      + `<button type="button" id="music-createn">createn を流す（比較）</button><button type="button" id="music-reset">今の値（${base}）に戻す</button></div>`
+      + `<div id="music-lufs"></div><code id="music-values"></code>`;
+    document.body.append(panel);
+    const slider = panel.querySelector("#music-gain");
+    const number = panel.querySelector("#music-gain-number");
+    const show = (percent) => {
+      slider.value = percent;
+      number.value = percent;
+      const kept = devMusicKept();
+      kept[file] = percent;
+      try {
+        localStorage.setItem(DEV_MUSIC_KEY, JSON.stringify(kept));
+      } catch (error) {
+        // not kept
+      }
+      applyDevMusic();
+      const lufs = MUSIC_LUFS[file];
+      const createn = MUSIC_LUFS["createn.mp3"] + 20 * Math.log10(C.MUSIC_GAIN["createn.mp3"]);
+      panel.querySelector("#music-lufs").textContent = lufs === undefined ? ""
+        : `目安：この曲 約${(lufs + 20 * Math.log10(percent / base)).toFixed(1)} LUFS／createn（ゲーム内60%） 約${createn.toFixed(1)} LUFS`;
+      panel.querySelector("#music-values").textContent = `${file}: ${percent}%`;
+    };
+    const set = (value) => {
+      const percent = Math.round(Number(value));
+      if (Number.isFinite(percent) && percent >= 30 && percent <= 130) show(percent);
+    };
+    slider.addEventListener("input", () => set(slider.value));
+    number.addEventListener("change", () => set(number.value));
+    for (const input of [slider, number]) input.addEventListener("keydown", (event) => event.stopPropagation()); // not the game's keys
+    panel.querySelector("#music-this").addEventListener("click", () => audio.music(file));
+    panel.querySelector("#music-createn").addEventListener("click", () => audio.music("createn.mp3"));
+    panel.querySelector("#music-reset").addEventListener("click", () => {
+      const kept = devMusicKept();
+      delete kept[file];
+      try {
+        localStorage.setItem(DEV_MUSIC_KEY, JSON.stringify(kept));
+      } catch (error) {
+        // not kept
+      }
+      delete C.MUSIC_GAIN[file];
+      show(base);
+    });
+    show(devMusicKept()[file] ?? base);
+    return panel;
+  }
+
   function tuningPanel(boss, position) {
     const old = $("tuning-panel");
     if (old) old.remove();
@@ -3196,12 +3565,15 @@
       .finished.catch(() => {}).then(() => ghost.remove());
   }
 
+  // Red (low) from the very strength at which the frenzy comes (boss.js: hp ≤ hp·frenzyAt), as it comes.
+  const frenzyShown = (boss, left) => left <= boss.frenzyAt + 1e-9;
+
   // The boss's strength left, on a tag at the foot of its ring, in the ring's colour. A blow counts it down.
   function renderBossHp(boss, left) {
     const box = $("boss-hp");
     const now = Math.max(0, Math.ceil(boss.hp - 1e-9)); // whole numbers (a draw may take 0.1)
-    box.classList.toggle("half", left < 0.5 && left >= boss.frenzyAt);
-    box.classList.toggle("low", left < boss.frenzyAt);
+    box.classList.toggle("half", left < 0.5 && !frenzyShown(boss, left));
+    box.classList.toggle("low", frenzyShown(boss, left));
     box.querySelector(".hp-max").textContent = `/ ${boss.def.hp}`;
     const number = box.querySelector(".hp-now");
     const arena = state.arena;
@@ -3232,7 +3604,7 @@
     const box = $("boss-attack");
     if (view.gauge) return view.gauge(boss, box);
     const every = boss.every;
-    const hidden = Boolean(boss.frenzy); // in the frenzy the gauge gives nothing away
+    const hidden = boss.unpredictable; // in Β's frenzy the gauge gives nothing away
     const filled = boss.charging ? every : hidden ? 0 : every - boss.untilAttack;
     box.classList.toggle("charging", boss.charging);
     box.classList.toggle("unknown", hidden && !boss.charging);
@@ -3370,6 +3742,7 @@
   // The waiting stack, small: still there to see.
   function renderReserve() {
     const boss = state.boss;
+    if (boss && boss.kind.name === "gamma") return renderGammaKeys();
     if (!boss || !boss.kind.waiting) return;
     const { cards: waiting, limit, mode } = boss.kind.waiting();
     const box = $("boss-reserve");
@@ -3391,6 +3764,104 @@
     box.append(label, chips);
   }
 
+  // Γ's fight: the keys for Γ and for ÷√π (free in this fight), beside the HP (where Β's waiting stack is).
+  function renderGammaKeys() {
+    const box = $("boss-reserve");
+    if (box.dataset.keys === "gamma") return;
+    box.dataset.keys = "gamma";
+    box.textContent = "";
+    for (const [text, insert, title] of [["Γ", "g", "Γ（キーボードの g）。Γのカードを使う"],
+                                          ["÷√π", "/rpi", "÷√π（/ のあと r、p）。この戦いではカードを使わずに書ける。半整数のΓや!が生んだ√πを消すときに"]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "key gamma-key";
+      button.textContent = text;
+      button.title = title;
+      button.addEventListener("pointerdown", (event) => event.preventDefault()); // the field keeps its focus
+      button.addEventListener("click", () => {
+        if (state.busy || !state.game || state.scene !== "play") return;
+        typeIntoFormula(insert);
+        $("formula").focus();
+      });
+      box.append(button);
+    }
+    const chart = document.createElement("button");
+    chart.type = "button";
+    chart.id = "gamma-chart-key";
+    chart.className = "key gamma-key chart-key";
+    chart.textContent = "早見表";
+    chart.title = "半整数の Γ と ! の値の早見表を出す／しまう";
+    chart.addEventListener("pointerdown", (event) => event.preventDefault());
+    chart.addEventListener("click", () => showGammaChart($("gamma-chart") ? !$("gamma-chart").classList.contains("open") : true));
+    box.append(chart);
+    showGammaChart(storage.getItem(GAMMA_CHART_KEY) !== "0"); // open unless it was put away
+  }
+
+  // Γ's fight: a chart of the half-integers' Γ and ! (√π kept), just above the log.
+  const GAMMA_CHART_KEY = "createn.gamma-chart";
+  // Γ of the integers 0–9 on the left, of the half-integers −9/2 to 9/2 on the right (no ! column: two
+  // numbers in a row were confusing). The Γ the stack can write now go on top, the rest pale below
+  // (sortGammaChart): a Γn card; with a Γ card, a digit, a d.5 card, and −d.5 with a − card too.
+  const CHART_INTEGERS = [..."123456789"]; // (Γ(0) has no value: not in the chart)
+  const CHART_HALVES = [-9, -7, -5, -3, -1, 1, 3, 5, 7, 9].map((n) => (n / 2).toFixed(1)); // as 半額シール's cards: 2.5
+  function gammaChartReach() {
+    const reach = new Set();
+    const stack = state.game ? state.game.stack : [];
+    const minus = stack.some((card) => card.symbol === "-");
+    const gamma = stack.some((card) => card.symbol === "Γ"); // without a Γ card only Γn cards are Γ of something
+    for (const { symbol } of stack) {
+      if (/^Γ[0-9]$/.test(symbol)) reach.add(symbol.slice(-1));
+      if (!gamma) continue;
+      if (/^[1-9]$/.test(symbol)) reach.add(symbol);
+      if (/^[0-9]\.5$/.test(symbol)) {
+        reach.add(symbol);
+        if (minus) reach.add("-" + symbol);
+      }
+    }
+    return reach;
+  }
+  function sortGammaChart() {
+    const reach = gammaChartReach();
+    for (const body of document.querySelectorAll("#gamma-chart tbody")) {
+      const rows = [...body.rows].sort((a, b) => a.dataset.order - b.dataset.order);
+      const near = rows.filter((row) => reach.has(row.dataset.x));
+      for (const row of rows) row.classList.toggle("far", !reach.has(row.dataset.x));
+      body.append(...near, ...rows.filter((row) => !reach.has(row.dataset.x)));
+    }
+  }
+  function showGammaChart(open) {
+    let chart = $("gamma-chart");
+    if (!chart) {
+      chart = document.createElement("div");
+      chart.id = "gamma-chart";
+      chart.className = "gamma-chart";
+      chart.dataset.arena = "";
+      const value = (formula) => {
+        try {
+          const result = C.evaluate(formula);
+          return (result.exact ? result.exact() : String(result)).replace(/^-/, "−");
+        } catch {
+          return "—";
+        }
+      };
+      const table = (xs, head) => `<table><thead><tr><th>${head}</th><th>Γ(${head})</th></tr></thead><tbody>`
+        + xs.map((x, order) => `<tr data-x="${x}" data-order="${order}"><th>${x.replace("-", "−")}</th><td>${value(`g(${x})`)}</td></tr>`).join("")
+        + `</tbody></table>`;
+      chart.innerHTML = `<div class="gamma-chart-head"><span>Γ(x+1) = x·Γ(x) = x!　色の濃い行は、今のスタックのカードでそのまま書けるΓ</span>`
+        + `<button type="button" class="gamma-chart-close" title="しまう（早見表のボタンでまた出せる）">×</button></div>`
+        + `<div class="gamma-chart-tables">${table(CHART_INTEGERS, "n")}${table(CHART_HALVES, "x")}</div>`;
+      chart.querySelector(".gamma-chart-close").addEventListener("click", () => showGammaChart(false));
+      // Between the boss and the log, so the log stays in sight; on a phone (the paper above the cards) under
+      // Γ's keys instead, so it does not push the cards down.
+      if (narrowScreen()) $("boss-bottom").after(chart);
+      else $("log").before(chart);
+      sortGammaChart();
+    }
+    chart.classList.toggle("open", open);
+    $("gamma-chart-key")?.classList.toggle("on", open);
+    storage.setItem(GAMMA_CHART_KEY, open ? "1" : "0");
+  }
+
   // A number made in a boss fight: its cards gather in the middle of the screen into the formula,
   // its 芸術点 are counted under it, and then it flies at the boss's heart, which flushes red and shakes.
   async function bossStrike(source, positions, awards, pointsBefore, multiplier, made = state.game.target, at = null) {
@@ -3402,9 +3873,10 @@
     const line = document.createElement("div");
     line.className = "strike-formula";
     // Laid out whole first (hidden), so nothing moves as the characters appear one by one.
-    const chars = [...source].map((char) => {
+    const looks = formulaLooks(source);
+    const chars = [...source].map((char, index) => {
       const span = document.createElement("span");
-      span.textContent = char === "r" ? "√" : char;
+      span.textContent = looks[index];
       span.className = "hidden";
       return span;
     });
@@ -3431,15 +3903,14 @@
     strike.classList.add("on");
     // As on the paper: one character at a time with its sound, each used card flying into its place.
     const cards = [...$("rack").children];
-    let next = 0;
     for (const [index, char] of [...source].entries()) {
       if (index) await sleep(200);
       const span = chars[index];
       span.classList.remove("hidden");
       const box = span.getBoundingClientRect();
       const target = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-      if (!"()_lo".includes(char)) {
-        const element = cards[positions[next++]];
+      if (positions.has(index)) {
+        const element = cards[positions.get(index)];
         if (element) {
           C.fly(element, target, { duration: 160 });
           element.classList.add("gone");
@@ -3563,6 +4034,12 @@
     else renderBoss();
     if (blow.parts) showPartHits(boss, blow.parts, blow.amount, blow.beaten);
     if (boss.def.key === "5" && blow.chanceTotal >= 25) tracker.unlock("seize_the_chance"); // 機を見るに敏
+    if (boss.def.key === "3") {
+      if (/g/.test(result.source.replace(/log/g, "")) && result.source.includes("!")) tracker.unlock("discrete_or_continuous");
+      if (result.halfFactorial) tracker.unlock("you_get_it"); // よく分かってるね: a half-integer inside !
+      // オイラーの申し子: Γ three times or more (g, not the g of log; a Γn card is written g(n), so it counts).
+      if ((result.source.replace(/log/g, "").match(/g/g) || []).length >= 3) tracker.unlock("euler_child");
+    }
     if (blow.frenzy) frenzyShow(boss);
     bossMadeEvent(boss);
     if (blow.beaten) {
@@ -4002,6 +4479,13 @@
     for (const canvas of document.querySelectorAll(".defeat-shards")) canvas.remove();
   }
 
+  // ちなみに… when セーフティーネット saved the game (any mode with items): what the stack held, as after a lost heart.
+  async function overflowTrivia(game, cards) {
+    const text = await bossTriviaText(cards);
+    if (state.game !== game || state.ending) return;
+    log(text, "note-line", { hold: true });
+  }
+
   // ちなみに…: right after a stack overflowed, a way it held to make the number (found in the background).
   async function bossTrivia(cards) {
     const boss = state.boss;
@@ -4014,9 +4498,10 @@
   async function bossTriviaText(cards) {
     const game = state.game;
     const usable = cards.filter((card) => !sealedCard(card));
-    const { answer, target } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 3);
-    return answer ? `ちなみに ${speedStackText(cards)} は ${answer.replace(/r/g, "√")} = ${target} でした。`
-      : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした。`;
+    const { answer, target, proven } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 5);
+    return answer ? `ちなみに ${speedStackText(cards)} は ${pretty(answer)} = ${target} でした。`
+      : proven ? `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は、どうやってもありませんでした。`
+        : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした。`;
   }
 
   function bossFinish(won, why = "") {
@@ -4039,7 +4524,7 @@
     $("boss-flash").classList.remove("on");
     $("boss-flash").textContent = "";
     const def = boss.def;
-    const seconds = (performance.now() - state.started - (awayTime() - state.awayAtStart)) / 1000;
+    const seconds = playSeconds();
     const minutes = Math.floor(seconds / 60);
     $("again").textContent = "もう一度（同じ主）";
     $("result-card").classList.toggle("cleared", won);
@@ -4074,7 +4559,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = ${String(C.evaluate(game.highlight.expression))}`);
+      highlight.append(`${pretty(game.highlight.expression)} = ${String(C.evaluate(game.highlight.expression))}`);
       const note = document.createElement("small");
       note.textContent = `この戦いのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -4292,6 +4777,7 @@
       const primes = $("temple-boss-primes");
       primes.textContent = "";
       primes.append("コンティニューに使う ", primeCard(digit, C.primeCount(profile, digit)));
+      $("temple-guide").hidden = digit !== "3"; // a boss with a guide (Γ's)
     }
   }
 
@@ -4334,7 +4820,7 @@
       tracker.unlockOutsideGame(`pilgrim_beat_${key}`);
       if (boss.continues === 0) tracker.unlockOutsideGame(`pilgrim_conquer_${key}`);
       // HP 5 or more at the end (it may have dropped and been mended): 二刀流 (Β), ロバストネス (Ε).
-      const unhurt = { 2: "two_swords", 5: "robustness" }[key];
+      const unhurt = { 2: "two_swords", 3: "invitation_to_analysis", 5: "robustness" }[key];
       if (unhurt && boss.lives >= 5) tracker.unlockOutsideGame(unhurt);
     }
     C.saveProfile(storage, profile);
@@ -4439,6 +4925,7 @@
     state.clock = new C.Clock(SPEED_SECONDS, SPEED_SECONDS, performance.now());
     state.started = performance.now();
     state.awayAtStart = awayTime();
+    state.pausedTotal = 0; // ポーズ (not counted in the play time)
     state.recall = null;
     state.errorHint = "";
     state.kick = 0;
@@ -4494,7 +4981,7 @@
     audio.effect("draw.mp3");
     hideStage();
     // ちなみに: the passed stack and a 10 it held (again on the result).
-    const passed = { stack: speedStackText(state.game.stack), answer: speed.answer.replace(/r/g, "√") };
+    const passed = { stack: speedStackText(state.game.stack), answer: pretty(speed.answer) };
     speed.passed.push(passed);
     log(`パスしました。ちなみに ${passed.stack} は ${passed.answer} = 10 でした。`, "note-line");
     newSpeedStack();
@@ -4512,11 +4999,12 @@
       result = game.submit(formula, new Set(state.picks.keys()));
     } catch (error) {
       if (!(error instanceof C.ExpressionError)) throw error;
+      newYearCheck(error);
       game.over = null; // a 0除算 is a mistake like any other here
       audio.effect("error.mp3");
       rememberFormula();
       setFormula("");
-      log(`入力エラー：${formula.trim().replace(/r/g, "√")}　${withCardLooks(error.message)}`, "bad");
+      log(`入力エラー：${pretty(formula.trim())}　${withCardLooks(error.message)}`, "bad");
       state.errorHint = `${withCardLooks(error.message)}（${touchScreen ? "↶" : "↑"}で復元）`;
       speed.passArmed = false;
       updatePreview();
@@ -4542,17 +5030,17 @@
     audio.effect(allClear ? "Allclear.mp3" : "10kansei_last.mp3");
     state.kick = 1;
     setPoints(game.points, { pulse: true });
-    log(`10を作りました: ${result.source.replace(/r/g, "√")} = 10（+${earned}P）`, "good");
+    log(`10を作りました: ${pretty(result.source)} = 10（+${earned}P）`, "good");
     if (narrowScreen()) { // on a phone the paper would cover the new cards: a short label instead
       const rack = $("rack").getBoundingClientRect();
-      C.floatLabel(`${result.source.replace(/r/g, "√")}=10　+${earned}P`, rack.left + 12, rack.top + 4,
+      C.floatLabel(`${pretty(result.source)}=10　+${earned}P`, rack.left + 12, rack.top + 4,
                    allClear ? COLORS.GOLD : COLORS.MINT);
       newSpeedStack();
       return;
     }
     showStage();
     $("stage-formula").textContent = "";
-    stageAddChar(result.source.replace(/r/g, "√"));
+    stageAddChar(pretty(result.source));
     const equal = stageAddChar("=10");
     for (const [title, points] of game.lastAwards) stageAddLine(`${awardLabel(title)}+${points * multiplier}`);
     if (multiplier > 1) stageAddLine(`ポイント2倍！ 合計 +${earned}P`);
@@ -4657,7 +5145,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${game.highlight.expression.replace(/r/g, "√")} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = 10`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -4666,7 +5154,7 @@
     $("result-command").hidden = true;
     // ちなみに…: a 10 for each stack passed, and for the one left when the time ran out.
     const lines = speed.passed.map(({ stack, answer }) => `パス：${stack} → ${answer} = 10`);
-    if (game.stack.length) lines.push(`最後：${speedStackText(game.stack)} → ${speed.answer.replace(/r/g, "√")} = 10`);
+    if (game.stack.length) lines.push(`最後：${speedStackText(game.stack)} → ${pretty(speed.answer)} = 10`);
     $("result-trivia").hidden = !lines.length;
     $("result-trivia-text").textContent = lines.join("\n");
     $("result-bests").textContent = [beaten && best ? `自己ベスト更新！（前回 ${best}P）` : beaten ? "初記録！" : "",
@@ -4683,26 +5171,100 @@
     show("result-screen");
   }
 
-  // ----- the tutorial (run_tutorial) -----
+  // ----- the tutorial (run_tutorial), and a boss's guide (Γ's), played the same way -----
   const TUTORIAL = C.CONTENT.tutorial;
+  // The page's own: the first step split in two (clicking the cards / the keys; wording.js).
+  const MAKE10_TUTORIAL = { name: "チュートリアル", steps: C.webTutorialSteps(TUTORIAL.steps), target: 10 };
+  // 三の神殿's guide: Γ's cards, its chart and ÷√π, with Γ's keys under the board; 一問一答's music.
+  const GAMMA_TUTORIAL = {
+    name: "Γ 戦の手引き", steps: C.GAMMA_GUIDE.steps, target: 30,
+    setUp() {
+      openArena({ freeRootPi: true }); // ÷√π is free, as in the fight (closed again on leaving)
+      $("boss-bottom").hidden = false;
+      $("boss-life").hidden = true;
+      renderGammaKeys();
+    },
+    finish() {
+      leaveGuide();
+      jingle("quiz_clear.mp3");
+      showInfo("Γ 戦の手引き 完了！", C.GAMMA_GUIDE.summary.map((line) => ["p", line]),
+               [["主に挑む", "gold", () => startBoss("3")], ["神殿へ戻る", "mint", () => showPilgrimage("3")]]);
+    },
+    // A step that shows one of Γ's blows on a card, and gives the item for it (解毒薬).
+    async demo({ strike, item }) {
+      const game = state.game;
+      game.inventory = [{ ...C.bossItem(item) }];
+      $("items").hidden = false;
+      renderItems();
+      const card = game.stack.find((each) => each.symbol === strike);
+      setBusy(true);
+      await sleep(900);
+      if (state.game !== game) return;
+      const element = () => $("rack").querySelector(`.card[data-id="${card.id}"]`);
+      audio.effect("boss_attack_charge.mp3");
+      const until = performance.now() + BOSS_CHARGE_MS;
+      let on = false;
+      for (let gap = 140; performance.now() < until; gap = Math.max(50, gap * 0.72)) {
+        on = !on;
+        element()?.classList.toggle("charge-lit", on);
+        await sleep(gap);
+      }
+      element()?.classList.remove("charge-lit");
+      if (state.game !== game) return;
+      card.from = card.symbol;
+      card.symbol = "Γ";
+      audio.effect("boss_attack_impact.mp3");
+      state.kick = 1.4;
+      VIEWS.gamma.hit([{ card, from: card.from }]);
+      log(`Γ の攻撃：${cardLabel(card.from)} が Γ に変わった。`, "bad");
+      setBusy(false);
+      updatePreview();
+      $("formula").focus();
+    },
+    quit() {
+      leaveGuide();
+      audio.stopMusic();
+      showPilgrimage("3");
+      $("temple-status").textContent = "手引きを中断しました。「手引きを見る」からいつでも見直せます。";
+    },
+  };
+  let tutorial = MAKE10_TUTORIAL; // the one being played
 
   function startTutorial() {
     welcomeDismissed = true;
-    audio.music("createn.mp3");
+    tutorial = MAKE10_TUTORIAL;
+    audio.musicWithIntro("microbot_intro.mp3", "microbot_loop.mp3"); // 一問一答's music (Γ's guide's too)
     tutorialStep(0);
   }
 
+  // Γ's guide: shown before the first fight at 三の神殿, and whenever 「手引きを見る」 is pressed.
+  function startGammaGuide() {
+    tutorial = GAMMA_TUTORIAL;
+    C.temple(profile, "3").tutorial = true; // seen (finished or not): the next 主に挑む goes straight to the fight
+    C.saveProfile(storage, profile);
+    audio.musicWithIntro("microbot_intro.mp3", "microbot_loop.mp3");
+    tutorialStep(0);
+  }
+  function leaveGuide() {
+    state.game = null;
+    closeArena();
+    tutorial = MAKE10_TUTORIAL;
+  }
+
   function tutorialStep(index) {
-    const step = TUTORIAL.steps[index];
+    const step = tutorial.steps[index];
     state.practice = { index, step, drawn: false };
-    startPractice("tutorial", step.symbols, 10);
-    const total = TUTORIAL.steps.length;
-    $("mode-label").textContent = `チュートリアル ${index + 1}/${total}：${step.title}`;
-    $("draw-info").textContent = "チュートリアル";
+    const game = startPractice("tutorial", step.symbols, 10);
+    game.target = tutorial.target;
+    if (tutorial.setUp) tutorial.setUp();
+    const total = tutorial.steps.length;
+    $("mode-label").textContent = `${tutorial.name} ${index + 1}/${total}：${step.title}`;
+    $("draw-info").textContent = tutorial.name;
     log(step.title, "heading");
     for (const line of step.lines) log(withKeys(line));
     $("log").scrollTop = 0; // the instructions are read from the top
     updatePreview();
+    if (step.demo && tutorial.demo) tutorial.demo(step.demo);
   }
 
   function practiceDraw() {
@@ -4727,6 +5289,19 @@
     const game = state.game;
     const practice = state.practice;
     const before = game.stack.slice();
+    // A step learnt by one way of writing (the cards, or the keys): the other way is turned back kindly.
+    const via = state.mode === "tutorial" ? practice.step.via : null;
+    if (via) {
+      const needed = C.consumedSymbols(formula).length;
+      const clicked = state.picks.size;
+      if (via === "cards" ? clicked < needed : clicked > 0) {
+        audio.effect("error.mp3");
+        setFormula("");
+        log(practice.step.viaHint, "bad");
+        updatePreview();
+        return;
+      }
+    }
     let result;
     try {
       result = game.submit(formula, new Set(state.picks.keys()), { requireAll: state.mode === "quiz" });
@@ -4748,7 +5323,7 @@
     setFormula("");
     state.recall = null;
     setBusy(true);
-    const positions = result.used.map((card) => before.indexOf(card));
+    const positions = flightsOf(result, before);
     await celebrate(result.source, positions, [], 0, 0, 1, { points: false });
     setBusy(false);
     renderStack();
@@ -4756,11 +5331,11 @@
       // What was learnt: under the formula on the paper (and in the messages, which a phone shows).
       $("log").textContent = "";
       log("正解！", "heading");
-      log(`${result.source.replace(/r/g, "√")} = 10`, "formula-line");
+      log(`${pretty(result.source)} = ${result.target}`, "formula-line");
       for (const line of practice.step.after) log(line);
       stageNote("正解！", "stage-heading");
       for (const line of practice.step.after) stageNote(line);
-      const last = practice.index + 1 >= TUTORIAL.steps.length;
+      const last = practice.index + 1 >= tutorial.steps.length;
       awaitNext(last ? "完了 →" : "次へ →", () => (last ? finishTutorial() : tutorialStep(practice.index + 1)));
     } else {
       const problem = practice.problem;
@@ -4836,11 +5411,69 @@
   }
 
   function finishTutorial() {
-    jingle("clear.mp3");
+    if (tutorial.finish) return tutorial.finish();
+    jingle("quiz_clear.mp3"); // 一問一答's jingle
     tracker.tutorialCleared();
     state.game = null;
     showInfo("チュートリアル完了！", TUTORIAL.summary.map((line) => ["p", withKeys(line)]),
              [["タイトルへ", "gold", () => { renderTitle(); show("title-screen"); }]]);
+  }
+
+  // ---------- ポーズ: the board hidden (no thinking over the stack), the clock and the music stopped ----------
+  function openPause() {
+    const game = state.game;
+    if (!game || state.mode !== "game" || state.busy || state.shop || state.paused || state.ending) return;
+    const now = performance.now();
+    state.paused = { at: now, away: awayTime() };
+    state.clock.pause(now);
+    audio.pauseMusic(); // (Ε keeps time with its music: it waits too)
+    endScratch();
+    closeWildMenu();
+    renderPauseStats(game);
+    $("pause-screen").hidden = false;
+    $("pause-resume").focus();
+  }
+
+  function closePause() {
+    const paused = state.paused;
+    if (!paused) return;
+    const now = performance.now();
+    const length = now - paused.at;
+    state.pausedTotal = (state.pausedTotal || 0) + length - (awayTime() - paused.away);
+    state.paused = null;
+    $("pause-screen").hidden = true;
+    // The messages held for a while (打ち出の小槌, ちなみに…) keep the time they had left.
+    for (const line of $("log").children) if (line.dataset.until) line.dataset.until = String(Number(line.dataset.until) + length);
+    audio.resumeMusic();
+    if (state.game) {
+      resumeClock();
+      $("formula").focus();
+    }
+  }
+
+  // What the pause screen tells: this game so far.
+  function renderPauseStats(game) {
+    const boss = state.boss;
+    $("pause-mode").textContent = boss ? `${boss.def.title} ${boss.def.upper}（${boss.def.name}）` : `Make10モード・難易度: ${game.difficulty.name}`;
+    const seconds = playSeconds();
+    const minutes = Math.floor(seconds / 60);
+    const rows = [
+      ["プレイ時間", minutes ? `${minutes}分${Math.floor(seconds % 60)}秒` : `${Math.floor(seconds)}秒`],
+      ["ドロー回数", `${game.score}回`],
+      [`${game.target}を作った回数`, `${game.makes}回`],
+      ["獲得ポイント", `${game.totalPoints}P`],
+      ["使ったアイテム", `${game.itemsUsed || 0}個`],
+    ];
+    if (boss) rows.push([`${boss.def.upper} の残り体力`, `${Math.max(0, Math.ceil(boss.hp - 1e-9))} / ${boss.def.hp}`]);
+    const list = $("pause-stats");
+    list.textContent = "";
+    for (const [label, value] of rows) {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      list.append(dt, dd);
+    }
   }
 
   // ギブアップ / やめる.
@@ -4848,6 +5481,7 @@
     if (state.mode === "game") return endGame("give_up");
     if (state.mode === "speed") return quitSpeed();
     if (state.mode === "tutorial") {
+      if (tutorial.quit) return tutorial.quit();
       audio.stopMusic();
       state.game = null;
       renderTitle();
@@ -5130,12 +5764,12 @@
     table.className = "item-table";
     table.innerHTML = "<tr><th>No</th><th>アイテム名</th><th>価格</th><th>効果</th></tr>";
     // Cheapest first; the same price keeps the shop's order (sorted by price, as the Python version).
-    const items = C.SHOP_CATALOG.map((entry, index) => [entry, index])
+    const items = C.PAGE_CATALOG.map((entry, index) => [entry, index])
       .sort(([a, i], [b, j]) => a.price - b.price || i - j).map(([entry]) => entry);
     items.forEach((entry, index) => {
       const row = document.createElement("tr");
       for (const [className, text] of [["", `${index + 1}.`], ["name", entry.name], ["price", `${entry.price}P`],
-                                       ["", entry.description]]) {
+                                       ["", describe(entry)]]) {
         const cell = document.createElement("td");
         if (className) cell.className = className;
         cell.textContent = text;
@@ -5144,7 +5778,7 @@
       table.append(row);
     });
     const body = [["table", table]];
-    for (const line of C.CONTENT.itemNotes) {
+    for (const line of [...C.CONTENT.itemNotes, "", ...C.WEB_ITEM_NOTES]) {
       if (!line) continue;
       body.push(line.startsWith("【") ? ["h3", line.replace(/[【】]/g, "")] : ["p", line]);
     }
@@ -5285,9 +5919,12 @@
     }
   }
   const awayTime = () => away.total + (away.since === null ? 0 : performance.now() - away.since);
+  // The time played: not while the page was away, nor while paused (ポーズ; its away time is not counted twice).
+  const playSeconds = () => (performance.now() - state.started - (awayTime() - state.awayAtStart) - (state.pausedTotal || 0)) / 1000;
 
   // ---------- wiring ----------
   function setUp() {
+    C.configureMath({ lazy: true }); // too big is fine when it disappears (1^1000, (200!)'); the window version stays strict
     keepArenaClean(); // before anything is drawn into the boss's parts of the page
     buildKeypad();
     for (const type of ["blur", "focus"]) window.addEventListener(type, () => setTimeout(markActive, 0));
@@ -5304,7 +5941,20 @@
       event.target.value = "";
     });
     $("draw-button").addEventListener("click", () => ($("formula").value.trim() ? submitFormula() : drawCard()));
-    $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop && giveUp());
+    $("give-up").addEventListener("click", () => state.game && !state.busy && !state.shop
+      && (state.mode === "game" ? openPause() : giveUp()));
+    $("pause-resume").addEventListener("click", () => closePause());
+    $("pause-give-up").addEventListener("click", () => {
+      closePause();
+      giveUp();
+    });
+    // While paused, the keys are the pause screen's only (nothing reaches the game): Enter or Esc goes on.
+    window.addEventListener("keydown", (event) => {
+      if (!state.paused) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!event.repeat && (event.key === "Enter" || event.key === "Escape")) closePause();
+    }, { capture: true });
     $("clear-button").addEventListener("click", clearFormula);
     $("open-achievements").addEventListener("click", showAchievements);
     $("open-records").addEventListener("click", showRecords);
@@ -5489,12 +6139,17 @@
       event.preventDefault();
       proveAtTemple();
     });
-    $("temple-fight").addEventListener("click", () => startBoss(pilgrimageView.temple));
+    // 三の神殿: the first 主に挑む plays Γ's guide first (its own button replays it).
+    $("temple-fight").addEventListener("click", () => (pilgrimageView.temple === "3" && !C.temple(profile, "3").tutorial
+      ? startGammaGuide() : startBoss(pilgrimageView.temple)));
+    $("temple-guide").addEventListener("click", () => startGammaGuide());
     // 開発用: with #boss in the address (opened locally only), a button to fight Β at once (the keys and
     // the temple skipped).
     if (DEV_BOSS) {
       $("open-boss").hidden = false;
       $("open-boss").addEventListener("click", () => startBoss("2"));
+      $("open-boss-3").hidden = false;
+      $("open-boss-3").addEventListener("click", () => startBoss("3"));
       $("open-boss-5").hidden = false;
       $("open-boss-5").addEventListener("click", () => startBoss("5"));
     }
@@ -5545,5 +6200,6 @@
     window.CreaTEN.testState = state;
     window.CreaTEN.testRefresh = () => afterChange();
     window.CreaTEN.testAudio = audio;
+    window.CreaTEN.testGammaGuide = () => startGammaGuide();
   }
 })();

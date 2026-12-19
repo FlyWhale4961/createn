@@ -494,7 +494,7 @@ SHOP_CATALOG = (
     ShopItem("combo_charm", "コンボのお守り", 3,
              "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
     ShopItem("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
-    ShopItem("magic_mallet", "打ち出の小槌", 10,
+    ShopItem("magic_mallet", "打ち出の小槌", 15,
              f"パッシブ：持っていると{MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない"),
 )
 
@@ -1260,7 +1260,7 @@ def exact_log(base: Fraction, argument: Fraction) -> Fraction:
                 return Fraction(numerator, denominator)
         except (OverflowError, ZeroDivisionError):
             continue
-    raise ExpressionError("logの結果が対応範囲の有理数になりません。")
+    raise ExpressionError("logの結果が対応範囲の有理数になりません。結果が分母12以下、−100以上100以下の分数になる式にしてください。")
 
 
 ROOT_TRIAL_PRIMES = tuple(p for p in range(2, 10_000) if all(p % q for q in range(2, math.isqrt(p) + 1)))
@@ -1268,7 +1268,7 @@ ROOT_PRIME_LIMIT = 10_000 ** 2  # a cofactor left below this after trial divisio
 SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません。"
 SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません。"
 SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません。"
-SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。"
+SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。1億以下の整数か、分子と分母が1万以下の分数にしてください。"
 
 
 class Surd:
@@ -1476,7 +1476,7 @@ def surd_log(base: Surd, argument: Surd) -> Surd:
             continue
         if base ** numerator == argument ** denominator:
             return Surd.of(Fraction(numerator, denominator))
-    raise ExpressionError("logの結果が対応範囲の有理数になりません。")
+    raise ExpressionError("logの結果が対応範囲の有理数になりません。結果が分母12以下、−100以上100以下の分数になる式にしてください。")
 
 
 MINUS_RUN_ERROR = "-は3個以上続けて書けません。4--6（4-(-6)）のように2個までです。"
@@ -1561,7 +1561,7 @@ class ExpressionParser:
             if not power.is_rational() or exponent.denominator != 1:
                 raise ExpressionError("累乗の指数は整数にしてください。")
             if abs(exponent.numerator) > 100:
-                raise ExpressionError("累乗の指数が大きすぎます。")
+                raise ExpressionError("累乗の指数が大きすぎます。指数は−100以上100以下にしてください。")
             if value == 0 and exponent < 0:
                 raise FatalExpressionError("0を負の数で累乗しようとしました。")
             value = value ** exponent.numerator
@@ -1609,7 +1609,7 @@ class ExpressionParser:
             if not value.is_rational() or whole.denominator != 1 or whole < 0:
                 raise ExpressionError("階乗には0以上の整数を使ってください。")
             if whole > 100:
-                raise ExpressionError("階乗の値が大きすぎます。")
+                raise ExpressionError("階乗の値が大きすぎます。階乗は100以下の数にしてください。")
             value = Surd.of(multifactorial(whole.numerator, order))
         return value
 

@@ -135,25 +135,44 @@
       ? { ...entry, reward: entry.reward ? `${entry.reward}／${QUIZ_REWARD}` : QUIZ_REWARD } : entry));
   }
 
+  // This version's own (Make10モード's): for this version's own items (game.js PAGE_ITEMS). Listed only when
+  // the catalog has them (the page's), so the list built for the Python version stays the same.
+  const PAGE_ACHIEVEMENTS = [
+    // おつとめ品: one card halved until it can be halved no more (three times from an odd digit).
+    achievement("bargain_goods", "おつとめ品", "B", "同じ数字のカードに、もう半分にできなくなるまで半額シールを使う"),
+    // Hidden: a formula that comes to this year's number (2026 in 2026, 2027 in 2027, ...).
+    achievement("happy_new_year", "Happy New Year！", "B", `${new Date().getFullYear()}を作る`, "",
+                "時期によって難易度が上下しそうです"),
+  ];
+
   // 巡礼モード (this version only): always listed, but each stays 「？？？」 (name, rarity and condition)
   // until a 10 has been made at its temple (or it has been unlocked), so the list does not give the mode
-  // away. B and A are the same for every temple (-二, -三...); each S is the temple's own. ［巡礼］ marks them.
+  // away. B and A are the same for every temple (-二, -三...); each S is the temple's own. ［巡礼・二］ (the temple's number) marks them.
   const PILGRIMAGE_ACHIEVEMENTS = [
-    achievement("pilgrim_beat_2", "討伐-二", "B", "［巡礼］二の神殿の主を撃破する"),
-    achievement("pilgrim_conquer_2", "征服-二", "A", "［巡礼］二の神殿の主をノーコンティニューで撃破する"),
-    achievement("two_swords", "二刀流", "S", "［巡礼］二の神殿の主を、HPが5以上残った状態で撃破する"),
-    achievement("three_arrows", "3本の矢", "S", "［巡礼］二の神殿の主との戦いで、モードが切り替わるまでに3回攻撃する"),
-    achievement("blink_warning", "点滅注意！", "S", "［巡礼］二の神殿の主との戦いで、攻撃の頻度を1ドローにつき1回にする"),
+    achievement("pilgrim_beat_2", "討伐-二", "B", "［巡礼・二］撃破する"),
+    achievement("pilgrim_conquer_2", "征服-二", "A", "［巡礼・二］ノーコンティニューで撃破する"),
+    achievement("two_swords", "二刀流", "S", "［巡礼・二］HPが5以上残った状態で撃破する"),
+    achievement("three_arrows", "3本の矢", "S", "［巡礼・二］モードが切り替わるまでに3回攻撃する"),
+    achievement("blink_warning", "点滅注意！", "S", "［巡礼・二］攻撃の頻度を1ドローにつき1回にする"),
   ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "2" })).concat([
-    achievement("pilgrim_beat_5", "討伐-五", "B", "［巡礼］五の神殿の主を撃破する"),
-    achievement("pilgrim_conquer_5", "征服-五", "A", "［巡礼］五の神殿の主をノーコンティニューで撃破する"),
-    achievement("robustness", "ロバストネス", "S", "［巡礼］五の神殿の主を、HPが5以上残った状態で撃破する"),
-    achievement("my_turn", "ずっと俺のターン", "A", "［巡礼］五の神殿の主との戦いで、チャンスを3回続ける"),
-    achievement("samurai_mercy", "武士の情け", "S", "［巡礼］五の神殿の主との戦いで、すべての部位を壊す前に発狂させる"),
-    achievement("seize_the_chance", "機を見るに敏", "A", "［巡礼］五の神殿の主との戦いで、1回のチャンスの間に、数を作って合わせて25以上のダメージを与える"),
+    achievement("pilgrim_beat_3", "討伐-三", "B", "［巡礼・三］撃破する"),
+    achievement("pilgrim_conquer_3", "征服-三", "A", "［巡礼・三］ノーコンティニューで撃破する"),
+    achievement("invitation_to_analysis", "解析学への招待", "S", "［巡礼・三］HPが5以上残った状態で撃破する"),
+    achievement("discrete_or_continuous", "離散？連続？", "A", "［巡礼・三］Γと!の両方を使った式で30を作る"),
+    achievement("you_get_it", "よく分かってるね", "B", "［巡礼・三］!の中に半整数（1/2、3/2 など）を入れた式で30を作る"),
+    achievement("empty_fort", "空城の計", "S", "［巡礼・三］スタックが空のときに攻撃を受ける"),
+    achievement("euler_child", "オイラーの申し子", "A", "［巡礼・三］Γを3個以上使った式で30を作る"),
+    achievement("cruelty", "非道", "B", "［巡礼・三］ワイルド数字かワイルド演算子が、攻撃でΓに変えられる"),
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "3" }))).concat([
+    achievement("pilgrim_beat_5", "討伐-五", "B", "［巡礼・五］撃破する"),
+    achievement("pilgrim_conquer_5", "征服-五", "A", "［巡礼・五］ノーコンティニューで撃破する"),
+    achievement("robustness", "ロバストネス", "S", "［巡礼・五］HPが5以上残った状態で撃破する"),
+    achievement("my_turn", "ずっと俺のターン", "A", "［巡礼・五］チャンスを3回続ける"),
+    achievement("samurai_mercy", "武士の情け", "S", "［巡礼・五］すべての部位を壊す前に発狂させる"),
+    achievement("seize_the_chance", "機を見るに敏", "A", "［巡礼・五］1回のチャンスの間に、数を作って合わせて25以上のダメージを与える"),
   ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "5" })));
 
-  // The modes of the 実績 page's filter: ［スピード］ and ［巡礼］ mark theirs, the rest are Make10モード's.
+  // The modes of the 実績 page's filter: ［スピード］ and ［巡礼・…］ mark theirs, the rest are Make10モード's.
   const ACHIEVEMENT_MODES = ["make10", "speed", "pilgrimage"];
   function modeOf(entry) {
     if (entry.pilgrimage) return "pilgrimage";
@@ -204,7 +223,8 @@
     constructor({ profile, catalog, difficulties = [], save = () => {}, notify = () => {}, prover = null,
                   now = () => deps.localTime(new Date()) }) {
       this.profile = profile;
-      this.achievements = [...buildAchievements(catalog, difficulties), ...PILGRIMAGE_ACHIEVEMENTS];
+      const pageItems = catalog.some((entry) => entry.key === "half_sticker");
+      this.achievements = [...buildAchievements(catalog, difficulties), ...(pageItems ? PAGE_ACHIEVEMENTS : []), ...PILGRIMAGE_ACHIEVEMENTS];
       this.byKey = Object.fromEntries(this.achievements.map((entry) => [entry.key, entry]));
       this.save = save;
       this.notify = notify;
@@ -533,6 +553,6 @@
   // The sound of an unlock (achieve.mp3; the Python version also looks for achieve_<rarity>.mp3).
   const ACHIEVEMENT_SOUND = "achieve.mp3";
 
-  return { PILGRIMAGE_ACHIEVEMENTS, ACHIEVEMENT_MODES, RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, QUIZ_REWARD, QUIZ_REWARD_KEYS, ACHIEVEMENT_SOUND, buildAchievements, present,
+  return { PAGE_ACHIEVEMENTS, PILGRIMAGE_ACHIEVEMENTS, ACHIEVEMENT_MODES, RARITIES, PLAY_MILESTONES, HIDDEN_COMMAND_REWARD, QUIZ_REWARD, QUIZ_REWARD_KEYS, ACHIEVEMENT_SOUND, buildAchievements, present,
            achievementView, Tracker, isPassive };
 });

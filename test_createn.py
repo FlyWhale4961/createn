@@ -3799,7 +3799,7 @@ class NewItemTests(unittest.TestCase):
 
     def test_the_items_and_their_use_achievements_come_last(self):
         self.assertEqual([item.key for item in SHOP_CATALOG[-2:]], ["pocket_watch", "magic_mallet"])
-        self.assertEqual((catalog("pocket_watch").price, catalog("magic_mallet").price), (4, 10))
+        self.assertEqual((catalog("pocket_watch").price, catalog("magic_mallet").price), (4, 15))
         uses = [a.key for a in self.tracker.achievements if a.key.startswith("use_")]
         self.assertEqual(uses[-2:], ["use_pocket_watch", "use_magic_mallet"])
         hidden_start = next(i for i, a in enumerate(self.tracker.achievements) if a.hidden)

@@ -6,7 +6,7 @@
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this, function (deps) {
   "use strict";
-  const { DIFFICULTIES, DIFFICULTY_BY_KEY, SHOP_CATALOG } = deps;
+  const { DIFFICULTIES, DIFFICULTY_BY_KEY, SHOP_CATALOG, PAGE_CATALOG } = deps;
 
   const ART_AWARD_TITLES = ["プリミティブ！", "演算たくさん！", "四則混合演算！！", "算数ではなく数学！",
     "在庫処理の鬼！", "ダイナミック！", "コンボ！", "All Clear！"];
@@ -86,7 +86,7 @@
       lines.push(["note", "まだ10を作っていません"]);
     }
     lines.push(["section", "よく使ったアイテム"]);
-    const names = Object.fromEntries(SHOP_CATALOG.map((entry) => [entry.key, entry.name]));
+    const names = Object.fromEntries((PAGE_CATALOG || SHOP_CATALOG).map((entry) => [entry.key, entry.name]));
     const used = Object.entries(summary.items_used).sort((a, b) => b[1] - a[1]).slice(0, 5);
     lines.push(["line", used.map(([key, count]) => `${names[key] || key} ${count}回`).join("　") || "まだありません"]);
     return lines;

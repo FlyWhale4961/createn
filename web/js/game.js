@@ -79,10 +79,41 @@
     item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去"),
     item("combo_charm", "コンボのお守り", 3, "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
     item("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
-    item("magic_mallet", "打ち出の小槌", 10,
+    item("magic_mallet", "打ち出の小槌", 15,
       `パッシブ：持っていると${MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない`),
   ]);
-  const ITEM_BY_KEY = Object.fromEntries(SHOP_CATALOG.map((entry) => [entry.key, entry]));
+  // This version's own items (not in the Python version): sold only by a Game made with { pageItems: true }
+  // (the page's), so a plain Game is still the Python version's. Added after the shared ones.
+  const HALF_MAX_DENOMINATOR = 8n; // 半額シール halves a digit three times at the most (9 → 4.5 → 2.25 → 1.125)
+  const PAGE_ITEMS = Object.freeze([
+    Object.freeze({ ...item("half_sticker", "半額シール", 1,
+      "使って数字のカードを1枚選ぶと、その数が半分になる（3なら1.5、6なら3）。半分にした数にも使える（1.5なら0.75）"),
+      select: "number" }),
+  ]);
+  const PAGE_CATALOG = Object.freeze([...SHOP_CATALOG, ...PAGE_ITEMS]);
+  const ITEM_BY_KEY = Object.fromEntries(PAGE_CATALOG.map((entry) => [entry.key, entry]));
+  // A card 半額シール made: a decimal (1.5, 0.75; written as it is). Decimals, not fractions: easier to read
+  // and to write (the owner's choice, 2026-12-19, though mixing them is frowned on in mathematics).
+  const DECIMAL_CARD = /^([0-9]+)\.([0-9]+)$/;
+  // The exact value of a digit or decimal card's symbol: [numerator, denominator] (BigInt).
+  function cardFraction(symbol) {
+    const decimal = DECIMAL_CARD.exec(symbol);
+    if (!decimal) return [BigInt(symbol), 1n];
+    const scale = 10n ** BigInt(decimal[2].length);
+    return [BigInt(decimal[1]) * scale + BigInt(decimal[2]), scale];
+  }
+  // n/d with d a power of 2 (so a finite decimal), written as a card: 3, 1.5, 0.125.
+  function decimalOf(n, d) {
+    const divisor = (a, b) => (b === 0n ? a : divisor(b, a % b));
+    const g = divisor(n, d);
+    [n, d] = [n / g, d / g];
+    if (d === 1n) return String(n);
+    let places = 0n;
+    while ((10n ** places) % d !== 0n) places += 1n;
+    const scaled = n * (10n ** places / d);
+    const text = String(scaled).padStart(Number(places) + 1, "0");
+    return `${text.slice(0, -Number(places))}.${text.slice(-Number(places))}`;
+  }
 
   // Passive items work just by being owned; they cannot be activated.
   const PASSIVE_ITEM_KEYS = new Set(["safety_net", "vip_card", "combo_charm", "magic_mallet"]);
@@ -93,7 +124,8 @@
     "lucky_number", "lucky_operator", "unleashed_number", "unleashed_operator", "subscription",
   ]);
   const UNLEASHABLE_OPERATORS = ["+", "-", "*", "/", "^", "!", "√", "log", "'"];
-  const ART_OPERATORS = ["+", "-", "*", "/", "^", "!", "r", "log", "'"];
+  // g: Γ (the page's; Γ's fight), counted like ! (演算たくさん！, Γ収集家！).
+  const ART_OPERATORS = ["+", "-", "*", "/", "^", "!", "r", "log", "'", "g"];
 
   const isDigit = (symbol) => symbol.length === 1 && symbol >= "0" && symbol <= "9";
   const isNumberCard = (symbol) => isDigit(symbol) || symbol === WILD_NUMBER;
@@ -167,8 +199,9 @@
   }
 
   class Game {
-    constructor({ difficulty = "hard", random = Math.random, limit = null } = {}) {
+    constructor({ difficulty = "hard", random = Math.random, limit = null, pageItems = false } = {}) {
       this.difficulty = DIFFICULTY_BY_KEY[difficulty] || DIFFICULTY_BY_KEY.hard;
+      this.catalog = pageItems ? PAGE_CATALOG : SHOP_CATALOG; // what the shop (and ビックリ箱) may give
       this.rng = makeRng(random);
       this.limit = limit ?? this.difficulty.stackLimit;
       this.stack = [];
@@ -238,6 +271,9 @@
     }
 
     notify(event, data) {
+      // (The page's ポーズ shows how many items were used: used ones and bought ones that act at once,
+      // not a passive one taking effect.)
+      if (event === "item_used" && !PASSIVE_ITEM_KEYS.has(data)) this.itemsUsed = (this.itemsUsed || 0) + 1;
       if (this.listener) this.listener(event, data);
     }
 
@@ -320,7 +356,7 @@
       if (roll < 2) {
         reward = ITEM_BY_KEY[rareKeys[roll]];
       } else {
-        const candidates = SHOP_CATALOG.filter((c) => !rareKeys.includes(c.key) && c.key !== exclude && this.itemCanAppear(c));
+        const candidates = this.catalog.filter((c) => !rareKeys.includes(c.key) && c.key !== exclude && this.itemCanAppear(c));
         reward = this.rng.choice(this.extraRewards ? [...candidates, ...this.extraRewards()] : candidates);
       }
       if (rareKeys.includes(reward.key)) this.notify("purchased_item", reward.key); // like paying 100P
@@ -390,7 +426,7 @@
       const usedIds = new Set(checked.used.map((card) => card.id));
       this.stack = this.stack.filter((card) => !usedIds.has(card.id));
       this.makes += 1;
-      this.lastAwards = this.artAwards(checked.source, checked.used, checked.inventoryProcessing);
+      this.lastAwards = this.artAwards(checked.source, checked.used, checked.inventoryProcessing, checked.allInGamma);
       if (this.extraAwards) this.lastAwards.push(...this.extraAwards(checked.used, checked.source)); // a boss's own awards
       const base = 1 + this.lastAwards.reduce((sum, [, points]) => sum + points, 0);
       const earned = this.gainPoints(base, { madeTen: true });
@@ -403,8 +439,8 @@
       const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length,
                           afterClear: this.clearResult !== null };
       if (!this.highlight || rank(candidate) > rank(this.highlight)) this.highlight = candidate;
-      return { used: checked.used, source: checked.source, earned, multiplier: earned / base, target: checked.target,
-               zeroPowerZero: checked.zeroPowerZero };
+      return { used: checked.used, places: checked.places, source: checked.source, earned, multiplier: earned / base,
+               target: checked.target, zeroPowerZero: checked.zeroPowerZero, halfFactorial: checked.halfFactorial };
     }
 
     gainPoints(points, { madeTen = false } = {}) {
@@ -418,9 +454,10 @@
     }
 
     // The 芸術点 of a 10 just made (_award_art_points).
-    artAwards(source, used, inventoryProcessing) {
+    // allInGamma (the page's, Γ's fight): every number of the formula is inside a Γ (Γ4+Γ5, Γ7/Γ5).
+    artAwards(source, used, inventoryProcessing, allInGamma = false) {
       const awards = [];
-      const consumed = consumedSymbols(source);
+      const consumed = consumedSymbols(source); // a decimal card (1.5) is one symbol: neither digits nor an operator
       const operators = consumed.filter((s) => ART_OPERATORS.includes(s));
       // The number written as it is (any number that counts, with a boss's weak spots).
       if (source === String(this.target) || this.weakSpots.some((spot) => source === String(spot))) awards.push(["プリミティブ！", 1]);
@@ -428,14 +465,19 @@
       if (["+", "-", "*", "/"].every((s) => operators.includes(s))) awards.push(["四則混合演算！！", 3]);
       for (const operator of new Set(operators)) {
         if (operators.filter((s) => s === operator).length >= 3) {
-          awards.push([`${operator === "r" ? "√" : operator}収集家！`, 2]);
+          awards.push([`${operator === "r" ? "√" : operator === "g" ? "Γ" : operator}収集家！`, 2]);
         }
       }
       const digits = consumed.filter(isDigit); // each digit of 222 counts
       for (const digit of new Set(digits)) {
         if (digits.filter((s) => s === digit).length >= 4) awards.push([`${digit}愛好家！`, 2]);
       }
-      if (/[\^!r']/.test(source) || source.includes("log")) awards.push(["算数ではなく数学！", this.difficulty.mathAward]);
+      // Γ (the page's, in Γ's fight) is a special operator too. (オイラーの申し子！, +2 for Γ alone, was dropped on
+      // 2026-12-19: too easy. ÷√π, /rpi, is not counted as an operator: it is free there.)
+      const plain = source.replace(/\/rpi/g, "");
+      const special = /[\^!r']/.test(plain) || plain.includes("log");
+      const gamma = /(^|[^o])g/.test(source.replace(/log/g, ""));
+      if (special || gamma) awards.push(["算数ではなく数学！", this.difficulty.mathAward]);
       if (inventoryProcessing) awards.push(["在庫処理の鬼！", 1]);
       if (/\d{3,}/.test(source)) awards.push(["ダイナミック！", 1]);
       if (this.comboCount > 0 && this.drawsSinceMake < this.comboWindow) {
@@ -467,7 +509,7 @@
 
     // ---------- the shop ----------
     shopOffers() {
-      const candidates = SHOP_CATALOG.filter((entry) =>
+      const candidates = this.catalog.filter((entry) =>
         !(entry.key === "unleashed_operator" && this.operatorsUnleashed)
         && !(entry.key === "unleashed_number" && this.numbersUnleashed)
         && this.itemCanAppear(entry));
@@ -641,6 +683,7 @@
     catchOverflow() {
       if (this.stack.length > this.limit && this.owns("safety_net")) {
         this.inventory.splice(this.inventory.findIndex((held) => held.key === "safety_net"), 1);
+        this.safetyNetCards = this.stack.slice(0, -1); // (the page's ちなみに…: the stack before the card that sent it over)
         this.stack = [];
         this.safetyNetFired = true;
         this.notify("item_used", "safety_net");
@@ -740,7 +783,9 @@
       } else if (entry.key === "hacking") {
         if (!this.stack.length) throw new ItemError("スタックが空です。"); // like the breakers: nothing to rewrite
         // A boss that limits the draw limits this too (Β: only the present mode's digits).
-        const pool = this.drawFilter ? HACKING_DRAW_POOL.filter(this.drawFilter) : HACKING_DRAW_POOL;
+        // (A boss may add its own: Γ's fight, Γ.)
+        const every = this.hackingExtra && this.hackingExtra.length ? [...HACKING_DRAW_POOL, ...this.hackingExtra] : HACKING_DRAW_POOL;
+        const pool = this.drawFilter ? every.filter(this.drawFilter) : every;
         this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(this.rng.choice(pool)) }));
         result = "スタックを一新しました: " + formatStack(this.stack);
       } else {
@@ -766,15 +811,48 @@
       }
     }
 
+    itemEntry(key) {
+      return ITEM_BY_KEY[key] || null;
+    }
+
+    // 半額シール: a digit 1–9 or a decimal card it made can be halved (three times from a digit at the most).
+    halvable(card) {
+      if (/^[1-9]$/.test(card.symbol)) return true;
+      if (!DECIMAL_CARD.test(card.symbol)) return false;
+      const [, d] = cardFraction(card.symbol);
+      const divisor = (a, b) => (b === 0n ? a : divisor(b, a % b));
+      const [n] = cardFraction(card.symbol);
+      return (d / divisor(n, d)) * 2n <= HALF_MAX_DENOMINATOR;
+    }
+
+    // What 半額シール makes of a symbol (3 → 1.5, 6 → 3), without using it (the page shows it while choosing).
+    halvedSymbol(symbol) {
+      const [n, d] = cardFraction(symbol);
+      return decimalOf(n, d * 2n);
+    }
+
+    // 半額シール on the card chosen: { before, after } (3 → 1.5, 6 → 3, 1.5 → 0.75). Throws ExpressionError.
+    halveCard(card) {
+      if (!this.halvable(card)) {
+        throw new ExpressionError(DECIMAL_CARD.test(card.symbol) ? "これ以上は半分にできません。"
+          : "半額シールは、1〜9の数字のカードか、半分にした数のカードに使ってください。");
+      }
+      const before = card.symbol;
+      card.symbol = this.halvedSymbol(before);
+      this.notify("item_used", "half_sticker");
+      return { before, after: card.symbol };
+    }
+
     breakStack(kind = "breaker") {
       let candidates;
       let minimum;
       let maximum;
       if (kind === "digit_breaker") {
-        candidates = this.stack.filter((card) => isNumberCard(card.symbol));
+        // Γn (Γ5, Γ's fight) and 半額シール's (1.5, 0.75) cards are numbers too.
+        candidates = this.stack.filter((card) => isNumberCard(card.symbol) || /^(Γ[0-9]|[0-9]+\.[0-9]+)$/.test(card.symbol));
         [minimum, maximum] = [4, 6];
       } else if (kind === "operator_breaker") {
-        candidates = this.stack.filter((card) => [...UNLEASHABLE_OPERATORS, WILD_OPERATOR].includes(card.symbol));
+        candidates = this.stack.filter((card) => [...UNLEASHABLE_OPERATORS, WILD_OPERATOR, "Γ"].includes(card.symbol)); // Γ: Γ's fight
         [minimum, maximum] = [4, 6];
       } else {
         candidates = this.stack;
@@ -832,6 +910,7 @@
         const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "magic_mallet").length;
         return `${held.name}（${this.malletCountsHeld()[nth]}/${MALLET_DRAWS}）`;
       }
+      if (held.uses !== undefined) return `${held.name}（残り${held.uses}回）`; // a boss item used a few times (解毒薬)
       if (held.key !== "vip_card") return held.name;
       const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "vip_card").length;
       return `${held.name}（残り${this.vipUsesLeft()[nth]}回）`;
@@ -855,7 +934,7 @@
   return {
     MODE_COMMANDS, modeCommands,
     Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL,
-    WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
+    WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, PAGE_ITEMS, PAGE_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
     SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack, MALLET_DRAWS,
   };
 });
