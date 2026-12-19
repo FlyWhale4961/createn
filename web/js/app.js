@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.81";
+  const WEB_VERSION = "ブラウザ試作版 0.821";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
