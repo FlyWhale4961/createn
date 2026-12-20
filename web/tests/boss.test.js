@@ -30,13 +30,21 @@ test("a fight sets the game to the boss's ways: its number, a third operators, n
   assert.equal(game.drawFilter("+"), true);
 });
 
-test("Β: the other mode's digits are refused, but a wild number may be any digit", () => {
-  const { game } = fight();
-  game.stack = cards(game, "3+8*2");
-  assert.throws(() => game.submit("3+8*2"), /今は偶数モードです。3 は使えません/);
-  game.stack = [...cards(game, "*4"), { id: game.nextId++, symbol: "★" }];
-  game.stack[2].symbol = require("../js/expression.js").WILD_NUMBER;
-  assert.equal(game.submit("5*4").target, 20); // the wild card as 5
+test("Β: every digit may be used in either mode (the old rule is gone); only a digit Β threw in waits for the next switch", () => {
+  const { game, boss } = fight();
+  game.stack = cards(game, "3+8+9");
+  assert.equal(game.submit("3+8+9").target, 20); // odd digits in 偶数モード: fine now…
+  assert.ok(game.lastAwards.some(([title]) => title === "ルールブレイク！")); // …and still ルールブレイク！
+  game.stack = cards(game, "4*4+4");
+  game.submit("4*4+4");
+  assert.ok(!game.lastAwards.some(([title]) => title === "ルールブレイク！"));
+  game.stack = cards(game, "4*");
+  const thrown = boss.kind.throwDigit(); // an odd digit, thrown in (発狂)
+  assert.ok(boss.kind.sealedCard(thrown));
+  thrown.symbol = "5";
+  assert.throws(() => game.submit("4*5"), /送り込まれた 5 は、次の切り替えまで使えません/);
+  boss.attack(); // the switch: it becomes an ordinary card
+  assert.equal(boss.kind.sealedCard(thrown), false);
 });
 
 test("a draw: 2 damage, the countdown, and the attack when it runs out (not on a draw that overflowed)", () => {
@@ -117,7 +125,7 @@ test("Β's thrown digit: of the other mode, and an ordinary carried one after th
   assert.equal(game.stack.includes(junk), true);
 });
 
-test("持ち込み袋: 2 a bag; a card comes out carried only in the other mode", () => {
+test("持ち込み袋: 2 a bag; cards go to the other stack", () => {
   const { game, boss } = fight();
   game.inventory.push(bossItem("boss_bag"));
   game.stack = cards(game, "48+");
@@ -125,49 +133,31 @@ test("持ち込み袋: 2 a bag; a card comes out carried only in the other mode"
   assert.throws(() => boss.kind.moveBag(new Set(game.stack.map((card) => card.id)), new Set()), /2枚まで/);
   const [four] = game.stack;
   boss.kind.moveBag(new Set([four.id]), new Set());
-  boss.kind.moveBag(new Set(), new Set([four.id])); // straight out again, same mode
-  assert.equal(four.carried, undefined);
-  boss.kind.moveBag(new Set([four.id]), new Set());
   boss.attack(); // odd
   boss.kind.moveBag(new Set(), new Set([four.id]));
-  assert.equal(four.carried, true);
-  assert.deepEqual(boss.kind.awards([four]), [BOSS_RULES.RULE_BREAK]); // ルールブレイク！
+  assert.ok(game.stack.includes(four)); // the 4 has come over to the odd stack
+  assert.deepEqual(boss.kind.awards([four]), [BOSS_RULES.RULE_BREAK]); // an even digit used in 奇数モード: ルールブレイク！
 });
 
-test("a sealed card is passed over for a wild one: 8+12 with a sealed 1 takes the wild number", () => {
+test("a thrown card is passed over for a wild one: 8+12 with a thrown 1 takes the wild number", () => {
   const { game, boss } = fight();
   const { WILD_NUMBER } = require("../js/expression.js");
-  assert.ok(boss.kind.sealed("1")); // 偶数モード
-  game.stack = cards(game, ["8", "1", "+", "2", WILD_NUMBER]);
+  game.stack = cards(game, ["8", "+", "2", WILD_NUMBER]);
+  const one = boss.kind.throwDigit();
+  one.symbol = "1";
   const previewed = game.preview("8+12").used.map((card) => card.symbol);
   assert.ok(previewed.includes(WILD_NUMBER) && !previewed.includes("1"));
   game.submit("8+12");
-  assert.deepEqual(game.stack.map((card) => card.symbol), ["1"]); // the sealed 1 stays
-  assert.ok(game.lastAwards.some(([title]) => title === "ルールブレイク！"));
+  assert.deepEqual(game.stack.map((card) => card.symbol), ["1"]); // the thrown 1 stays
 });
 
-test("カンニングペーパー leaves the sealed cards out: none found is none, even if they could make 20", () => {
-  const { game } = fight();
-  game.stack = cards(game, ["1", "8", "0", "/", "9"]); // 偶数モード: 1 and 9 sealed; 180/9 would need them
+test("カンニングペーパー leaves a thrown card out: none found is none, even if it could make 20", () => {
+  const { game, boss } = fight();
+  game.stack = cards(game, ["*", "1", "0"]);
+  const two = boss.kind.throwDigit();
+  two.symbol = "2"; // 10*2 = 20 would need the thrown 2
   game.inventory = [SHOP_CHEAT];
   assert.match(game.activateItem(1), /見つかりませんでした/);
-  game.stack = cards(game, ["1", "8", "*", "2", "+", "4"]); // 8*2+4 = 20, with the sealed 1 left alone
-  game.inventory = [SHOP_CHEAT];
-  game.activateItem(1);
-  assert.ok(![...game.currentHint()].some((id) => game.stack.find((card) => card.id === id).symbol === "1"));
-});
-
-test("ルールブレイク！ with a wild number as a digit of the other mode, not as one of this mode", () => {
-  const { game, boss } = fight();
-  const { WILD_NUMBER } = require("../js/expression.js");
-  assert.equal(boss.kind.now().name, PARITY_NAME.even); // 偶数モード: 5 is the other mode's
-  const titles = () => game.lastAwards.map(([title]) => title);
-  game.stack = cards(game, ["4", "*", WILD_NUMBER]);
-  game.submit("4*5");
-  assert.ok(titles().includes("ルールブレイク！"));
-  game.stack = cards(game, ["4", "4", "*", "+", WILD_NUMBER]);
-  game.submit("4*4+4");
-  assert.ok(!titles().includes("ルールブレイク！"));
 });
 
 test("癒しのアミュレット: a twentieth of a heart a draw; nothing saved up at full HP", () => {
@@ -621,4 +611,15 @@ test("Γ's fight: ハッキングプロトコル may write Γ; a Γ from it has 
     seen = game.stack.some((card) => card.symbol === "Γ");
   }
   assert.ok(seen);
+});
+
+test("打ち出の小槌 counts draws only: 数字/演算子ドローボタン are item use", () => {
+  const game = new Game({ pageItems: true });
+  game.inventory = [require("../js/game.js").ITEM_BY_KEY.magic_mallet];
+  game.syncMallets();
+  game.draw();
+  assert.deepEqual(game.malletCountsHeld(), [1]);
+  game.draw("digit");
+  game.draw("operator");
+  assert.deepEqual(game.malletCountsHeld(), [1]);
 });

@@ -32,6 +32,10 @@
     all_operators: ["operator", "演算子がすべてワイルドになる"],
     speed_clear: ["number", "数字がすべてワイルドになる"],
     time_free: ["time", "制限時間がなくなる"],
+    // 巡礼モード's (this version only): a beaten boss's number, as Make10モード (records and achievements off).
+    pilgrim_beat_2: ["beta", "20を作る Make10モードで遊べる"],
+    pilgrim_beat_3: ["gamma", "30を作る Make10モードで遊べる"],
+    pilgrim_beat_5: ["epsilon", "50を作る Make10モードで遊べる"],
   };
   const HIDDEN_COMMAND_REWARD = "裏コマンドがひとつ判明する"; // shown until the achievement is unlocked
   const QUIZ_REWARD = "一問一答の問題が1問解禁される";

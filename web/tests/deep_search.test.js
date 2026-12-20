@@ -114,3 +114,13 @@ test("÷√π written /rpi takes no card when it is free (a boss fight's rule); 
   }
   assert.deepEqual(consumedSymbols("rpi"), ["r", "pi"]); // otherwise √ and π are cards
 });
+
+test("only digits: one number or nothing (プリミティブ！), answered at once", () => {
+  const { digitsOnlyAnswer } = require("../js/solver.js");
+  const { WILD_NUMBER } = require("../js/expression.js");
+  assert.deepEqual(digitsOnlyAnswer(cards(["3", "1", "0", "7"]), 10), { expression: "10", proven: false });
+  assert.deepEqual(digitsOnlyAnswer(cards(["3", "1", "7"]), 10), { expression: null, proven: true });
+  assert.deepEqual(digitsOnlyAnswer(cards(["0", "3", WILD_NUMBER]), 30), { expression: "30", proven: false });
+  assert.deepEqual(digitsOnlyAnswer(cards(["2", "0", "6", "2"]), 2026), { expression: "2026", proven: false });
+  assert.equal(digitsOnlyAnswer(cards(["3", "+", "7"]), 10), null); // not only digits: search
+});

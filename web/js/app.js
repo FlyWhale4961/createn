@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.821";
+  const WEB_VERSION = "ブラウザ試作版 0.83";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
@@ -95,7 +95,8 @@
     save: () => C.saveProfile(storage, tracker.profile),
     notify: (achievement) => announcer.announce(achievement),
     prover: (cards) => {
-      proofOptions = { timeLimit: 20, slice: 4, freeRootPi: freeRootPi(), wildGamma: wildGamma() }; // the deep search: only a search through everything proves it
+      proofOptions = { timeLimit: 20, slice: 4, freeRootPi: freeRootPi(), wildGamma: wildGamma(), // the deep search: only
+                       target: state.game ? state.game.target : 10 }; // a search through everything proves it
       return C.provesNoTen(cards, proofOptions);
     },
   });
@@ -268,11 +269,26 @@
     };
   }
 
-  // The commands in typed text, in their usual order, or null.
+  // A beaten boss's number as Make10モード (this version only): beta 20, gamma 30, epsilon 50. Each is
+  // there once that boss is beaten (討伐 tells it); one at a time, with the other commands as wanted.
+  const BOSS_COMMANDS = { beta: "2", gamma: "3", epsilon: "5" };
+  const bossCommandOpen = (command) => tracker.isUnlocked(`pilgrim_beat_${BOSS_COMMANDS[command]}`);
+
+  // The commands in typed text, in their usual order (a boss's last), or null.
   function readCommands(text) {
-    const commands = C.modeCommands(toHalfWidth(text));
-    return commands && C.MODE_COMMANDS.filter((command) => commands.includes(command));
+    const parts = toHalfWidth(text).split(",").map((part) => part.trim().toLowerCase()).filter(Boolean);
+    if (!parts.length) return null;
+    const bosses = parts.filter((part) => part in BOSS_COMMANDS);
+    if (bosses.length > 1 || !bosses.every(bossCommandOpen)) return null;
+    const shared = C.modeCommands(parts.filter((part) => !(part in BOSS_COMMANDS)).join(","));
+    if (shared === null && parts.length > bosses.length) return null;
+    return [...C.MODE_COMMANDS.filter((command) => (shared || []).includes(command)), ...bosses];
   }
+  // The number a game's commands ask to make (10, or a beaten boss's).
+  const commandTarget = (commands) => {
+    const boss = (commands || []).find((command) => command in BOSS_COMMANDS);
+    return boss ? C.BOSSES[BOSS_COMMANDS[boss]].target : 10;
+  };
 
   function commandStatus(id, text, bad = false) {
     const line = $(id);
@@ -1401,6 +1417,7 @@
       C.requestPersistence(navigator); // ask once, from this click
     }
     const game = new C.Game({ difficulty: difficultyKey, pageItems: true });
+    if (!boss) game.target = commandTarget(commands); // beta, gamma, epsilon
     game.unlimitedTime = commands.includes("time");
     game.operatorsUnleashed = commands.includes("operator");
     game.numbersUnleashed = commands.includes("number");
@@ -1430,6 +1447,11 @@
     // A boss's items from 打ち出の小槌 act through the page too (its effects and achievements).
     if (boss) game.applyExtraReward = (entry) => applyBossItem(entry);
     setMode("game");
+    // A beaten boss's number (beta, gamma, epsilon): said above the board, as the other modes say theirs.
+    if (!boss && game.target !== 10) {
+      $("mode-label").hidden = false;
+      $("mode-label").textContent = `${commandLabel(commands)} ${game.target}を作る`;
+    }
     // The usual achievements count in a boss fight too (it does not change the last difficulty played).
     const lastDifficulty = profile.last_difficulty;
     tracker.gameStarted(game);
@@ -1603,7 +1625,7 @@
     if (state.mode === "speed") return speedSubmit(formula);
     if (state.mode !== "game") return practiceSubmit(formula);
     // A hidden command the player has found, typed in play: 任意コード実行？ (command_typed).
-    const typedCommands = C.modeCommands(toHalfWidth(formula));
+    const typedCommands = readCommands(formula);
     if (typedCommands && tracker.commandTyped(typedCommands)) {
       setFormula("");
       state.errorHint = "";
@@ -1650,6 +1672,8 @@
     else await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
     if (state.boss && bossAfterMake(result, at)) return; // beaten
+    if (state.frenzyShowing) await state.frenzyShowing; // 発狂 shows with the board and the clock still held
+    if (state.game !== game || state.ending) return;
     resumeClock();
     if (at && at.makeTime !== null) { // Ε's 下の腕
       if (at.makeTime > 0) addTime(at.makeTime, { pulse: true });
@@ -2356,7 +2380,7 @@
       : state.freePlay ? `${base}${unit}（${now - base >= 0 ? "+" : ""}${now - base}）` : `${base}${unit}`);
     for (const [label, text] of [
       ["最終スコア（ドロー回数）", value(cleared?.score, game.score)],
-      ["10を作った回数", value(cleared?.makes, game.makes)],
+      [`${game.target}を作った回数`, value(cleared?.makes, game.makes)],
       ["獲得ポイント", value(cleared?.totalPoints, game.totalPoints, "P")],
       ["プレイ時間", minutes ? `${minutes}分${Math.floor(seconds % 60)}秒` : `${Math.floor(seconds)}秒`],
     ]) {
@@ -2376,7 +2400,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${pretty(game.highlight.expression)} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = ${game.target}`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -2412,13 +2436,15 @@
     const run = (state.triviaRun = (state.triviaRun || 0) + 1);
     let found = { expression: null, proven: true }; // no cards, or already proven while playing
     if (!(proven && proven.size === ids.size && [...proven].every((id) => ids.has(id))) && cards.length) {
-      text.textContent = "残ったスタックで10を作れたか調べています…";
-      found = await searchTen(cards, { timeLimit: 5 }, () => {
-        if (state.triviaRun === run) text.textContent = "残ったスタックで10を作れたか、さらに調べています…";
+      text.textContent = `残ったスタックで${game.target}を作れたか調べています…`;
+      found = await searchTen(cards, { timeLimit: 5, target: game.target }, () => {
+        if (state.triviaRun === run) text.textContent = `残ったスタックで${game.target}を作れたか、さらに調べています…`;
       });
     }
     if (state.triviaRun !== run) return;
-    text.textContent = found.expression ? C.hintTrivia(pretty(found.expression)) : noTenText(found.proven);
+    text.textContent = found.expression
+      ? (game.target === 10 ? C.hintTrivia(pretty(found.expression)) : `スタックには${game.target}を作れる式が残っていました: ${pretty(found.expression)}`)
+      : noTenText(found.proven, String(game.target));
   }
 
   function commandLabel(commands) {
@@ -2447,7 +2473,7 @@
     stats.textContent = "";
     for (const [label, text] of [
       ["最終スコア（ドロー回数）", `${result.score}`],
-      ["10を作った回数", `${result.makes}`],
+      [`${game.target}を作った回数`, `${result.makes}`],
       ["最終ポイント", `${result.points}P`],
       ["累計ポイント（今回の総獲得）", `${result.totalPoints}P`],
     ]) {
@@ -2467,7 +2493,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${pretty(game.highlight.expression)} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = ${game.target}`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);
@@ -2648,7 +2674,6 @@
     for (const element of $("rack").children) {
       const card = state.game.stack.find((each) => String(each.id) === element.dataset.id);
       element.classList.toggle("sealed", Boolean(card && sealedCard(card)));
-      element.classList.toggle("carried", Boolean(card && card.carried && sealed(card.symbol))); // 持ち込み
     }
   }
 
@@ -2692,13 +2717,7 @@
     life.innerHTML = `<span class="badge-head">HP</span><span class="hearts">${hearts}</span>`
       + `<span class="badge-note">${lives} / ${boss.maxLives}</span>`;
     renderReserve();
-    // The keypad too, unless a wild number (or a carried digit) is there to be that digit.
-    const stack = state.game ? state.game.stack : [];
-    const wild = stack.some((card) => card.symbol === C.WILD_NUMBER);
-    for (const digit of "0123456789") {
-      const carried = stack.some((card) => card.carried && card.symbol === digit);
-      keyButtons[digit]?.classList.toggle("sealed", !wild && !carried && sealed(digit));
-    }
+    // (The keypad's digits are all usable: no digit is sealed by the mode any more.)
   }
 
   // A blow's number by the emblem, and the ring and the tag counting down.
@@ -2742,7 +2761,10 @@
     if (def.intro) audio.musicWithIntro(def.intro, def.music);
     else audio.music(def.music);
     if (boss.kind.name === "chorus") startConductor(boss);
-    if (DEV_BOSS) musicPanel(boss);
+    if (DEV_BOSS) {
+      musicPanel(boss);
+      frenzyPanel();
+    }
     await sleep(2200);
     if (state.boss !== boss) return;
     callout.hidden = true;
@@ -2760,13 +2782,11 @@
   function bossAfterDraw() {
     const boss = state.boss;
     const step = boss.afterDraw();
-    // Every RACK_DRAWS draws one more boss item goes on the shelf.
-    if (state.game.score % C.RACK_DRAWS === 0) log(`${state.game.score}ドロー：ボス戦専用アイテムの陳列数が${boss.bossSlots}になった。`, "item-line", { hold: true });
     if (step.mended) showMended(boss, step.mended === "broke");
     else if (state.game.inventory.some((held) => held.key === "boss_heal")) renderItems(); // the slot shows how far
     if (step.body) showDamage(step.body, "draw");
     if (step.parts) showPartHits(boss, step.parts, step.amount, step.beaten);
-    if (step.frenzy) frenzyShow(boss);
+    if (step.frenzy && !step.beaten) frenzyShow(boss);
     if (step.beaten) {
       bossDefeated();
       return true;
@@ -2776,15 +2796,149 @@
     return false;
   }
 
+  // HP as a number: a half heart left by a hindrance shows as 2.5.
+  const livesText = (lives) => String(Math.round(lives * 100) / 100);
+
   // 発狂: under a quarter of its strength (the rules: BossFight.damage and nextAttack).
-  async function frenzyShow(boss) {
-    audio.effect("boss_attack_impact.mp3");
-    state.kick = 1.8;
+  // It gathers itself (charge: it shrinks), then beats like a heart: two quick beats, a short wait, and the
+  // third, the loudest and widest, with which it goes red (the callout). Meanwhile the clock waits and nothing can be pressed (what is waiting for it,
+  // the next attack or the end of a make, waits for state.frenzyShowing).
+  function frenzyShow(boss) {
+    const showing = frenzyBeats(boss);
+    state.frenzyShowing = showing;
+    showing.finally(() => {
+      if (state.frenzyShowing === showing) state.frenzyShowing = null;
+    });
+    return showing;
+  }
+  // The frenzy's timing and strength (the dev panel, frenzyPanel, can change them in this browser):
+  // charge: ms from charge to the first impact; gaps: ms from the 1st impact to the 2nd and from the 2nd to the
+  // 3rd; levels: % of the SE volume; scales: how far each beat swells (2026-12-21, the owner's values).
+  const FRENZY_DEFAULT = Object.freeze({ charge: 1500, gaps: [400, 600], levels: [70, 80, 100], scales: [1.08, 1.18, 1.32] });
+  const FRENZY_KEY = "createn-dev-frenzy-2"; // (-2: the values kept under the old key had one gap)
+  function frenzyTune() {
+    if (!DEV_BOSS) return FRENZY_DEFAULT;
+    try {
+      return { ...FRENZY_DEFAULT, ...JSON.parse(storage.getItem(FRENZY_KEY) || "{}") };
+    } catch {
+      return FRENZY_DEFAULT;
+    }
+  }
+
+  // The charge and the three beats themselves (also the dev panel's preview). stillOn: false stops it;
+  // onLast: called with the third beat (the fight goes red then).
+  // The boss's letter itself moves (no sparks): it draws in and darkens, then beats like a heart, wider each
+  // time. Done with the Web Animations API on the `scale` property, so it goes on top of whatever CSS
+  // animation the emblem or its ring already has (their entrance keeps a transform; a class would lose).
+  // It swells about its heart: `scale` comes before the emblem's own translate(-50%, -50%), so the pivot is
+  // given from the centre (where the box's own centre ends up), not from the box's corner.
+  async function frenzyPulse(stillOn = () => true, onLast = () => {}) {
+    const tune = frenzyTune();
+    const emblem = $("boss-emblem");
+    const def = state.boss ? state.boss.def : null;
+    const [hx, hy] = (def && C.BOSS_GLYPHS[def.key] && C.BOSS_GLYPHS[def.key].hearts[0]) || [50, 65];
+    const [w, h] = [emblem.offsetWidth, emblem.offsetHeight];
+    emblem.style.transformOrigin = `${((hx / 100) * w - w / 2).toFixed(1)}px ${((hy / 130) * h - h / 2).toFixed(1)}px`;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const move = (frames, options) => (still || !emblem.animate ? null : emblem.animate(frames, { fill: "forwards", ...options }));
+    let last = move([{ scale: 1, filter: "brightness(1)" }, { scale: 0.78, filter: "brightness(0.55)" }],
+                    { duration: Math.max(200, tune.charge - 60), easing: "ease-in" });
+    audio.effect("boss_attack_charge.mp3");
+    await sleep(tune.charge);
+    for (let i = 0; i < 3; i++) {
+      if (!stillOn()) break;
+      audio.effect("boss_attack_impact.mp3", { level: Math.min(1, (audio.seVolume / 100) * (tune.levels[i] / 100)) });
+      if (i === 2) onLast();
+      state.kick = 1.2 + 0.35 * i;
+      const glow = `drop-shadow(0 0 ${8 + 6 * i}px rgba(211, 58, 47, 0.95)) brightness(1.3)`;
+      const from = i === 0 ? 0.78 : 0.9;
+      if (last) last.cancel();
+      last = move([{ scale: from, filter: "brightness(0.8)" }, { scale: tune.scales[i], filter: glow, offset: 0.28 },
+                   { scale: i === 2 ? 1 : 0.9, filter: "none" }],
+                  { duration: i === 2 ? 520 : Math.min(tune.gaps[i], 420), easing: "cubic-bezier(.2, .9, .3, 1)" });
+      if (i < 2) await sleep(tune.gaps[i]);
+    }
+    await sleep(160);
+    const going = stillOn();
+    setTimeout(() => { // back to its own look (the frenzy's glow comes from CSS) and its own pivot
+      if (last) last.cancel();
+      emblem.style.transformOrigin = "";
+    }, 600);
+    return going;
+  }
+
+  async function frenzyBeats(boss) {
+    const own = !state.busy; // a make already holds the board and the clock (and lets them go itself)
+    if (own) {
+      setBusy(true);
+      state.clock.pause(performance.now());
+    }
+    await frenzyPulse(() => state.boss === boss, () => frenzyRed(boss)); // red with the third beat
+    await sleep(500);
+    if (own && state.boss === boss && !boss.done && !state.ending) {
+      setBusy(false);
+      resumeClock();
+      updatePreview();
+      $("formula").focus();
+    }
+    // (the callout stays its while; it closes by itself)
+  }
+
+  // ---------- 発狂の演出の調整（開発用、#test-boss のボス戦の左上） ----------
+  function frenzyPanel() {
+    const old = $("frenzy-panel");
+    if (old) old.remove();
+    const panel = document.createElement("div");
+    panel.id = "frenzy-panel";
+    panel.className = "tuning-panel frenzy-panel";
+    panel.dataset.arena = "";
+    const field = (id, label, min, max, step, unit) =>
+      `<label>${label} <input type="number" id="${id}" min="${min}" max="${max}" step="${step}"> ${unit}</label>`;
+    panel.innerHTML = `<b>発狂の演出（開発用）</b>`
+      + field("fz-charge", "charge → 1回目のimpact", 0, 3000, 50, "ミリ秒")
+      + field("fz-gap-0", "impactの間隔 1回目→2回目", 50, 1500, 10, "ミリ秒")
+      + field("fz-gap-1", "impactの間隔 2回目→3回目", 50, 1500, 10, "ミリ秒")
+      + `<div class="fz-row">音量（効果音の音量に対する%）：${[0, 1, 2].map((i) => `<input type="number" id="fz-level-${i}" min="0" max="100" step="5">`).join("")}</div>`
+      + `<div class="fz-row">脈の大きさ（倍）：${[0, 1, 2].map((i) => `<input type="number" id="fz-scale-${i}" min="1" max="1.8" step="0.02">`).join("")}</div>`
+      + `<div class="tuning-buttons"><button type="button" id="fz-play">この値で再生</button><button type="button" id="fz-reset">既定に戻す</button></div>`
+      + `<div id="fz-total"></div><code id="fz-values"></code>`;
+    document.body.append(panel);
+    const show = () => {
+      const tune = frenzyTune();
+      $("fz-charge").value = tune.charge;
+      tune.gaps.forEach((v, i) => { $(`fz-gap-${i}`).value = v; });
+      tune.levels.forEach((v, i) => { $(`fz-level-${i}`).value = v; });
+      tune.scales.forEach((v, i) => { $(`fz-scale-${i}`).value = v; });
+      // charge + the two gaps, then the board coming back (about 0.66 s)
+      $("fz-total").textContent = `演出の長さ：約${((tune.charge + tune.gaps[0] + tune.gaps[1] + 660) / 1000).toFixed(2)}秒（操作できない時間）`;
+      $("fz-values").textContent = `charge ${tune.charge} / 間隔 ${tune.gaps.join("・")} / 音量 ${tune.levels.join("・")} / 大きさ ${tune.scales.join("・")}`;
+    };
+    const save = () => {
+      const number = (id, fallback) => (Number.isFinite(Number($(id).value)) && $(id).value !== "" ? Number($(id).value) : fallback);
+      const tune = {
+        charge: number("fz-charge", FRENZY_DEFAULT.charge),
+        gaps: [0, 1].map((i) => number(`fz-gap-${i}`, FRENZY_DEFAULT.gaps[i])),
+        levels: [0, 1, 2].map((i) => number(`fz-level-${i}`, FRENZY_DEFAULT.levels[i])),
+        scales: [0, 1, 2].map((i) => number(`fz-scale-${i}`, FRENZY_DEFAULT.scales[i])),
+      };
+      try { storage.setItem(FRENZY_KEY, JSON.stringify(tune)); } catch { /* not kept */ }
+      show();
+    };
+    panel.addEventListener("change", save);
+    $("fz-play").addEventListener("click", () => {
+      save();
+      if (state.boss && !state.busy) frenzyPulse(() => Boolean(state.boss)); // the beats only: nothing changes in the fight
+    });
+    $("fz-reset").addEventListener("click", () => {
+      try { storage.removeItem(FRENZY_KEY); } catch { /* nothing */ }
+      show();
+    });
+    show();
+  }
+
+  async function frenzyRed(boss) {
     const stage = $("boss-stage");
-    stage.classList.add("frenzy");
-    const emblem = $("boss-emblem").getBoundingClientRect();
-    const canvas = $("boss-particles").getBoundingClientRect();
-    state.bossParticles.burst(emblem.left + emblem.width / 2 - canvas.left, emblem.top + emblem.height / 2 - canvas.top, 40, 1.2);
+    stage.classList.add("frenzy"); // (no sparks: the beats have shown it)
     const view = VIEWS[boss.kind.name];
     const callout = $("boss-callout");
     $("boss-callout-target").textContent = `${boss.def.upper} が怒り狂った！`;
@@ -2814,11 +2968,16 @@
   // A formula for any of the numbers (the main one first), within seconds in all: { answer, target } or {}.
   // (seconds for each of the two searches; onDeeper: called when the deeper one starts)
   // { answer, target } or { proven }: proven when none of the numbers can be made at all.
-  async function findAnyTarget(cards, targets, seconds, onDeeper = null) {
+  // extra: more search options (cancelled, deepLimit as a share of seconds: deepShare).
+  async function findAnyTarget(cards, targets, seconds, onDeeper = null, extra = {}) {
     const each = seconds / targets.length;
     let proven = true;
     for (const target of targets) {
-      const found = await searchTen(cards, { timeLimit: Math.max(0.5, each), target }, onDeeper);
+      const { deepShare, ...rest } = extra;
+      const timing = deepShare ? { timeLimit: Math.max(0.3, each * (1 - deepShare)), deepLimit: Math.max(0.3, each * deepShare) }
+        : { timeLimit: Math.max(0.5, each) };
+      const found = await searchTen(cards, { ...timing, target, ...rest }, onDeeper);
+      if (found.cancelled) return { cancelled: true };
       if (found.expression) return { answer: found.expression, target };
       proven = proven && found.proven;
     }
@@ -2829,11 +2988,17 @@
   // one (the desktop version's), then — when it finds none — the deep one, which computes as the game
   // does and goes through every formula it can (onDeeper is told, to say 「さらに調べています…」).
   // { expression, proven }: proven when no formula makes it at all; false when it could not go through all.
+  // options.deepLimit: the deep one's own seconds (ちなみに… gives each step less); options.cancelled: stop.
   async function searchTen(cards, options, onDeeper = null) {
+    // Only digits: one number or nothing (プリミティブ！), known at once without searching.
+    const digitsOnly = C.digitsOnlyAnswer(cards, options.target ?? 10);
+    if (digitsOnly) return digitsOnly;
     const first = await C.findTenExpressionAsync(cards, options);
     if (first) return { expression: first, proven: false };
+    if (options.cancelled && options.cancelled()) return { expression: null, proven: false, cancelled: true };
     if (onDeeper) onDeeper();
-    return C.deepSearchAsync(cards, { ...options, freeRootPi: freeRootPi(), wildGamma: wildGamma() });
+    const deep = options.deepLimit ? { ...options, timeLimit: options.deepLimit } : options;
+    return C.deepSearchAsync(cards, { ...deep, freeRootPi: freeRootPi(), wildGamma: wildGamma() });
   }
   // A boss fight where ÷√π (/rpi) takes no card (Γ's).
   const freeRootPi = () => Boolean(state.boss && state.boss.def.freeRootPi);
@@ -2856,6 +3021,7 @@
   // From the charge until the incoming stack has landed nothing can be pressed, and the clock waits.
   const BOSS_CHARGE_MS = 550; // at least this long, even with the sound off
   async function bossAttack() {
+    if (state.frenzyShowing) await state.frenzyShowing; // the frenzy shows first
     const boss = state.boss;
     if (!boss || boss.charging) return;
     boss.charging = true;
@@ -2923,8 +3089,8 @@
   // ---------- Β's own view (parity): the mode, the two stacks, the bag ----------
   const VIEWS = {
     parity: {
-      frenzyText: "いつスタックが切り替わるか分からない。切り替わるたびに、使えない数字が送り込まれる",
-      frenzyLog: "切り替えの時期が読めなくなり、切り替わるたびに使えない数字を送り込んでくる。",
+      frenzyText: "いつスタックが切り替わるか分からない。切り替わるたびに、次の切り替えまで使えない数字が送り込まれる",
+      frenzyLog: "切り替えの時期が読めなくなり、切り替わるたびに、次の切り替えまで使えない数字を送り込んでくる。",
       // The present stack shrinks away into the reserve (below the board, left); the waiting one comes
       // out of it into the rack. (The DOM still shows the old stack when this is called.)
       attacked(boss, outcome) {
@@ -2937,7 +3103,7 @@
         renderReserve();
         if (FX.cardMotion) flyIn(fresh, $("boss-reserve"));
         const now = outcome.mode;
-        log(`${boss.def.upper} の攻撃：${now.name}モードになりました。${now.name}のスタックで戦います（使える数字は ${now.digits}）。`, "bad", { hold: true });
+        log(`${boss.def.upper} の攻撃：${now.name}モードになりました。${now.name}のスタックで戦います（引ける数字は ${now.digits}）。`, "bad", { hold: true });
       },
       // 発狂: a beat after the switch, the familiar throws in a digit the new mode cannot use.
       frenzyBlow(boss) {
@@ -2948,7 +3114,7 @@
         renderStack();
         renderReserve();
         if (FX.cardMotion) flyIn([junk], $("boss-flash"));
-        log(`${boss.def.upper} が使えない数字 ${junk.symbol} を送り込んできた！`, "bad", { hold: true });
+        log(`${boss.def.upper} が、次の切り替えまで使えない数字 ${junk.symbol} を送り込んできた！`, "bad", { hold: true });
       },
       // The gauge's chip: the present mode and its digits.
       chip(boss, chip) {
@@ -2976,7 +3142,7 @@
         return;
       }
       if (!outcome.changed.length) {
-        log(`${name} の反撃：Γ に変えられるカードがなかった。`, "note-line", { hold: true });
+        log(`${name} の反撃：空を切った。`, "note-line", { hold: true });
         return;
       }
       this.hit(outcome.changed);
@@ -3707,7 +3873,7 @@
       if (!card) {
         chip.className = "bag-card empty";
       } else {
-        chip.className = `bag-card${/^[0-9]$/.test(card.symbol) ? "" : " operator"}`
+        chip.className = `bag-card${/^[0-9]$/.test(card.symbol) ? "" : isWild(card.symbol) ? " wild" : " operator"}`
           + `${choosing && state.scratch.outs.has(card.id) ? " out" : ""}`;
         chip.textContent = cardLabel(card.symbol);
         // Dim if it would still be unusable when taken out now (it went in in this very mode).
@@ -4040,7 +4206,7 @@
       // オイラーの申し子: Γ three times or more (g, not the g of log; a Γn card is written g(n), so it counts).
       if ((result.source.replace(/log/g, "").match(/g/g) || []).length >= 3) tracker.unlock("euler_child");
     }
-    if (blow.frenzy) frenzyShow(boss);
+    if (blow.frenzy && !blow.beaten) frenzyShow(boss); // (beaten at once: the defeat shows instead)
     bossMadeEvent(boss);
     if (blow.beaten) {
       bossDefeated();
@@ -4122,15 +4288,16 @@
         C.saveProfile(storage, profile);
         boss.continueFight();
         resetBoard(boss, { all: true });
-        log(`コンティニュー！ ${digit}のプライムスタックを1つ使い、HPが全回復しました（この戦いのコンティニュー `
-          + `${boss.continues}/${RULES.CONTINUES}・残り${C.primeCount(profile, digit)}個）。`, "good", { hold: true });
+        // 残り: the continues this fight still allows (not the prime stacks in the temple)
+        log(`コンティニュー！ ${digit}のプライムスタックを1つ使い、HPが全回復しました（残り${RULES.CONTINUES - boss.continues}回）。`,
+            "good", { hold: true });
         return;
       }
       if (state.boss !== boss) return;
       bossFinish(false, "lives");
       // The result does not wait for the search: ちなみに… joins it when found.
       const text = await trivia;
-      if (state.game === null && !$("result-screen").hidden && state.lastMode === "boss") {
+      if (text && state.game === null && !$("result-screen").hidden && state.lastMode === "boss") {
         $("result-trivia-text").textContent = text.replace(/^ちなみに /, "");
         $("result-trivia").hidden = false;
       }
@@ -4482,7 +4649,7 @@
   // ちなみに… when セーフティーネット saved the game (any mode with items): what the stack held, as after a lost heart.
   async function overflowTrivia(game, cards) {
     const text = await bossTriviaText(cards);
-    if (state.game !== game || state.ending) return;
+    if (!text || state.game !== game || state.ending) return;
     log(text, "note-line", { hold: true });
   }
 
@@ -4490,15 +4657,23 @@
   async function bossTrivia(cards) {
     const boss = state.boss;
     const text = await bossTriviaText(cards);
-    if (state.boss !== boss || boss.done) return;
+    if (!text || state.boss !== boss || boss.done) return;
     log(text, "note-line", { hold: true });
   }
 
   // None found is worth saying too: it was not the player's fault.
+  // ちなみに… during play: 5 seconds in all (2 quick, 3 deep: a way is found within that, if at all, as played),
+  // and only the newest one (one asked for meanwhile stops this one: null, and nothing is said).
   async function bossTriviaText(cards) {
     const game = state.game;
     const usable = cards.filter((card) => !sealedCard(card));
-    const { answer, target, proven } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 5);
+    const run = (state.playTriviaRun = (state.playTriviaRun || 0) + 1);
+    const cancelled = () => state.playTriviaRun !== run || state.game !== game;
+    // (Numbers of more than 5 digit cards are left out of the deep step here: their permutations make the
+    // page stall, and a way to make the number seldom needs them.)
+    const { answer, target, proven } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 5, null,
+                                                           { deepShare: 0.6, cancelled, maxConcat: 5 });
+    if (cancelled()) return null;
     return answer ? `ちなみに ${speedStackText(cards)} は ${pretty(answer)} = ${target} でした。`
       : proven ? `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は、どうやってもありませんでした。`
         : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした。`;
@@ -4535,7 +4710,7 @@
     const stats = $("result-stats");
     stats.textContent = "";
     for (const [label, text] of [
-      ["残りHP", `${Math.max(0, boss.lives)} / ${boss.maxLives}`],
+      ["残りHP", `${livesText(Math.max(0, boss.lives))} / ${boss.maxLives}`],
       ["コンティニュー", `${boss.continues}回`],
       [`${def.upper} の残り体力`, `${Math.max(0, Math.ceil(boss.hp - 1e-9))} / ${def.hp}`],
       ["与えたダメージ", `${Math.round(boss.dealt)}`],
@@ -5145,7 +5320,7 @@
     const highlight = $("result-highlight");
     highlight.textContent = "";
     if (game.highlight) {
-      highlight.append(`${pretty(game.highlight.expression)} = 10`);
+      highlight.append(`${pretty(game.highlight.expression)} = ${game.target}`);
       const note = document.createElement("small");
       note.textContent = `このゲームのハイライト（${awardLabel(game.highlight.awards.join(" / ")) || "芸術点なし"}）`;
       highlight.append(note);

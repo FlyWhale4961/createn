@@ -196,37 +196,47 @@
       next() {
         return PARITY[this.other()];
       },
-      sealed(symbol) {
+      // A digit of the other mode: what the draws of this mode leave out.
+      otherDigit(symbol) {
         return /^[0-9]$/.test(symbol) && Number(symbol) % 2 !== PARITY[this.parity].rest;
       },
+      // Every digit may be used in either mode (since 2026-12-21: the old rule "even mode: no odd digits",
+      // from the first days of Β, is gone). Only the digit Β throws in when frenzied may not be used before
+      // the next switch.
+      sealed() {
+        return false;
+      },
       sealedCard(card) {
-        return this.sealed(card.symbol) && !card.carried;
+        return Boolean(card.thrown);
       },
       drawFilter(symbol) {
-        return !this.sealed(symbol);
+        return !this.otherDigit(symbol); // each mode's stack still draws its own digits
       },
-      // Asked once before the formula is worked out (more sealed digits than wild or carried cards is
-      // wrong at once) and once after (no real sealed card may have been used).
+      // Asked once before the formula is worked out: a digit only a thrown card could give is refused at once.
       rule({ source, used }) {
-        const now = this.now();
-        const refuse = (wrong) => {
-          throw new ExpressionError(`今は${now.name}モードです。${[...new Set(wrong)].join("・")} は使えません（使えるのは ${now.digits}`
-            + "。ワイルド数字はどの数字にもなれます）。");
-        };
-        if (used) {
-          const wrong = used.filter((card) => this.sealedCard(card)).map((card) => card.symbol);
-          if (wrong.length) refuse(wrong);
-          return;
+        if (used) return; // (thrown cards are not matched at all: game.cardFilter)
+        const thrown = game.stack.filter((card) => card.thrown);
+        if (!thrown.length) return;
+        const wild = game.stack.filter((card) => card.symbol === WILD_NUMBER).length;
+        const wrong = [];
+        let short = 0;
+        for (const digit of new Set(digitChars(source).replace(/[^0-9]/g, ""))) {
+          const need = [...digitChars(source)].filter((symbol) => symbol === digit).length;
+          const have = game.stack.filter((card) => !card.thrown && card.symbol === digit).length;
+          if (need > have && thrown.some((card) => card.symbol === digit)) {
+            wrong.push(digit);
+            short += need - have;
+          }
         }
-        const wrong = [...digitChars(source)].filter((symbol) => this.sealed(symbol));
-        const free = game.stack.filter((card) => card.symbol === WILD_NUMBER || (card.carried && this.sealed(card.symbol))).length;
-        if (wrong.length > free) refuse(wrong);
+        if (wrong.length && short > wild) {
+          throw new ExpressionError(`送り込まれた ${wrong.join("・")} は、次の切り替えまで使えません。`);
+        }
       },
-      // ルールブレイク！: the number has a digit of the other mode. The rule has let it through, so it came
-      // from a carried card or a wild one (the formula's digits are its cards, wild ones as they were used).
+      // ルールブレイク！: the number has a digit of the other mode (a carried card, a wild one, one made by
+      // 半額シール, one thrown in earlier...). No rule refuses it any more, but it is still a feat.
       awards(used, source = "") {
-        const broken = used.some((card) => card.carried && this.sealed(card.symbol))
-          || [...digitChars(source)].some((symbol) => this.sealed(symbol));
+        const broken = used.some((card) => this.otherDigit(card.symbol))
+          || [...digitChars(source)].some((symbol) => this.otherDigit(symbol));
         return broken ? [RULE_BREAK] : [];
       },
       made() {
@@ -293,9 +303,9 @@
         this.bag = [...this.bag.filter((card) => !takeOutIds.has(card.id)), ...putIn];
         return { putIn, takeOut };
       },
-      // Would this card in the bag still be unusable if it came out now?
+      // Would this card in the bag still be unusable if it came out now? (Only a thrown one.)
       stillSealedOut(card) {
-        return this.sealed(card.symbol) && !card.carried && card.bagged === this.parity;
+        return Boolean(card.thrown);
       },
       applyItem(entry) {
         if (entry.key !== "boss_faster" && entry.key !== "boss_slower") return null;
@@ -576,8 +586,7 @@
       intro: "boss_2_intro.mp3", music: "boss_2_loop.mp3", clear: "boss_2_clear.mp3", attackEvery: 8,
       items: ["boss_faster", "boss_slower", "boss_bag"], kind: parityKind,
       lore: "Β は偶数と奇数を司る。偶数モードと奇数モードにはそれぞれ専用のスタックがあり、Β の攻撃でモードが入れ替わると、"
-        + "もう一方のスタックで戦うことになる（はじめは8ドローごとに入れ替わる）。ドローで引けるのはそのモードの数字だけで、"
-        + "使えるのも原則としてそのモードの数字だけ。",
+        + "もう一方のスタックで戦うことになる（はじめは8ドローごとに入れ替わる）。ドローで引けるのはそのモードの数字だけ。",
     },
     // Γ: no attack by draws (attackEvery null); it strikes back after every number made (counter), turning a
     // card left in the stack into Γ; in its frenzy a digit into Γn too.

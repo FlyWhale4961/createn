@@ -431,7 +431,7 @@ DIFFICULTIES = (
                BASE_DRAW_POOL, SHOP_CHANCE, 100, 1),
     # The special operators join the draw: stronger tools, a smaller stack and less time.
     # Operators are 30% of the draws, and 15% of those are special: about one draw in 22.
-    Difficulty("mathematics", "マスマティクス", 8, 15, 45, 4, 0.30, HACKING_DRAW_POOL, 0.05, 100, 3,
+    Difficulty("mathematics", "マスマティクス", 8, 15, 45, 4, 0.30, HACKING_DRAW_POOL, 0.05, 100, 1,
                ("Vision_intro.mp3", "Vision_loop.mp3"),
                ("clear_mathmatics.mp3", "clear_mathematics.mp3", "clear.mp3"), special_share=0.15),
 )
@@ -642,7 +642,8 @@ class Make10Game:
         self._catch_overflow()
         if self.game_over:
             self.game_over_drawn_item_id = item.id
-        self._mallet_tick()
+        if kind is None:  # 打ち出の小槌 counts draws: one from 数字/演算子ドローボタン is item use, not a draw
+            self._mallet_tick()
         return item
 
     def _sync_mallets(self) -> None:
@@ -2303,7 +2304,7 @@ def _build_manual() -> tuple[ManualTab, ...]:
             "難易度",
             ("ゲーム開始のあとに、難易度を選びます。",
              *difficulty_lines,
-             "マスマティクスは、ハードをクリアすると解禁されます。特殊演算子もドローで出るようになり、算数ではなく数学！が+3Pになります。",
+             "マスマティクスは、ハードをクリアすると解禁されます。特殊演算子もドローで出るようになります。",
              "はじめての人は、イージーがおすすめです。難易度選択の 0 から、チュートリアルも遊べます。"),
         ),
         ManualPage(

@@ -1010,3 +1010,10 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .pause-stats dt { color: #5a6670; }
 .pause-stats dd { margin: 0; font-weight: 700; }
 .pause-buttons { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+
+
+.tuning-panel.frenzy-panel { bottom: auto; top: 12px; width: 420px; }
+.frenzy-panel .fz-row input { width: 3.6em; margin-left: 4px; }
+.frenzy-panel code { white-space: normal; }
+/* 持ち込み袋: a wild card in it gold (as in the reserve), its label on one line (it may be a little wider). */
+.bag-card.wild { background: var(--gold); width: auto; min-width: 30px; padding: 0 3px; white-space: nowrap; font-size: 0.95rem; }

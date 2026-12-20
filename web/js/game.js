@@ -37,7 +37,7 @@
       operatorShare: null, pool: BASE_DRAW_POOL, shopChance: 0.05, unleashedPrice: 100, mathAward: 1,
       specialShare: null, music: "createn.mp3", clearMusic: "clear.mp3" },
     { key: "mathematics", name: "マスマティクス", stackLimit: 8, thinkingTime: 15, timeCap: 45, drawBonus: 4,
-      operatorShare: 0.3, pool: HACKING_DRAW_POOL, shopChance: 0.05, unleashedPrice: 100, mathAward: 3,
+      operatorShare: 0.3, pool: HACKING_DRAW_POOL, shopChance: 0.05, unleashedPrice: 100, mathAward: 1,
       specialShare: 0.15, music: "Vision_loop.mp3", intro: "Vision_intro.mp3", clearMusic: "clear_mathmatics.mp3" },
   ];
   const DIFFICULTY_BY_KEY = Object.fromEntries(DIFFICULTIES.map((d) => [d.key, d]));
@@ -311,7 +311,7 @@
       this.checkFilled();
       this.catchOverflow();
       if (this.stackOver) this.gameOverDrawnId = card.id;
-      this.malletTick();
+      if (kind === null) this.malletTick(); // 打ち出の小槌 counts draws: one from a ドローボタン is item use
       return card;
     }
 

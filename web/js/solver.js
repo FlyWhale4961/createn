@@ -68,7 +68,7 @@
     function* tick() {
       steps += 1;
       if (steps % 64 === 0 && now() > deadline) throw TIMEOUT;
-      if (steps % 300 === 0) yield;
+      if (steps % 100 === 0) yield; // (often enough that the page never stalls on it)
     }
 
     function keyOf(mask) {
@@ -101,27 +101,27 @@
       // Any collection of digit cards may be joined into one number, in any order.
       if (indices.length && indices.length <= MAX_CONCATENATED_DIGITS
           && indices.every((index) => digitValues(symbols[index]).length)) {
-        const concatenate = (remaining, digits) => {
-          steps += 1;
-          if (steps % 64 === 0 && now() > deadline) throw TIMEOUT;
+        // (A generator, so the page can breathe in the middle: the same numbers in the same order.)
+        const concatenate = function* (remaining, digits) {
+          yield* tick();
           if (!remaining.length) {
             add(result, new Fraction(BigInt(digits)), digits);
             return;
           }
           if (result.size >= 2000) return; // bounded when several wild digits are present
           const tried = new Set(); // identical cards in the same place give the same number
-          remaining.forEach((itemIndex, offset) => {
-            if (tried.has(symbols[itemIndex])) return;
+          for (const [offset, itemIndex] of remaining.entries()) {
+            if (tried.has(symbols[itemIndex])) continue;
             tried.add(symbols[itemIndex]);
             const rest = [...remaining.slice(0, offset), ...remaining.slice(offset + 1)];
             for (const [value] of digitValues(symbols[itemIndex])) {
               const digit = value.n.toString();
               if (!digits && digit === "0" && rest.length) continue;
-              concatenate(rest, digits + digit);
+              yield* concatenate(rest, digits + digit);
             }
-          });
+          }
         };
-        concatenate(indices, "");
+        yield* concatenate(indices, "");
       }
 
       for (const opIndex of indices) {
@@ -254,6 +254,7 @@
     const run = search(items, { deadline: now() + timeLimit * 1000, useAll, target, multifactorial });
     return new Promise((resolve, reject) => {
       const work = () => {
+        if (options.cancelled && options.cancelled()) return resolve(null); // no longer wanted
         const until = now() + options.slice;
         try {
           while (now() < until) {
@@ -281,13 +282,29 @@
     return ones.some((one) => zeros.some((zero) => one !== zero));
   }
 
+  // Only digits (and wild digits): the only formula is one number, its digits on different cards
+  // (プリミティブ！). So the answer is at once: { expression, proven } (the number itself, or proven none),
+  // or null when there are other cards. (Instead of searching every way to join digits, which is slow.)
+  function digitsOnlyAnswer(items, target) {
+    const digitLike = (item) => isDigit(item.symbol) || item.symbol === WILD_NUMBER;
+    if (!items.length || !items.every(digitLike)) return null;
+    const goal = Number(target);
+    if (!Number.isInteger(goal) || goal < 0) return { expression: null, proven: true };
+    const count = (symbol) => items.filter((item) => item.symbol === symbol).length;
+    let wild = count(WILD_NUMBER);
+    const need = {};
+    for (const digit of String(goal)) need[digit] = (need[digit] || 0) + 1;
+    for (const [digit, n] of Object.entries(need)) wild -= Math.max(0, n - count(digit));
+    return wild >= 0 ? { expression: String(goal), proven: false } : { expression: null, proven: true };
+  }
+
   // True only when no formula of these cards makes 10 at all (proves_no_ten): the deep search went
   // through everything. Running out of time or room is not a proof. options: timeLimit, slice (raise to hurry).
   async function provesNoTen(items, options = {}) {
     items = [...items];
     if (options.freeRootPi) return false; // √π can always be written once more: never proven
     if (!items.length) return true;
-    const digitsOnly = digitsOnlyMake(items, 10);
+    const digitsOnly = digitsOnlyMake(items, options.target ?? 10);
     if (digitsOnly !== null) return !digitsOnly;
     const { expression, proven } = await deepSearchAsync(items, options);
     return expression === null && proven;
@@ -369,8 +386,10 @@
   const FREE_ROOT_PI = "rpi";
   const FREE_ROOT_PI_USES = 4;
 
+  // maxConcat: the most digit cards joined into one number (ちなみに… during play: the permutations of many
+  // digits are slow and heavy, and seldom any use); more are left out, and then it is not exhaustive.
   function* deepSearch(items, { deadline, useAll = false, target = 10, lazy = true, limits = DEEP_LIMITS, freeRootPi = false,
-                                wildGamma = false }) {
+                                wildGamma = false, maxConcat = Infinity }) {
     if (freeRootPi) {
       items = [...items, ...Array.from({ length: FREE_ROOT_PI_USES }, (_, i) => ({ id: `rpi${i}`, symbol: FREE_ROOT_PI }))];
     }
@@ -384,7 +403,7 @@
     function* tick() {
       steps += 1;
       if (steps % 64 === 0 && now() > deadline) throw TIMEOUT;
-      if (steps % 200 === 0) yield;
+      if (steps % 50 === 0) yield;
     }
 
     function keyOf(mask) {
@@ -444,7 +463,8 @@
       }
 
       // Digit cards side by side make one number (a leading 0 only alone).
-      if (indices.every((index) => digitsOf(symbols[index]).length)) {
+      if (indices.length > maxConcat && indices.every((index) => digitsOf(symbols[index]).length)) exhaustive = false;
+      else if (indices.every((index) => digitsOf(symbols[index]).length)) {
         const concatenate = function* (remaining, digits) {
           yield* tick();
           if (!remaining.length) {
@@ -600,14 +620,16 @@
   // The deep search a slice at a time: resolves { expression, proven } — expression null and proven true
   // when no formula can make the number at all; proven false when it ran out of time or room.
   function deepSearchAsync(items, options = {}) {
-    const { timeLimit = 5, useAll = false, target = 10, lazy = true, limits = DEEP_LIMITS, freeRootPi = false, wildGamma = false } = options;
+    const { timeLimit = 5, useAll = false, target = 10, lazy = true, limits = DEEP_LIMITS, freeRootPi = false, wildGamma = false,
+            maxConcat = Infinity } = options;
     if (options.slice === undefined) options.slice = 12;
     items = [...items];
     if (!freeRootPi && !items.length) return Promise.resolve({ expression: null, proven: true });
     if (!freeRootPi && digitsOnlyMake(items, target) === false) return Promise.resolve({ expression: null, proven: true });
-    const run = deepSearch(items, { deadline: now() + timeLimit * 1000, useAll, target, lazy, limits, freeRootPi, wildGamma });
+    const run = deepSearch(items, { deadline: now() + timeLimit * 1000, useAll, target, lazy, limits, freeRootPi, wildGamma, maxConcat });
     return new Promise((resolve, reject) => {
       const work = () => {
+        if (options.cancelled && options.cancelled()) return resolve({ expression: null, proven: false, cancelled: true });
         const until = now() + options.slice;
         try {
           while (now() < until) {
@@ -626,9 +648,10 @@
 
   // The same at once (for tests and small stacks).
   function deepSearchNow(items, options = {}) {
-    const { timeLimit = 5, useAll = false, target = 10, lazy = true, limits = DEEP_LIMITS, freeRootPi = false, wildGamma = false } = options;
+    const { timeLimit = 5, useAll = false, target = 10, lazy = true, limits = DEEP_LIMITS, freeRootPi = false, wildGamma = false,
+            maxConcat = Infinity } = options;
     if (!freeRootPi && (!items.length || digitsOnlyMake(items, target) === false)) return { expression: null, proven: true };
-    const run = deepSearch([...items], { deadline: now() + timeLimit * 1000, useAll, target, lazy, limits, freeRootPi, wildGamma });
+    const run = deepSearch([...items], { deadline: now() + timeLimit * 1000, useAll, target, lazy, limits, freeRootPi, wildGamma, maxConcat });
     try {
       for (;;) {
         const step = run.next();
@@ -640,6 +663,6 @@
     }
   }
 
-  return { findTenExpression, findTenExpressionAsync, provesNoTen, MAX_CONCATENATED_DIGITS,
+  return { findTenExpression, findTenExpressionAsync, provesNoTen, digitsOnlyAnswer, MAX_CONCATENATED_DIGITS,
            deepSearchAsync, deepSearchNow, DEEP_LIMITS, FREE_ROOT_PI_USES };
 });

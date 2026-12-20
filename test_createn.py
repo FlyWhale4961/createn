@@ -2847,14 +2847,14 @@ class DifficultyTests(unittest.TestCase):
             operators = sum(not item.symbol.isdigit() for item in game.stack) / len(game.stack)
             self.assertAlmostEqual(operators, share, delta=0.02)
 
-    def test_mathematics_draws_special_operators_and_pays_more_for_them(self):
+    def test_mathematics_draws_special_operators(self):  # (算数ではなく数学！: +1P, as elsewhere, since 2026-12-21)
         game = Make10Game(limit=10 ** 6, rng=random.Random(2), difficulty=difficulty("mathematics"))
         for _ in range(400):
             game.draw()
         self.assertTrue({"^", "!", "√", "log", "'"} & {item.symbol for item in game.stack})
         game.stack = [Item(1, "3"), Item(2, "!"), Item(3, "+"), Item(4, "4")]
         game.submit("3!+4")
-        self.assertIn(("算数ではなく数学！", 3), game.last_art_awards)
+        self.assertIn(("算数ではなく数学！", 1), game.last_art_awards)
 
     def test_unleashed_items_cost_less_on_easier_difficulties(self):
         for key, price in (("easy", 50), ("normal", 75), ("hard", 100), ("mathematics", 100)):
