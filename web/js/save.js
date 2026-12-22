@@ -23,7 +23,8 @@
     "+", "-", "*", "/", "(", ")", "^", "!", "r", "log", "'", "_", "a", "Enter", "q", "restart"];
   const DEFAULT_KEYS = Object.fromEntries(KEY_MAP_SYMBOLS.map((symbol) => [symbol, symbol]));
   Object.assign(DEFAULT_KEYS, { log: "l", restart: "c" }); // l types log; c starts again at once
-  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false,
+  // shop_taps: how many presses of a shop's offer buy it (the first shows it whole; 2026-12-23).
+  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2,
     make10_music: "default", key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
 
   // Letters are one key whatever the case: Shift+K is k.
@@ -232,6 +233,7 @@
       // As GameAudio reads config.json: the wait is on unless turned off, the lock button off unless on.
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
+      if ([1, 2, 3].includes(data.shop_taps)) config.shop_taps = data.shop_taps;
       // Make10モードの曲: "default" (each difficulty's own) or a boss's key (only once that boss is beaten).
       if (typeof data.make10_music === "string" && /^(default|\d)$/.test(data.make10_music)) config.make10_music = data.make10_music;
       // Version 2 kept extra keys beside the usual ones; as changed keys they behave the same, since

@@ -26,7 +26,7 @@
   const LETTERS = "TETRACHTYS";
   // The keys, in the rows of the tetractys they light (1 to 4 dots). need: how much of what (keyContext).
   const KEYS = [
-    { word: "monas", row: 1, need: 10, of: "clears" }, // Make10モードのクリア（裏コマンドなし）
+    { word: "monas", row: 1, need: 5, of: "clears" }, // Make10モードのクリア（裏コマンドなし。2026-12-22 に10から5へ）
     { word: "dyas", row: 2, need: 10, of: "quiz" }, // 一問一答
     { word: "trias", row: 3, need: 50, of: "achievements" },
     { word: "tetras", row: 4, need: 100, of: "speedMakes" }, // スピードモードで作った10の累計

@@ -289,8 +289,8 @@ test("Ε: the frenzy at 100 — every part back, hindering a little less hard, a
   const base = game.limit + boss.kind.limitCut;
   assert.equal(boss.kind.limitCut, 2); // 縦の柱 −2
   assert.equal(boss.kind.shopPriceUp(), 2); // 中の腕 +2P
-  assert.equal(boss.kind.drawTime(), 1); // 下の腕 +1 s a draw…
-  assert.equal(boss.kind.snapshot().makeTime, 3); // …and +3 s a number
+  assert.equal(boss.kind.drawTime(), 1.5); // (1 until 2026-12-23) // 下の腕 +1 s a draw…
+  assert.equal(boss.kind.snapshot().makeTime, 4.5); // …and +3 s a number
   assert.equal(boss.afterDraw().body, 0.1); // 上の腕: a tenth
   const blow = boss.afterMake({ earned: 6 }, boss.kind.snapshot()); // 心臓: the multiplier halved
   assert.deepEqual(blow.parts.targets, []);
@@ -304,17 +304,28 @@ test("Ε's items: プロテクトプロンプト kept in a slot, アクセント
   assert.equal(guard.held, true);
   boss.useItem(guard);
   assert.equal(boss.kind.switchTo(1).guarded, true);
-  // アクセント: the turn's part; its blows reach the body too.
+  // アクセント: the turn's part; every blow in its turns is doubled (the part's while it stands, then the body's).
   boss.useItem(bossItem("boss_accent"));
   boss.afterMake({ earned: 5 }, boss.kind.snapshot());
-  assert.equal(boss.kind.hp.upper, 80);
-  assert.equal(boss.hp, 480);
+  assert.equal(boss.kind.hp.upper, 60); // 4 × 5 × 2
+  assert.equal(boss.hp, 500); // a standing part still shields the body
+  assert.equal(boss.afterDraw().parts.targets[0].key, "upper");
+  assert.equal(boss.kind.hp.upper, 56); // a draw's 2, doubled
   assert.throws(() => boss.useItem(bossItem("boss_accent")), /もうアクセント/);
   boss.kind.switchTo(5);
-  assert.throws(() => boss.useItem(bossItem("boss_accent")), /印を付けられる部位がありません/);
+  assert.throws(() => boss.useItem(bossItem("boss_accent")), /チャンスの番には使えません/);
+  boss.kind.switchTo(1); // its turn again, the part broken: the body, doubled
+  boss.kind.hp.upper = 0;
+  assert.equal(boss.afterMake({ earned: 5 }, boss.kind.snapshot()).body, 40);
+  boss.kind.switchTo(2); // not marked
+  boss.kind.hp.middle = 0;
+  assert.equal(boss.afterMake({ earned: 5 }, boss.kind.snapshot()).body, 20);
+  boss.kind.switchTo(5);
   // フェルマータ in the chance: the next turn is the chance again, then the music's.
   boss.useItem(bossItem("boss_fermata"));
-  assert.deepEqual([boss.kind.switchTo(0).turn, boss.kind.switchTo(1).turn], [5, 1]);
+  const held = boss.kind.switchTo(0);
+  assert.deepEqual([held.turn, held.by, boss.kind.held], [5, "fermata", true]); // the time stands still in it
+  assert.deepEqual([boss.kind.switchTo(1).turn, boss.kind.held], [1, false]);
   // ユニゾン: the next part's turn becomes the chance (the chance itself does not use it up).
   boss.useItem(bossItem("boss_unison"));
   assert.equal(boss.kind.switchTo(2).turn, 5);
@@ -322,6 +333,16 @@ test("Ε's items: プロテクトプロンプト kept in a slot, アクセント
   assert.equal(boss.kind.switchTo(5).turn, 5);
   assert.equal(boss.kind.switchTo(0).turn, 5);
   assert.equal(boss.kind.unison, 0);
+});
+
+test("Ε: アクセント comes right after 力の札, and 心臓's hindrance is always last (×1 takes it back too)", () => {
+  const { boss } = epsilon();
+  boss.kind.switchTo(4); // 心臓's turn: its hindrance on
+  boss.useItem(bossItem("boss_accent"));
+  boss.afterMake({ earned: 5 }, boss.kind.snapshot());
+  assert.equal(boss.kind.hp.heart, 96); // 4 × 1, not 4 × 2
+  boss.kind.hp.heart = 0; // broken: no hindrance, the body takes it, doubled
+  assert.equal(boss.afterMake({ earned: 5 }, boss.kind.snapshot()).body, 40);
 });
 
 test("癒しのアミュレット: each heart it mends breaks it 1 time in 3 (3 hearts on average)", () => {
@@ -364,6 +385,24 @@ test("Ε: chances in a row (ずっと俺のターン) — the music's own, フ�
   assert.equal(run([1, "boss_unison", 2, "boss_fermata", 3, "boss_unison", 4]), 3); // ユニゾン, フェルマータ, ユニゾン
   assert.equal(run(["boss_unison", 4, 5, "boss_fermata", 0]), 3); // ユニゾン into the music's chance, then フェルマータ
   assert.equal(run([5, 0]), 0);
+});
+
+test("the page shows the frenzy first: with deferFrenzy it is pending until enterFrenzy (Ε's parts come back then)", () => {
+  const { boss } = epsilon();
+  boss.deferFrenzy = true;
+  boss.kind.hp.heart = 0;
+  boss.damage(399);
+  assert.equal(boss.damage(1).frenzy, true); // the blow says so…
+  assert.equal(boss.frenzy, false); // …but it has not begun
+  assert.equal(boss.frenzyPending, true);
+  assert.equal(boss.kind.hp.heart, 0); // nothing back yet
+  assert.equal(boss.damage(1).frenzy, false); // told once
+  boss.enterFrenzy();
+  assert.equal(boss.frenzy, true);
+  assert.equal(boss.frenzyPending, false);
+  assert.deepEqual(EPSILON_PARTS.map((part) => boss.kind.hp[part.key]), [100, 100, 100, 100, 100]);
+  boss.enterFrenzy(); // once only
+  assert.equal(boss.kind.hp.heart, 100);
 });
 
 test("Ε: 機を見るに敏 counts one chance's damage (a carried-on chance starts again); 武士の情け: a part standing at the frenzy", () => {
@@ -622,4 +661,15 @@ test("打ち出の小槌 counts draws only: 数字/演算子ドローボタン a
   game.draw("digit");
   game.draw("operator");
   assert.deepEqual(game.malletCountsHeld(), [1]);
+});
+
+test("ポイント増幅器 doubles the points of a blow, not its damage (力の札 doubles that)", () => {
+  const { game, boss } = fight();
+  game.doubleMakesRemaining = 5;
+  game.stack = cards(game, "20");
+  const made = game.submit("20");
+  assert.equal(made.earned, made.base * 2); // the points: doubled
+  assert.equal(boss.afterMake(made).amount, BOSS_RULES.MAKE_DAMAGE * made.base); // the damage: not
+  boss.usePower();
+  assert.equal(boss.afterMake({ earned: 6, base: 3 }).amount, BOSS_RULES.MAKE_DAMAGE * 3 * 2); // 力の札 doubles it
 });

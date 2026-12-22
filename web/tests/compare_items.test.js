@@ -115,7 +115,7 @@ function snapshot(game) {
     labels: game.inventory.map((_, index) => game.itemLabel(index)),
     vip: [...game.vipCharges], slots: game.shopSlots, inventoryLimit: game.inventoryLimit,
     luckyNumber: game.luckyNumberPercent, luckyOperator: game.luckyOperatorPercent,
-    vipBonus: game.vipBonus, shopChance: Math.round(game.shopChance * 100),
+    vipBonus: game.vipBonus, shopChance: Math.round(game.shopChance * 1000) / 10, // (定期購入プラン goes by 2.5%)
     double: game.doubleMakesRemaining, hint: [...game.currentHint()].sort((a, b) => a - b),
     combo: game.comboCount, since: game.drawsSinceMake, window: game.comboWindow,
     net: game.safetyNetFired, itemAllClear: game.itemAllClear,

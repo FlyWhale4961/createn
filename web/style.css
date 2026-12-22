@@ -252,24 +252,61 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .shop-head #shop-leave { margin-left: auto; padding: 6px 14px; white-space: nowrap; }
 .shop-head strong { font-size: 1.3rem; color: var(--gold); white-space: nowrap; }
 .shop-caption { color: var(--mint); font-size: 0.9rem; }
-.shop-offers { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+.shop-offers { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
                grid-auto-rows: max-content; gap: 6px; align-content: start; padding-right: 2px; overscroll-behavior: contain; }
-.shop-offers.many { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.button.offer { background: var(--paper); text-align: left; font-weight: 400; padding: 7px 9px;
-                display: flex; flex-direction: column; gap: 2px; }
-.offer .offer-top { display: flex; align-items: baseline; gap: 6px; }
-.offer .offer-name { font-weight: 700; font-size: 0.95rem; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.offer .offer-price { font-weight: 700; color: #a86a00; white-space: nowrap; }
-.offer .offer-price.short { color: #b3261e; }
-.offer .offer-desc { font-size: 0.78rem; line-height: 1.35; color: var(--muted);
-                     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-height: 2.75em; }
-.offer .offer-status { font-size: 0.8rem; color: #2f8a6c; font-weight: 700; }
-.button.offer:disabled { background: color-mix(in srgb, var(--paper), var(--ink) 25%); color: var(--ink); }
-/* Items made for the boss fight: the operators' mint, with a tag saying whose they are. */
+.shop-offers.many { grid-template-columns: repeat(3, minmax(0, 1fr)); } /* (names and the start of the text stay readable) */
+/* An offer: its number, name and price (what it does is told in the band above when it is chosen). */
+.button.offer { position: relative; overflow: visible; background: var(--paper); text-align: left; font-weight: 400;
+                padding: 9px 8px 6px; display: flex; flex-direction: column; gap: 1px; min-height: 0; min-width: 0; }
+.offer .offer-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.offer .offer-name { font-weight: 700; font-size: 0.86rem; line-height: 1.35; flex: 1; min-width: 0;
+                     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.offer .offer-price { font-weight: 700; color: #a86a00; white-space: nowrap; font-size: 0.86rem; }
+/* The second line: what it changes (green, as in the band), then its description, as far as they go. */
+.offer .offer-line { font-size: 0.76rem; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden;
+                     text-overflow: ellipsis; }
+.offer .offer-change { color: #2f8a6c; font-weight: 800; margin-right: 0.4em; }
+.button.offer.unleashed-offer .offer-line { color: #5a4310; }
+/* How many more presses buy the one chosen (the setting: 2 or 3). */
+.offer .offer-taps { position: absolute; right: 4px; bottom: -8px; padding: 0 6px; border-radius: 4px; background: var(--gold);
+                     color: var(--ink); font-size: 0.68rem; font-weight: 800; pointer-events: none; }
+.offer-price.short { color: #b3261e; }
+.button.offer.short { background: color-mix(in srgb, var(--paper), var(--ink) 18%); }
 .button.offer.boss-offer { background: var(--mint); }
-.button.offer.boss-offer:disabled { background: color-mix(in srgb, var(--mint), var(--ink) 30%); }
-.button.item-slot.boss-item, .button.item-slot.boss-item:disabled { background: var(--mint); color: var(--ink); }
-.button.offer:disabled .offer-desc { color: var(--muted); }
+.button.offer.boss-offer.short { background: color-mix(in srgb, var(--mint), var(--ink) 25%); }
+.button.offer:disabled { opacity: 0.7; }
+.button.offer.chosen { outline: 3px solid var(--mint); outline-offset: 1px; }
+.button.offer.boss-offer.chosen { outline-color: var(--gold); }
+.shop-offers { padding-top: 9px; row-gap: 10px; }
+/* NEW: an item this player sees for the first time (the shop's time is doubled then). A tilted tag on the
+   corner, over the edge so it never covers the price. */
+.offer .offer-new { position: absolute; top: -10px; right: -6px; transform: rotate(10deg); padding: 0 5px;
+                    background: #d93a2b; color: #fff; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.06em;
+                    border-radius: 4px; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3); pointer-events: none; }
+/* 解き放たれた○○: the way to the clear, gold. */
+.button.offer.unleashed-offer { background: linear-gradient(135deg, #ffe7a3, #f6c453); border: 2px solid #c8901a; }
+.button.offer.unleashed-offer.short { background: linear-gradient(135deg, #e6d398, #d4ac55); }
+.offer .offer-star { position: absolute; top: -9px; left: -5px; color: #9a3d00; font-size: 1rem; text-shadow: 0 0 3px #fff; }
+.offer-status { font-size: 0.8rem; color: #2f8a6c; font-weight: 700; }
+.offer-goal { font-size: 0.85rem; font-weight: 800; color: #9a3d00; }
+/* The band above the offers: the chosen one, whole, and 買う. */
+/* Always the same height (nothing moves when one is chosen or let go); a longer text scrolls inside it. */
+.shop-detail { background: var(--paper); color: var(--ink); border-radius: 8px; padding: 7px 10px; margin-bottom: 4px;
+               height: 7em; overflow-y: auto; box-sizing: border-box;
+               display: grid; grid-template-columns: 1fr auto; column-gap: 10px; align-items: start; align-content: start; }
+.shop-detail.swap { grid-template-columns: 1fr; }
+.shop-detail .shop-swap { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-top: 3px; }
+.shop-detail .shop-swap-item { background: var(--gold); color: var(--ink); padding: 2px 8px; font-size: 0.85rem;
+                               white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.shop-detail .shop-swap-stop { margin-left: auto; padding: 2px 10px; font-size: 0.8rem; white-space: nowrap; flex: none; color: var(--ink); border-color: var(--ink-line); }
+.shop-foot { display: flex; justify-content: flex-start; margin-top: 8px; }
+.shop-foot #shop-leave { padding: 7px 18px; }
+.shop-detail > p { margin: 0; grid-column: 1; }
+.shop-detail .shop-detail-name { font-weight: 800; display: flex; gap: 10px; align-items: baseline; }
+.shop-detail .shop-detail-desc { font-size: 0.85rem; line-height: 1.4; color: var(--muted); }
+.shop-detail .shop-detail-hint { color: var(--muted); font-size: 0.85rem; align-self: center; }
+.shop-detail .shop-buy { grid-column: 2; grid-row: 1 / span 4; align-self: center; padding: 8px 14px; white-space: nowrap; }
+.shop-detail.unleashed { background: linear-gradient(135deg, #fff1c7, #f8d27a); }
 
 /* Which symbol a wild card stands for. */
 .wild-menu { position: fixed; z-index: 70; background: var(--ink-soft); border: 1px solid var(--mint); border-radius: 8px;
@@ -287,6 +324,7 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 .stage-lines .award.all-clear { color: #a86a00; }
 .stage-lines .stage-heading { font-weight: 700; font-size: 1.35rem; margin-top: 10px; }
 .stage-lines .stage-note { font-size: 1.05rem; line-height: 1.6; margin-top: 4px; animation: pop 0.25s ease-out; }
+.stage-lines .stage-stamp.wide { font-size: 2.5rem; white-space: nowrap; } /* GAME CLEAR！ (the tutorial): one line */
 .stage-lines .stage-stamp { display: inline-block; margin: 14px 0 6px 6px; padding: 4px 22px; font-weight: 900; font-size: 3.4rem;
                             color: #b3261e; border: 5px solid #b3261e; border-radius: 12px; transform: rotate(-7deg);
                             animation: stamp 0.3s cubic-bezier(0.3, 1.6, 0.6, 1) both; }
@@ -334,6 +372,7 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
   .stage-formula { font-size: 44px; }
   .stage-lines .stage-stamp { font-size: 2.4rem; margin-top: 6px; }
+  .stage-lines .stage-stamp.wide { font-size: 1.8rem; }
 }
 
 /* Last, so it wins over the rules above. */
@@ -359,8 +398,10 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
   .gauge i { height: 12px; width: 10px; }
   .gauge.big i { width: 14px; }
   .shop-offers, .shop-offers.many { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .button.offer { min-height: 0; }
-  .offer .offer-name { white-space: normal; }
+  .shop-offers { overflow: visible; }
+  .shop-detail { grid-template-columns: 1fr; height: 10.4em; }
+  .shop-detail .shop-swap { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .shop-detail .shop-buy { grid-column: 1; grid-row: auto; justify-self: stretch; margin-top: 6px; }
   .shop-caption { display: none; } /* the number keys are for keyboards */
   .shop-head.exchange .shop-caption { display: inline; }
   .formula { font-size: 1.3rem; }
@@ -686,6 +727,13 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .part-node.hindering .node-alert { stroke-width: 2.4; opacity: 1; animation: hinder-ring 0.9s ease-in-out infinite; }
 @keyframes hinder-ring { 0%, 100% { stroke-width: 2.4; } 50% { stroke-width: 4.5; } }
 .part-node.broken { opacity: 0.4; }
+/* アクセント: a part whose turns are doubled — reddish, with the accent mark (>) beside it. */
+.part-node .part-accent { display: none; fill: #ff6b6b; font-size: 15px; font-weight: 900; font-family: var(--mono); }
+.part-node.accented .part-accent { display: block; }
+.part-node.accented .node-back { fill: #7a2c3c; }
+.part-node.accented.reach .node-back { fill: #e08a5a; }
+.part-node.accented.broken { opacity: 0.6; }
+.part-node.accented.broken .node-back { fill: rgba(122, 44, 60, 0.45); }
 .part-node.broken .node-back { fill: transparent; stroke: #1d2a4c; stroke-dasharray: 3 2; }
 .part-node.broken .node-ring, .part-node.broken .node-track { display: none; }
 .part-node.broken text { fill: #1d2a4c; }
@@ -748,6 +796,10 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .part-pill.reach { background: #c9a24e; color: #1d2a4c; border-color: #8a6a1e; }
 .part-pill.hindering { border-color: #d33a2f; box-shadow: 0 0 0 2px #d33a2f; }
 .part-pill.broken { background: transparent; color: #1d2a4c; border-style: dashed; border-color: #1d2a4c; opacity: 0.4; }
+.part-pill.accented { background: #7a2c3c; color: #fff; }
+.part-pill.accented b::after { content: " >"; color: #ff9a9a; }
+.part-pill.accented.reach { background: #e08a5a; color: #1d2a4c; }
+.part-pill.accented.broken { background: rgba(122, 44, 60, 0.45); opacity: 0.6; }
 @media (prefers-reduced-motion: reduce) { .boss-emblem .part.reach { animation: none; filter: drop-shadow(0 0 3px #e0a020); } }
 @media (max-width: 600px) {
   .boss-ring-wrap { width: 150px; height: 150px; }
@@ -1009,6 +1061,9 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .pause-stats { display: grid; grid-template-columns: auto auto; gap: 6px 18px; justify-content: center; text-align: left; margin: 0 0 18px; }
 .pause-stats dt { color: #5a6670; }
 .pause-stats dd { margin: 0; font-weight: 700; }
+.pause-settings { display: grid; gap: 6px; justify-items: start; text-align: left; margin: 0 auto 18px; padding: 10px 14px;
+  border-top: 1px solid rgba(0, 0, 0, 0.12); border-bottom: 1px solid rgba(0, 0, 0, 0.12); width: fit-content; }
+.pause-settings .slider { width: min(300px, 70vw); margin: 0; }
 .pause-buttons { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
 
 

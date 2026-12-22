@@ -157,13 +157,13 @@ test("どうしようもないよね waits for the stack to be full (Easy holds 
   assert.ok(shown.includes("どうしようもないよね"));
 });
 
-test("打ち出の小槌 makes an item every ten draws, never another mallet; two make 止まらない物欲", () => {
+test("打ち出の小槌 makes an item every twenty draws, never another mallet; two make 止まらない物欲", () => {
   const { game, shown } = setUp();
   game.limit = 40;
   game.points = 100;
   const mallet = SHOP_CATALOG.find((entry) => entry.key === "magic_mallet");
   game.buy(mallet);
-  assert.equal(game.itemLabel(0), "打ち出の小槌（0/10）");
+  assert.equal(game.itemLabel(0), "打ち出の小槌（0/20・あと10個）");
   const offered = [];
   const randrange = game.rng.randrange.bind(game.rng);
   game.rng.randrange = (n) => (n === 1000 ? 500 : randrange(n)); // never the rare 解き放たれた○○
@@ -175,10 +175,10 @@ test("打ち出の小槌 makes an item every ten draws, never another mallet; tw
     }
     return choice(options);
   };
-  for (let i = 0; i < 9; i++) game.draw();
-  assert.equal(game.itemLabel(0), "打ち出の小槌（9/10）");
+  for (let i = 0; i < 19; i++) game.draw();
+  assert.equal(game.itemLabel(0), "打ち出の小槌（19/20・あと10個）");
   game.draw();
-  assert.equal(game.itemLabel(0), "打ち出の小槌（0/10）");
+  assert.equal(game.itemLabel(0), "打ち出の小槌（0/20・あと9個）");
   assert.deepEqual(game.inventory.map((entry) => entry.key), ["magic_mallet", "breaker"]);
   assert.ok(!offered[0].some((entry) => entry.key === "magic_mallet"));
   assert.match(game.takeNotices()[0], /打ち出の小槌から「ランダムブレイカー」/);
@@ -190,10 +190,39 @@ test("打ち出の小槌 makes an item every ten draws, never another mallet; tw
   // With the bag full, the next one makes nothing: お腹いっぱい.
   assert.ok(!shown.includes("お腹いっぱい"));
   game.inventoryLimit = game.inventory.length;
-  for (let i = 0; i < 10; i++) game.draw();
+  for (let i = 0; i < 20; i++) game.draw();
   assert.ok(shown.includes("お腹いっぱい"));
   assert.match(game.takeNotices().at(-1), /満杯/);
   assert.deepEqual(game.takeNoticeSounds(), []); // nothing came: no sound
+});
+
+test("打ち出の小槌 makes ten items at the most, and is gone with the tenth", () => {
+  const { Game, ITEM_BY_KEY, MALLET_MAX } = require("../js/game.js");
+  const game = new Game({ difficulty: "hard", seed: 3 });
+  game.limit = 400;
+  game.inventoryLimit = 20;
+  game.inventory = [ITEM_BY_KEY.breaker, ITEM_BY_KEY.magic_mallet];
+  game.rng.randrange = (n) => (n === 1000 ? 500 : 0);
+  game.rng.choice = (options) => (typeof options[0] === "object" ? options.find((entry) => entry.key === "scratch") : options[0]);
+  for (let i = 0; i < 20 * (MALLET_MAX - 1); i++) game.draw();
+  assert.deepEqual(game.malletMadeHeld(), [9]);
+  assert.equal(game.itemLabel(1), "打ち出の小槌（0/20・あと1個）");
+  game.takeNotices();
+  for (let i = 0; i < 20; i++) game.draw();
+  assert.deepEqual(game.inventory.map((entry) => entry.key), ["breaker", ...Array(10).fill("scratch")]);
+  assert.match(game.takeNotices().at(-1), /10個のアイテムを出し終えて、消えました/);
+  assert.deepEqual([game.malletCountsHeld(), game.malletMadeHeld()], [[], []]);
+});
+
+test("定期購入プラン: +2.5% each, told as 7.5%", () => {
+  const { Game, ITEM_BY_KEY } = require("../js/game.js");
+  const game = new Game({ difficulty: "hard", seed: 1 });
+  assert.equal(game.itemStatus(ITEM_BY_KEY.subscription), "ショップ出現率 5% → 7.5%");
+  game.inventory = [ITEM_BY_KEY.subscription];
+  assert.match(game.activateItem(1), /7.5%になりました/);
+  assert.ok(Math.abs(game.shopChance - 0.075) < 1e-9);
+  for (let i = 0; i < 12; i++) { game.inventory = [ITEM_BY_KEY.subscription]; game.activateItem(1); }
+  assert.ok(Math.abs(game.shopChance - 0.30) < 1e-9); // the cap
 });
 
 test("近未来の懐中時計 holds the time until the next real draw", () => {
@@ -301,10 +330,11 @@ test("an item 打ち出の小槌 sets off at once sounds item.mp3 only", () => {
   const immediate = [...IMMEDIATE_ITEM_KEYS][0];
   const game = new Game({ difficulty: "hard", seed: 3 });
   game.points = 100;
+  game.limit = 40; // (twenty draws)
   game.buy(ITEM_BY_KEY.magic_mallet);
   game.rng.randrange = () => 500;
   game.rng.choice = (options) => (typeof options[0] === "object" ? options.find((entry) => entry.key === immediate) : options[0]);
-  for (let i = 0; i < 10; i++) game.draw();
+  for (let i = 0; i < 20; i++) game.draw();
   assert.match(game.takeNotices().join(), /即時発動/);
   assert.deepEqual(game.takeNoticeSounds(), ["item.mp3"]);
 });

@@ -73,7 +73,7 @@ def command_reward(key: str, unlocked_in_order) -> str:
     if key not in unlocked_in_order:
         return HIDDEN_COMMAND_REWARD
     command, effect = COMMAND_REWARDS[key]
-    return f"裏コマンド「{command}」が判明：メニューで入力すると、{effect}。"
+    return f"裏コマンド「{command}」が判明：メニューで入力すると、{effect}"
 
 
 def present(achievement: "Achievement", unlocked_in_order) -> "Achievement":

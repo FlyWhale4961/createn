@@ -18,14 +18,14 @@
       <header class="title-head">
         <h1 class="logo">CreaTEN</h1>
         <p class="reading">クリエイテン <span id="version"></span> <span class="badge">試作版</span></p>
-        <p class="tagline">数字と演算子のカードを組み合わせて、10を作ろう。</p>
+        <p class="tagline">数字と演算子のカードを組み合わせて、10を作ろう</p>
       </header>
 
       <!-- はじめてのとき：チュートリアルのお誘い -->
       <div id="welcome" class="panel welcome" hidden>
         <h2>CreaTEN（クリエイテン）へようこそ！</h2>
         <p>はじめてのプレイですね。実際に10を作りながら、最低限の遊び方を覚えられるチュートリアルがあります。</p>
-        <p class="note">チュートリアルは、あとから難易度の一覧の「0 チュートリアル」でもいつでも遊べます。</p>
+        <p class="note">チュートリアルは、あとから難易度の一覧の「0 チュートリアル」でもいつでも遊べます</p>
         <div class="row">
           <button id="welcome-start" class="button gold" type="button">チュートリアルをはじめる</button>
           <button id="welcome-skip" class="button mint" type="button">スキップ</button>
@@ -75,6 +75,8 @@
           <label id="make10-music-row" class="music-choice" hidden>Make10モードの曲
             <select id="make10-music"></select></label>
           <label class="check"><input id="shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
+          <label class="music-choice">ショップの品を押して買う回数 <select id="shop-taps">
+            <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
           <label class="check"><input id="show-shop-lock" type="checkbox"> ショップ縛りボタンを表示する</label>
           <button id="open-key-map" class="button mint space-top" type="button">キー割り当て</button>
           <h2 class="space-top">セーブデータ</h2>
@@ -96,11 +98,19 @@
         <h2>ポーズ中</h2>
         <p id="pause-mode" class="pause-mode"></p>
         <dl id="pause-stats" class="pause-stats"></dl>
+        <!-- タイトルの設定と同じもの（どちらで変えても同じ設定） -->
+        <div class="pause-settings">
+          <label class="slider">BGM <input id="pause-bgm-volume" type="range" min="0" max="100" step="5"> <span id="pause-bgm-value"></span></label>
+          <label class="slider">効果音 <input id="pause-se-volume" type="range" min="0" max="100" step="5"> <span id="pause-se-value"></span></label>
+          <label class="check"><input id="pause-shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
+          <label class="music-choice">ショップの品を押して買う回数 <select id="pause-shop-taps">
+            <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+        </div>
         <div class="pause-buttons">
           <button id="pause-resume" class="button gold big" type="button">再開</button>
           <button id="pause-give-up" class="button ghost" type="button">ギブアップ</button>
         </div>
-        <p class="note">Enter か Esc でも再開できます。</p>
+        <p class="note">Enter か Esc でも再開できます</p>
       </div>
     </div>
 
@@ -177,9 +187,12 @@
             <div class="shop-head">
               <strong id="shop-title">ショップ</strong>
               <span id="shop-caption" class="shop-caption"></span>
-              <button id="shop-leave" class="button gold" type="button">購入を見送る</button>
             </div>
+            <!-- 選んだ品の説明と「買う」。品の札には名前と値段だけ（押すとここに全文が出る） -->
+            <div id="shop-detail" class="shop-detail"></div>
             <div id="shop-offers" class="shop-offers"></div>
+            <!-- 見送る・諦めるは並びの外の左下（デスクトップ版と同じ。帯の「買う」から離して押し間違えないように） -->
+            <div class="shop-foot"><button id="shop-leave" class="button gold" type="button">購入を見送る</button></div>
           </div>
           <!-- ボス戦（試作）：待機中のスタック（小さく）と、こちらのHP。いつも盤面の下に出る -->
           <div id="boss-bottom" class="boss-bottom" hidden>

@@ -60,7 +60,7 @@ def snapshot(game):
         "labels": [createn.item_label(game, index) for index in range(len(game.inventory))],
         "vip": list(game.vip_charges), "slots": game.shop_slots, "inventoryLimit": game.inventory_limit,
         "luckyNumber": game.lucky_number_percent, "luckyOperator": game.lucky_operator_percent,
-        "vipBonus": game.vip_bonus, "shopChance": round(game.shop_chance * 100),
+        "vipBonus": game.vip_bonus, "shopChance": round(game.shop_chance * 100, 1),  # (定期購入プラン goes by 2.5%)
         "double": game.double_point_makes_remaining, "hint": sorted(game.current_hint()),
         "combo": game.combo_count, "since": game.draws_since_make10, "window": game.combo_window,
         "net": game.safety_net_fired, "itemAllClear": game.item_all_clear,

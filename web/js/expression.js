@@ -44,7 +44,7 @@
   function configureMath(options) {
     Object.assign(MATH, options);
   }
-  const SEQUENCE_ERROR = "数字と演算子の並びが正しくありません。";
+  const SEQUENCE_ERROR = "数字と演算子の並びが正しくありません";
 
   function rejectMinusRuns(source) {
     if (source.includes("---")) throw new ExpressionError(MINUS_RUN_ERROR);
@@ -71,11 +71,11 @@
 
   function exactLog(base, argument) {
     if (base.cmp(0) <= 0 || base.equals(1)) {
-      throw new ExpressionError("logの底は0より大きく、1以外にしてください。");
+      throw new ExpressionError("logの底は0より大きく、1以外にしてください");
     }
-    if (argument.cmp(0) <= 0) throw new ExpressionError("logの真数は0より大きくしてください。");
+    if (argument.cmp(0) <= 0) throw new ExpressionError("logの真数は0より大きくしてください");
     const approximation = Math.log(argument.toNumber()) / Math.log(base.toNumber());
-    if (!Number.isFinite(approximation)) throw new ExpressionError("logを計算できません。");
+    if (!Number.isFinite(approximation)) throw new ExpressionError("logを計算できません");
     for (let denominator = 1; denominator <= 12; denominator++) {
       const numerator = roundHalfEven(approximation * denominator);
       if (Math.abs(numerator) > 100) continue;
@@ -99,10 +99,10 @@
     if (prime) ROOT_TRIAL_PRIMES.push(BigInt(p));
   }
   const ROOT_PRIME_LIMIT = 10000n ** 2n; // a cofactor left below this after trial division is a prime
-  const SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません。";
-  const SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません。";
-  const SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません。";
-  const PI_ROOT_ERROR = "√π の平方根のような、πの4分の1乗を含む数は計算できません。";
+  const SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません";
+  const SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません";
+  const SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません";
+  const PI_ROOT_ERROR = "√π の平方根のような、πの4分の1乗を含む数は計算できません";
   const SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。1億以下の整数か、分子と分母が1万以下の分数にしてください。";
   const HALF = new Fraction(1, 2);
 
@@ -256,7 +256,7 @@
       const terms = this.list();
       if (terms.length > 1) throw new ExpressionError(SURD_ROOT_ERROR);
       const [{ key, c, t }] = terms;
-      if (c.cmp(0) < 0) throw new ExpressionError("負の数の平方根は計算できません。");
+      if (c.cmp(0) < 0) throw new ExpressionError("負の数の平方根は計算できません");
       if (t % 2) throw new ExpressionError(PI_ROOT_ERROR);
       // √(a/b) = √(a*b) / b, and a*b = s^2 * (primes left once each).
       let n = c.n * c.d;
@@ -352,7 +352,7 @@
   // ---------- a fraction of two sums with √π in them (only when such a sum divides) ----------
   // num / den, both Surd. π is transcendental, so num/den equals x exactly when num = x·den. A fraction
   // that turns out to be a plain number is given back as that number (normalRatio).
-  const PI_COMPLEX_ERROR = "πを含む式が複雑すぎて計算できません。";
+  const PI_COMPLEX_ERROR = "πを含む式が複雑すぎて計算できません";
   class PiRatio {
     constructor(num, den) {
       this.num = num;
@@ -442,11 +442,11 @@
     }
     return new Surd([{ key: [], c, t: 1 }]);
   }
-  const FACTORIAL_HALF_ERROR = "階乗には0以上の整数か、1/2・3/2・−1/2 のような半整数を使ってください。";
+  const FACTORIAL_HALF_ERROR = "階乗には0以上の整数か、1/2・3/2・−1/2 のような半整数を使ってください";
   const MULTIFACTORIAL_HALF_ERROR = "!!などの多重階乗には0以上の整数を使ってください。";
-  const GAMMA_ERROR = "Γには、1以上の整数か、1/2・3/2・−1/2 のような半整数を使ってください。";
+  const GAMMA_ERROR = "Γには、1以上の整数か、1/2・3/2・−1/2 のような半整数を使ってください";
   const GAMMA_BIG_ERROR = "Γの値が大きすぎます。Γは101以下の数にしてください。";
-  const HALF_SMALL_ERROR = "半整数の階乗やΓには、−100以上の数を使ってください。";
+  const HALF_SMALL_ERROR = "半整数の階乗やΓには、−100以上の数を使ってください";
   const PI_VALUE = new Surd([{ key: [], c: new Fraction(1), t: 2 }]);
 
   // log with roots allowed: log(√2)_32 = 10. The answer itself is still rational (surd_log).
@@ -454,12 +454,12 @@
     if (base.isRational() && argument.isRational()) return Surd.of(exactLog(base.rational(), argument.rational()));
     const b = base.monomial(SURD_LOG_ERROR);
     const a = argument.monomial(SURD_LOG_ERROR);
-    if (b.c.cmp(0) <= 0 || base.equals(1)) throw new ExpressionError("logの底は0より大きく、1以外にしてください。");
-    if (a.c.cmp(0) <= 0) throw new ExpressionError("logの真数は0より大きくしてください。");
+    if (b.c.cmp(0) <= 0 || base.equals(1)) throw new ExpressionError("logの底は0より大きく、1以外にしてください");
+    if (a.c.cmp(0) <= 0) throw new ExpressionError("logの真数は0より大きくしてください");
     const ln = ({ key, c, t }) => key.reduce((sum, [p, e]) => sum + e.toNumber() * Math.log(Number(p)),
                                              Math.log(c.toNumber()) + t * Math.log(SQRT_PI));
     const approximation = ln(a) / ln(b);
-    if (!Number.isFinite(approximation)) throw new ExpressionError("logを計算できません。");
+    if (!Number.isFinite(approximation)) throw new ExpressionError("logを計算できません");
     for (let denominator = 1; denominator <= 12; denominator++) {
       const numerator = roundHalfEven(approximation * denominator);
       if (Math.abs(numerator) > 100) continue;
@@ -516,7 +516,7 @@
 
   // a × b or a ÷ b with something too big in it: times 0 is 0; the same thing divided by itself is 1.
   function productOf(operator, a, b) {
-    if (operator === "/" && b.isZero()) throw new ExpressionError("0で割ろうとしました。", "zero");
+    if (operator === "/" && b.isZero()) throw new ExpressionError("0で割ろうとしました", "zero");
     if (a.isZero() || (operator === "*" && b.isZero())) return Surd.of(0);
     if (operator === "/" && formOf(a) === formOf(b)) return Surd.of(1);
     if (!isUnevaluated(b) && b.equals(1)) return a;
@@ -532,7 +532,7 @@
   // log with something too big in it: only log of a power in its own base (log2_(2^1000) = 1000).
   function lazyLog(base, argument) {
     if (isUnevaluated(argument) && argument.power && !isUnevaluated(base)) {
-      if (signOf(base) <= 0 || base.equals(1)) throw new ExpressionError("logの底は0より大きく、1以外にしてください。");
+      if (signOf(base) <= 0 || base.equals(1)) throw new ExpressionError("logの底は0より大きく、1以外にしてください");
       if (formOf(argument.power.base) === formOf(base)) return argument.power.exponent;
     }
     (isUnevaluated(argument) ? argument : base).fail();
@@ -549,7 +549,7 @@
       return operator === "+" ? a.add(b) : a.sub(b);
     },
     multiply(operator, a, b) { // operator "*" or "/"
-      if (operator === "/" && b.isZero()) throw new ExpressionError("0で割ろうとしました。", "zero");
+      if (operator === "/" && b.isZero()) throw new ExpressionError("0で割ろうとしました", "zero");
       if (isUnevaluated(a) || isUnevaluated(b)) return productOf(operator, a, b);
       if (isRatio(a) || isRatio(b) || (operator === "/" && piSum(b))) return ratioOps.multiply(operator, a, b);
       return operator === "*" ? a.mul(b) : a.div(b);
@@ -557,13 +557,13 @@
     power(value, power, lazy) {
       if (lazy && (isUnevaluated(power) || isUnevaluated(value))) return lazyPower(value, power);
       const exponent = power.rational();
-      if (!power.isRational() || !exponent.isInteger()) throw new ExpressionError("累乗の指数は整数にしてください。");
+      if (!power.isRational() || !exponent.isInteger()) throw new ExpressionError("累乗の指数は整数にしてください");
       if ((exponent.n < 0n ? -exponent.n : exponent.n) > 100n) {
         if (lazy) return lazyPower(value, power);
         throw new ExpressionError(POWER_BIG_ERROR);
       }
       if (value.isZero() && exponent.n < 0n) {
-        throw new ExpressionError("0を負の数で累乗しようとしました。", "fatal");
+        throw new ExpressionError("0を負の数で累乗しようとしました", "fatal");
       }
       if (isRatio(value) || (exponent.n < 0n && piSum(value))) return ratioOps.power(value, exponent.n);
       return value.pow(exponent.n);
@@ -577,7 +577,7 @@
     },
     root(value) {
       if (isUnevaluated(value)) {
-        if (value.sign < 0) throw new ExpressionError("負の数の平方根は計算できません。");
+        if (value.sign < 0) throw new ExpressionError("負の数の平方根は計算できません");
         if (value.sign === 0) value.fail();
         return new Unevaluated(value.reason, { sign: 1, form: `r(${value.form})` });
       }
@@ -622,13 +622,13 @@
       }
       if (isUnevaluated(value)) {
         if (value.integer === null || value.sign === 0) value.fail();
-        if (!value.integer || value.sign < 0) throw new ExpressionError("階乗には0以上の整数を使ってください。");
+        if (!value.integer || value.sign < 0) throw new ExpressionError("階乗には0以上の整数を使ってください");
         return new Unevaluated(FACTORIAL_BIG_ERROR, { sign: 1, integer: true, even: order === 1n ? true : null,
                                                      form: `(${value.form})${"!".repeat(Number(order))}` });
       }
       const whole = value.rational();
       if (!value.isRational() || !whole.isInteger() || whole.n < 0n) {
-        throw new ExpressionError(lazy && order === 1n ? FACTORIAL_HALF_ERROR : "階乗には0以上の整数を使ってください。");
+        throw new ExpressionError(lazy && order === 1n ? FACTORIAL_HALF_ERROR : "階乗には0以上の整数を使ってください");
       }
       if (whole.cmp(100) > 0) {
         if (!lazy) throw new ExpressionError(FACTORIAL_BIG_ERROR);
@@ -646,13 +646,13 @@
   function lazyPower(value, power) {
     if (!integerOf(power)) {
       if (isUnevaluated(power) && power.integer === null) power.fail();
-      throw new ExpressionError("累乗の指数は整数にしてください。");
+      throw new ExpressionError("累乗の指数は整数にしてください");
     }
     const exponentSign = signOf(power);
     if (exponentSign === 0 && !isUnevaluated(power)) return Surd.of(1); // anything^0 is 1
     if (value.isZero()) {
       if (exponentSign > 0) return value;
-      if (exponentSign < 0) throw new ExpressionError("0を負の数で累乗しようとしました。", "fatal");
+      if (exponentSign < 0) throw new ExpressionError("0を負の数で累乗しようとしました", "fatal");
       power.fail();
     }
     if (!isUnevaluated(value) && value.equals(1)) return value;
@@ -700,7 +700,7 @@
         return value;
       } catch (error) {
         if (error instanceof ExpressionError) throw error;
-        if (error instanceof RangeError) throw new ExpressionError("計算できない式です。");
+        if (error instanceof RangeError) throw new ExpressionError("計算できない式です");
         throw error;
       }
     }
@@ -723,7 +723,7 @@
         if (operator === "/" && this.free && this.source.startsWith("rpi", this.pos)) this.freeRootPiAt = this.pos;
         const right = this.power();
         if (operator === "/" && right.isZero()) {
-          throw new ExpressionError("0で割ろうとしました。", "zero");
+          throw new ExpressionError("0で割ろうとしました", "zero");
         }
         const zeroOrOne = (x) => x.isZero() || x.equals(1);
         if ((operator === "*" && (zeroOrOne(value) || zeroOrOne(right))) || (operator === "/" && right.equals(1))) {
@@ -777,7 +777,7 @@
       if (this.source.startsWith("log", this.pos)) {
         this.pos += 3;
         const base = this.power();
-        if (this.take() !== "_") throw new ExpressionError("logは log底_真数 の形で入力してください。");
+        if (this.take() !== "_") throw new ExpressionError("logは log底_真数 の形で入力してください");
         const argument = this.prefix();
         return MathOps.log(base, argument);
       }
@@ -815,7 +815,7 @@
         const digits = this.source.slice(start, this.pos);
         if (!this.gammaDepth) this.bareNumber = true; // a number not inside any Γ (オイラーの申し子！ wants none)
         if (digits.length > 1 && digits.startsWith("0")) {
-          throw new ExpressionError("多桁の数の先頭を0にはできません。");
+          throw new ExpressionError("多桁の数の先頭を0にはできません");
         }
         // The page's decimals (半額シール's cards, 1.5): exact, as a fraction.
         if (this.lazy && this.peek() === "." && isDigit(this.source[this.pos + 1] || "")) {
@@ -991,7 +991,7 @@
 
   function findItems(stack, source, prefer = null) {
     const { used, missing } = matchCards(stack, source, prefer);
-    if (missing.length) throw new ExpressionError(`スタックに「${missing[0]}」が足りません。`);
+    if (missing.length) throw new ExpressionError(`スタックに「${missing[0]}」が足りません`);
     return used;
   }
 
@@ -1015,15 +1015,15 @@
   // weak spots found): any one of them will do, and the result says which.
   function checkFormula(stack, expression, { requireAll = false, prefer = null, target = 10 } = {}) {
     const source = closeParentheses(expression.split(" ").join(""));
-    if (!source) throw new ExpressionError("式を入力してください。");
+    if (!source) throw new ExpressionError("式を入力してください");
     if ((MATH.lazy ? /[^0-9+\-*/()^!r_log'pi.]/ : /[^0-9+\-*/()^!r_log']/).test(source)) { // the page: π, Γ (g), decimals
-      throw new ExpressionError("使用できない文字が含まれています。");
+      throw new ExpressionError("使用できない文字が含まれています");
     }
     rejectMinusRuns(source);
     const { used, missing, places } = matchCards(stack, source, prefer);
-    if (missing.length) throw new ExpressionError(`スタックに「${missing[0]}」が足りません。`);
+    if (missing.length) throw new ExpressionError(`スタックに「${missing[0]}」が足りません`);
     if (requireAll && used.length < stack.length) {
-      throw new ExpressionError(`すべてのカードを使ってください（あと${stack.length - used.length}枚）。`);
+      throw new ExpressionError(`すべてのカードを使ってください（あと${stack.length - used.length}枚）`);
     }
     const parser = new ExpressionParser(source);
     const value = parser.parse();

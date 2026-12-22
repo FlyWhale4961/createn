@@ -357,9 +357,9 @@ class Make10GameTests(unittest.TestCase):
             self.assertEqual(game.last_points_earned, 8 if index < 5 else 4)
 
     def test_empty_breaker_targets_play_error_and_preserve_item(self):
-        for key, symbols, message in [("breaker", "", "スタックが空です。"),
-                                      ("digit_breaker", "+", "消去対象の数字がありません。"),
-                                      ("operator_breaker", "1", "消去対象の演算子がありません。")]:
+        for key, symbols, message in [("breaker", "", "スタックが空です"),
+                                      ("digit_breaker", "+", "消去対象の数字がありません"),
+                                      ("operator_breaker", "1", "消去対象の演算子がありません")]:
             game = self.game_with(symbols)
             item = next(item for item in SHOP_CATALOG if item.key == key)
             game.inventory.append(item)
@@ -466,13 +466,13 @@ class Make10GameTests(unittest.TestCase):
         shelf = next(item for item in SHOP_CATALOG if item.key == "shelf")
         game.inventory.append(shelf)
         game.activate_item(1)
-        self.assertEqual(game.shop_slots, 5)
+        self.assertEqual(game.shop_slots, 6)  # +2 (陳列棚: +1 until 2026-12-22)
         for _ in range(49):
             game.draw()
-        self.assertEqual(game.shop_slots, 5)
-        game.draw()
         self.assertEqual(game.shop_slots, 6)
-        self.assertEqual(len(game.shop_offers()), 6)
+        game.draw()
+        self.assertEqual(game.shop_slots, 7)
+        self.assertEqual(len(game.shop_offers()), 7)
         game.shop_slots = 100
         self.assertEqual(len(game.shop_offers()), len(SHOP_CATALOG))
         self.assertEqual(Make10Game().shop_slots, 3)
@@ -1975,7 +1975,7 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual((plan.name, plan.price), ("定期購入プラン", 5))
         self.assertAlmostEqual(game.shop_chance, 0.05)
         game.inventory.append(plan)
-        self.assertIn("10%", game.activate_item(1))
+        self.assertIn("7.5%", game.activate_item(1))  # +2.5% each (5% until 2026-12-22)
         for _ in range(10):
             game.inventory.append(plan)
             game.activate_item(1)
@@ -3840,19 +3840,20 @@ class NewItemTests(unittest.TestCase):
         self.assertIsNone(seen[1])
         self.assertEqual(seen[2], 25 - 10 + 5)
 
-    def test_a_mallet_makes_an_item_every_ten_draws(self):
+    def test_a_mallet_makes_an_item_every_twenty_draws(self):
         game = self.wired()
         game.buy(catalog("magic_mallet"))
-        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/10）")
-        for _ in range(9):
+        self.assertEqual(createn.MALLET_DRAWS, 20)
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/20・あと10個）")
+        for _ in range(19):
             game.draw()
-        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（9/10）")
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（19/20・あと10個）")
         self.assertEqual(len(game.inventory), 1)
         with patch.object(game.rng, "randrange", return_value=500), \
              patch.object(game.rng, "choice", side_effect=lambda options: options[0] if isinstance(options[0], createn.ShopItem)
                           else random.Random(1).choice(options)):
             game.draw()
-        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/10）")
+        self.assertEqual(createn.item_label(game, 0), "打ち出の小槌（0/20・あと9個）")
         notices = game.take_notices()
         self.assertEqual(len(notices), 1)
         self.assertIn("打ち出の小槌から", notices[0])
@@ -3867,7 +3868,7 @@ class NewItemTests(unittest.TestCase):
         with patch.object(game.rng, "randrange", return_value=500), \
              patch.object(game.rng, "choice", side_effect=lambda options: offered.append(options) or options[-1]
                           if isinstance(options[0], createn.ShopItem) else options[0]):
-            for _ in range(10):
+            for _ in range(createn.MALLET_DRAWS):
                 game.draw()
         self.assertTrue(offered)
         self.assertNotIn("magic_mallet", [item.key for item in offered[0]])
@@ -3877,14 +3878,29 @@ class NewItemTests(unittest.TestCase):
         game = self.wired()
         game.inventory = [catalog("magic_mallet"), catalog("hourglass") if any(i.key == "hourglass" for i in SHOP_CATALOG)
                           else catalog("breaker"), catalog("breaker")]
-        for _ in range(10):
+        for _ in range(createn.MALLET_DRAWS):
             game.draw()
         self.assertEqual(len(game.inventory), 3)
         self.assertIn("満杯", game.take_notices()[0])
         self.assertEqual(game.take_notice_sounds(), [])  # nothing came: no sound
         self.assertEqual(game.mallet_counts_held(), [0])
+        self.assertEqual(game.mallet_made_held(), [0])  # nothing made: not counted towards its ten
         self.assertNotIn("use_magic_mallet", self.keys())
         self.assertIn("full_belly", self.keys())  # お腹いっぱい
+
+    def test_a_mallet_makes_ten_items_and_is_gone(self):
+        game = self.wired()
+        game.inventory = [catalog("breaker"), catalog("magic_mallet")]
+        game.inventory_limit = 20
+        game.mallet_made = [9]  # (synced: one mallet held)
+        game.mallet_counts = [createn.MALLET_DRAWS - 1]
+        with patch.object(game.rng, "randrange", return_value=500), \
+             patch.object(game.rng, "choice", side_effect=lambda options: catalog("scratch")
+                          if isinstance(options[0], createn.ShopItem) else options[0]):
+            game.draw()
+        self.assertEqual([item.key for item in game.inventory], ["breaker", "scratch"])  # its tenth, and it is gone
+        self.assertIn("消えました", game.take_notices()[-1])
+        self.assertEqual((game.mallet_counts_held(), game.mallet_made_held()), ([], []))
 
     def test_two_mallets_count_on_their_own(self):
         game = self.wired()
@@ -4087,7 +4103,7 @@ class HiddenCommandRewardTests(unittest.TestCase):
     def test_the_third_only_shows_its_own_command(self):
         for key in ("time_free", "speed_clear", "all_operators"):
             self.tracker.unlock(key)
-        self.assertEqual(self.unlocked[-1].reward, "裏コマンド「operator」が判明：メニューで入力すると、演算子がすべてワイルドになる。")
+        self.assertEqual(self.unlocked[-1].reward, "裏コマンド「operator」が判明：メニューで入力すると、演算子がすべてワイルドになる")
 
     def test_individual_rewards_survive_a_restart(self):
         self.tracker.unlock("all_operators")
@@ -4095,7 +4111,7 @@ class HiddenCommandRewardTests(unittest.TestCase):
         again = self.achievements.AchievementTracker(
             self.achievements.Profile.load(self.tracker.profile.path), SHOP_CATALOG, createn.DIFFICULTIES)
         rewards = {a.key: a.reward for a, _ in again.rows()}
-        self.assertEqual(rewards["time_free"], "裏コマンド「time」が判明：メニューで入力すると、制限時間がなくなる。")
+        self.assertEqual(rewards["time_free"], "裏コマンド「time」が判明：メニューで入力すると、制限時間がなくなる")
         self.assertNotIn("time", rewards["all_operators"])
 
     def test_the_time_achievement(self):
@@ -4252,12 +4268,12 @@ class ShopStatusTests(unittest.TestCase):
         cases = {
             "lucky_number": "数字のワイルド化率 25% → 30%",
             "lucky_operator": "演算子のワイルド化率 100% → 100%",
-            "subscription": "ショップ出現率 5% → 10%",
+            "subscription": "ショップ出現率 5% → 7.5%",
             "stack": "スタック上限 10 → 13",
             "small_stack": "スタック上限 10 → 11",
             "time": "時間の上限 60秒 → 90秒",
             "organizer": "所持品の上限 3 → 4",
-            "shelf": "陳列数 3 → 4",
+            "shelf": "陳列数 3 → 5",
         }
         for key, text in cases.items():
             self.assertEqual(game.item_status(catalog(key)), text, key)
@@ -4265,8 +4281,8 @@ class ShopStatusTests(unittest.TestCase):
 
     def test_subscription_stops_at_its_cap(self):
         game = Make10Game(difficulty=difficulty("easy"))  # 10% to start
-        game.vip_bonus = 15
-        self.assertEqual(game.item_status(catalog("subscription")), "ショップ出現率 25% → 30%")
+        game.vip_bonus = 17.5
+        self.assertEqual(game.item_status(catalog("subscription")), "ショップ出現率 27.5% → 30%")
 
     def test_the_terminal_shop_prints_the_status_line(self):
         game = Make10Game()

@@ -124,3 +124,19 @@ test("only digits: one number or nothing (プリミティブ！), answered at on
   assert.deepEqual(digitsOnlyAnswer(cards(["2", "0", "6", "2"]), 2026), { expression: "2026", proven: false });
   assert.equal(digitsOnlyAnswer(cards(["3", "+", "7"]), 10), null); // not only digits: search
 });
+
+test("digits and one + or * card: two numbers at most, answered at once", () => {
+  const { singleOperatorAnswer, deepSearchNow } = require("../js/solver.js");
+  const { WILD_NUMBER } = require("../js/expression.js");
+  assert.deepEqual(singleOperatorAnswer(cards(["3", "+", "7"]), 10), { expression: "3+7", proven: false });
+  assert.deepEqual(singleOperatorAnswer(cards(["1", "0", "+", "7"]), 10), { expression: "10", proven: false }); // fewest cards
+  assert.deepEqual(singleOperatorAnswer(cards(["0", "2", "*", "5"]), 10), { expression: "2*5", proven: false });
+  assert.deepEqual(singleOperatorAnswer(cards([WILD_NUMBER, "+", "6"]), 10), { expression: "4+6", proven: false });
+  assert.deepEqual(singleOperatorAnswer(cards(["1", "9", "+", "3", "7", "2", "4"]), 50), { expression: "1+49", proven: false });
+  const none = cards(["9", "9", "9", "+", "8", "8", "7", "7", "6", "6"]);
+  assert.deepEqual(singleOperatorAnswer(none, 10), { expression: null, proven: true });
+  assert.equal(deepSearchNow(none, { timeLimit: 20 }).proven, true); // the same as the search that goes through all
+  assert.equal(singleOperatorAnswer(cards(["3", "-", "7"]), 10), null); // − and ÷: searched
+  assert.equal(singleOperatorAnswer(cards(["3", "+", "+", "7"]), 10), null);
+  assert.equal(singleOperatorAnswer(cards(["3", "+", "!"]), 10), null);
+});

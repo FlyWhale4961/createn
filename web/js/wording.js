@@ -23,8 +23,8 @@
   });
   // The page's wording of a shared item's description (game.js SHOP_CATALOG, the same as createn.py's).
   const WEB_ITEM_TEXT = Object.freeze({
-    root_operator: "使用すると √ をスタックへ追加。式には √4（r4 でも可）と入力",
-    shelf: "アイテムのショップ陳列数を永続的に+1",
+    root_operator: "√ をスタックへ追加。式には √4（r4 でも可）と入力",
+    shelf: "アイテムのショップ陳列数を永続的に+2",
   });
 
   // The page's own items (game.js PAGE_ITEMS): their notes, after the shared ones of アイテム一覧.
@@ -66,7 +66,75 @@
       via: "keys",
       viaHint: "このステップでは、カードをクリックせずに、左下のキー（かキーボード）で式を入力してみましょう。",
     };
-    return [cards, keys, ...rest];
+    // The shop, tried out: a shop opens with the draw button (as it does now and then in a game), with points
+    // given for the step. shop: { points, offers (item keys) }. First an item that helps make the 10, then
+    // the clear itself (解き放たれた数字 and 演算子), the thing to aim at: shown as strongly as can be.
+    const shop = {
+      title: "ショップでアイテムを買う",
+      // Either item makes the 10 (4+6 with the wild digit, √4+8 with √); the third costs more than there is.
+      symbols: ["4", "+", "8"],
+      shop: { points: 3, offers: ["wild_number", "root_operator", "stack"], want: ["wild_number", "root_operator"] },
+      lines: [
+        "10を作るとポイントがもらえます。工夫した式ほど、たくさんもらえます。",
+        "ドローすると、ときどきショップが開きます。ポイントでアイテムを買って、ゲームを有利に進めましょう。",
+        "",
+        "今のスタックでは10を作れません。このステップでは特別に 3P を用意しました。",
+        "「次をドロー」を押してショップを開き、10を作れるようになりそうなアイテムを買ってみましょう。",
+      ],
+      // after leaving the shop: [bought what the step wants, left without it]; explain: only the one bought
+      // (the choice is the player's: no more told than that)
+      afterShop: [
+        ["買ったアイテムはアイテム欄に入ります。アイテム欄のアイテムを押して、スタックに加えましょう。"],
+        ["10を作れるアイテムを買わずに出ました。もう一度「次をドロー」を押すと、ショップが開きます。"],
+      ],
+      explain: {
+        wild_number: "ワイルド数字は 0〜9 のどれとしても使えます。スタックに加えたら、10を作ってみましょう。",
+        root_operator: "√ は平方根です（√4 は 2）。スタックに加えたら、10を作ってみましょう。",
+      },
+      after: [
+        "アイテムをうまく使うと、作れなかった10も作れるようになります。",
+        "ショップにいる間は時間が止まります。何も買わずに出ても構いません。",
+      ],
+    };
+    const clear = {
+      title: "クリアの条件",
+      symbols: ["3", "+", "3"], // no 10 until both are bought (then 1+9, with every card wild)
+      shop: { points: 200, offers: ["unleashed_number", "unleashed_operator"], clear: true },
+      lines: [
+        "Make10モードのクリア条件は、ショップで「解き放たれた数字」と「解き放たれた演算子」の2つを買うことです。",
+        "どちらも値段が高く、イージーで50P、ノーマルで75P、ハードとマスマティクスで100Pです。"
+          + "10を作ってポイントを貯めておき、ショップに並んだら買いましょう。",
+        "",
+        "このステップでは特別に 200P を用意しました。「次をドロー」を押してショップを開き、2つとも買ってみましょう。"
+          + "ショップで買えるのは1回に1つなので、2回開きます。",
+      ],
+      afterShop: [
+        ["あと1つです。もう一度「次をドロー」を押して、ショップを開きましょう。"],
+        ["2つとも買うとクリアです。もう一度「次をドロー」を押して、ショップを開きましょう。"],
+      ],
+      beforeClear: "まずはショップで2つとも買いましょう。「次をドロー」でショップが開きます。",
+      cleared: [
+        "本番なら、ここでクリアです！",
+        "すべての数字と演算子がワイルドになりました。好きな式で10を作ってみましょう。",
+      ],
+      after: [
+        "解き放たれた○○を2つそろえれば、どのカードも好きな数字・演算子として使えます。",
+        "クリアしたあとは、そのまま自由にプレイを続けることもできます。まずはこの2つを目指しましょう！",
+      ],
+    };
+    return [cards, keys, ...rest, ...[shop, clear].map((step) => ({ draw: null, missing: [], ...step }))];
+  }
+
+  // The tutorial's last page, with the clear first and loudest (the page's tutorial has the shop steps).
+  function webTutorialSummary(summary) {
+    const clear = [
+      "【クリアの条件】",
+      "・ショップで「解き放たれた数字」と「解き放たれた演算子」の2つを買うとクリアです。",
+      "・10を作ってポイントを貯め、ショップに並んだら逃さず買いましょう。",
+      "",
+    ];
+    const at = summary.indexOf("【ゲームオーバーになるとき】");
+    return at < 0 ? [...summary, "", ...clear] : [...summary.slice(0, at), ...clear, ...summary.slice(at)];
   }
 
   // Γ's fight's guide (三の神殿, played like the tutorial: its music is 一問一答's). Numbers to make are 30.
@@ -127,7 +195,7 @@
   });
 
   const worded = (line) => (Object.prototype.hasOwnProperty.call(WEB_WORDING, line) ? WEB_WORDING[line] : line);
-  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, GAMMA_GUIDE, worded };
+  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, webTutorialSummary, GAMMA_GUIDE, worded };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this);

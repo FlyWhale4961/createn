@@ -17,9 +17,13 @@
   const MAKE_TIME_BONUS = 5; // seconds added for every 10, on every difficulty
   const ALL_CLEAR = "All Clear！";
   const LUCKY_STEP = 5; // % added to a wild chance by each 幸運の数字 / 幸運の演算子
-  const VIP_STEP = 5; // % added to the shop chance by each 定期購入プラン
+  const VIP_STEP = 2.5; // % added to the shop chance by each 定期購入プラン (5 until 2026-12-22: a hard game's shops doubled at once)
+  // A percentage as the shop says it: 7.5 or 10.
+  const percent = (value) => String(Number(value.toFixed(1)));
   const VIP_USES = 5; // purchases one VIP会員証 halves before it is used up
-  const MALLET_DRAWS = 10; // draws between two items from one 打ち出の小槌
+  const MALLET_DRAWS = 20; // draws between two items from one 打ち出の小槌 (10 until 2026-12-22)
+  const MALLET_MAX = 10; // items one 打ち出の小槌 makes at the most: it is gone with the last
+  const SHELF_STEP = 2; // shop slots added by each 陳列棚 (1 until 2026-12-22: the slots grow by themselves anyway)
   const VIP_MAX_CHANCE = 30; // the shop chance never goes above this % through 定期購入プラン
   const SHOP_TIME_LIMIT = 20;
   const PURCHASE_MESSAGE_SECONDS = 5;
@@ -50,20 +54,20 @@
     item("stack", "大型バッグ", 6, "購入時にスタック上限を永続的に+3"),
     item("wild_number", WILD_NUMBER, 3, "任意の0〜9として使えるスタックを1個追加"),
     item("wild_operator", WILD_OPERATOR, 3, "任意の演算子として使えるスタックを1個追加"),
-    item("power_operator", "累乗演算子 ^", 0, "使用すると ^ をスタックへ追加。例: 2^3"),
-    item("factorial_operator", "階乗演算子 !", 0, "使用すると ! をスタックへ追加。例: 3!"),
-    item("root_operator", "平方根演算子 √", 0, "使用すると √ をスタックへ追加。式では √4 ではなく r4 と入力"),
-    item("log_operator", "対数演算子 log", 0, "使用すると log をスタックへ追加。入力例: log3_9、log5_(5^7)"),
+    item("power_operator", "累乗演算子 ^", 0, "^ をスタックへ追加。例: 2^3"),
+    item("factorial_operator", "階乗演算子 !", 0, "! をスタックへ追加。例: 3!"),
+    item("root_operator", "平方根演算子 √", 0, "√ をスタックへ追加。式では √4 ではなく r4 と入力"),
+    item("log_operator", "対数演算子 log", 0, "log をスタックへ追加。入力例: log3_9、log5_(5^7)"),
     item("digit_draw", "数字ドローボタン", 1, "アイテム使用時に数字を1個確定ドロー"),
     item("operator_draw", "演算子ドローボタン", 1, "アイテム使用時に演算子を1個確定ドロー"),
     item("breaker", "ランダムブレイカー", 4, "アイテム使用時にスタックを6〜8個ランダムに消去"),
-    item("shelf", "陳列棚", 5, "購入時に今後のショップ陳列数を永続的に+1"),
-    item("surprise", "ビックリ箱", 2, "使用するとランダムなアイテムを1個入手"),
+    item("shelf", "陳列棚", 5, `購入時に今後のショップ陳列数を永続的に+${SHELF_STEP}`),
+    item("surprise", "ビックリ箱", 2, "ランダムなアイテムを1個入手"),
     item("hacking", "ハッキングプロトコル", 3, "特殊演算子を含む候補で全スタックを一新"),
     item("organizer", "整頓のすゝめ", 4, "購入時に所持できるアイテムの上限を永続的に+1"),
-    item("prime_operator", "プライム演算子 '（微分）", 0, "使用すると ' をスタックへ追加。数字の後につけると0。例: 14'、7'"),
+    item("prime_operator", "プライム演算子 '（微分）", 0, "' をスタックへ追加。数字の後につけると0。例: 14'、7'"),
     item("cheat_sheet", "カンニングペーパー", 1, "1回だけ、10を作るために使えるスタックを表示。見つからなければ消費しない"),
-    item("shop_bell", "呼び鈴", 2, "使用するとその場でショップを開く"),
+    item("shop_bell", "呼び鈴", 2, "その場でショップを開く"),
     item("unleashed_operator", "解き放たれた演算子", 100, "購入時、このプレイ中の現在と今後のすべての演算子をワイルド演算子に変える"),
     item("unleashed_number", "解き放たれた数字", 100, "購入時、このプレイ中の現在と今後のすべての数字をワイルド数字に変える"),
     item("digit_breaker", "数字ブレイカー", 3, "アイテム使用時に数字を4〜6個ランダムに消去"),
@@ -78,9 +82,9 @@
     // The Python version adds how to name the cards in the terminal; the page has no terminal.
     item("scratch", "スクラッチ", 2, "使用時に選んだカードを1〜3枚消去"),
     item("combo_charm", "コンボのお守り", 3, "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
-    item("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
+    item("pocket_watch", "近未来の懐中時計", 4, "次にドローをするまで時間が減らなくなる"),
     item("magic_mallet", "打ち出の小槌", 15,
-      `パッシブ：持っていると${MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない`),
+      `パッシブ：持っていると${MALLET_DRAWS}ドローに1回アイテムを1個生成する（${MALLET_MAX}個まで）。アイテム欄が満杯の時は生成されない`),
   ]);
   // This version's own items (not in the Python version): sold only by a Game made with { pageItems: true }
   // (the page's), so a plain Game is still the Python version's. Added after the shared ones.
@@ -132,7 +136,7 @@
 
   // Not enough room for a bought item: the player picks one to give up (InventoryFullError).
   class InventoryFullError extends Error {
-    constructor(message = "インベントリが満杯です。") {
+    constructor(message = "インベントリが満杯です") {
       super(message);
       this.name = "InventoryFullError";
     }
@@ -245,6 +249,7 @@
       this.listener = null; // listener(event, data): item use, purchases... (achievements)
       this.vipCharges = []; // uses left on each VIP会員証 held, oldest first
       this.malletCounts = []; // draws so far towards the next item, per 打ち出の小槌 held
+      this.malletMade = []; // items made so far, per 打ち出の小槌 held (MALLET_MAX at the most)
       this.timeFrozen = false; // 近未来の懐中時計: the main time stands still until the next draw
       this.notices = []; // messages from passive effects (打ち出の小槌), for the page to show
       this.noticeSounds = []; // and their sounds: shop_buy for an item got, item for one set off at once
@@ -279,7 +284,7 @@
 
     // ---------- drawing ----------
     draw(kind = null) {
-      if (this.gameOver) throw new Error("ゲームはすでに終了しています。");
+      if (this.gameOver) throw new Error("ゲームはすでに終了しています");
       let pool;
       if (kind === "digit") pool = [..."0123456789"];
       else if (kind === "operator") pool = this.difficulty.pool.filter((symbol) => !isDigit(symbol));
@@ -320,6 +325,8 @@
       const held = this.inventory.filter((entry) => entry.key === "magic_mallet").length;
       while (this.malletCounts.length < held) this.malletCounts.push(0);
       this.malletCounts.length = held;
+      while (this.malletMade.length < held) this.malletMade.push(0);
+      this.malletMade.length = held;
     }
 
     malletCountsHeld() {
@@ -327,15 +334,30 @@
       return [...this.malletCounts];
     }
 
-    // Each 打ち出の小槌 counts the draws since it came; at the tenth it makes an item (if there is room).
+    malletMadeHeld() {
+      this.syncMallets();
+      return [...this.malletMade];
+    }
+
+    // The nth 打ち出の小槌 held leaves the items (with its counts).
+    dropMallet(nth) {
+      const positions = this.inventory.flatMap((entry, index) => (entry.key === "magic_mallet" ? [index] : []));
+      this.inventory.splice(positions[nth], 1);
+      this.malletCounts.splice(nth, 1);
+      this.malletMade.splice(nth, 1);
+    }
+
+    // Each 打ち出の小槌 counts the draws since it came; every MALLET_DRAWS it makes an item (if there is
+    // room), and with its MALLET_MAX-th it is gone.
     malletTick() {
       this.syncMallets();
+      const spent = [];
       for (let index = 0; index < this.malletCounts.length; index++) {
         this.malletCounts[index] += 1;
         if (this.malletCounts[index] < MALLET_DRAWS) continue;
         this.malletCounts[index] = 0;
         if (this.inventory.length >= this.inventoryLimit) {
-          this.notices.push("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした。");
+          this.notices.push("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした");
           this.notify("mallet_full", null);
           continue;
         }
@@ -343,7 +365,13 @@
         // Got (shop_buy) or set off at once (item: only that one, not both one after the other).
         this.noticeSounds.push(this.lastRewardImmediate ? "item.mp3" : "shop_buy.mp3");
         this.notify("item_used", "magic_mallet");
+        this.malletMade[index] += 1;
+        if (this.malletMade[index] >= MALLET_MAX) spent.push(index);
         this.checkClear();
+      }
+      for (const nth of spent.reverse()) {
+        this.dropMallet(nth);
+        this.notices.push(`打ち出の小槌は${MALLET_MAX}個のアイテムを出し終えて、消えました`);
       }
       this.syncMallets();
     }
@@ -439,7 +467,8 @@
       const candidate = { expression: checked.source, awards: highlightAwards, consumed: checked.used.length,
                           afterClear: this.clearResult !== null };
       if (!this.highlight || rank(candidate) > rank(this.highlight)) this.highlight = candidate;
-      return { used: checked.used, places: checked.places, source: checked.source, earned, multiplier: earned / base,
+      // base: the points before ポイント増幅器 doubles them (a boss's damage goes by these: 力の札 doubles that)
+      return { used: checked.used, places: checked.places, source: checked.source, earned, base, multiplier: earned / base,
                target: checked.target, zeroPowerZero: checked.zeroPowerZero, halfFactorial: checked.halfFactorial };
     }
 
@@ -527,14 +556,14 @@
       if (key === "subscription") {
         const base = Math.round(this.baseShopChance() * 100);
         const after = base + Math.min(Math.max(0, VIP_MAX_CHANCE - base), this.vipBonus + VIP_STEP);
-        return `ショップ出現率 ${Math.round(this.shopChance * 100)}% → ${after}%`;
+        return `ショップ出現率 ${percent(this.shopChance * 100)}% → ${percent(after)}%`;
       }
       if (key === "stack" || key === "small_stack") {
         return `${this.stackName}スタック上限 ${this.limit} → ${this.limit + (key === "stack" ? 3 : 1)}`;
       }
       if (key === "time") return `時間の上限 ${this.mainTimeCap}秒 → ${this.mainTimeCap + 30}秒`;
       if (key === "organizer") return `所持品の上限 ${this.inventoryLimit} → ${this.inventoryLimit + 1}`;
-      if (key === "shelf") return `陳列数 ${this.shopSlots} → ${this.shopSlots + 1}`;
+      if (key === "shelf") return `陳列数 ${this.shopSlots} → ${this.shopSlots + SHELF_STEP}`;
       return "";
     }
 
@@ -548,7 +577,7 @@
     // Returns the message of an item that works at once, or null. Throws ItemError / InventoryFullError.
     buy(entry, replacePosition = null) {
       const price = this.priceOf(entry);
-      if (this.points < price) throw new ItemError("ポイントが足りません。");
+      if (this.points < price) throw new ItemError("ポイントが足りません");
       this.lastDiscount = null;
       const discount = this.discountApplies(entry);
       this.syncVip();
@@ -577,7 +606,7 @@
       if (this.inventory.length >= this.inventoryLimit) {
         if (replacePosition === null) throw new InventoryFullError();
         if (!(replacePosition >= 1 && replacePosition <= this.inventory.length)) {
-          throw new ItemError("交換するアイテム番号が正しくありません。");
+          throw new ItemError("交換するアイテム番号が正しくありません");
         }
         this.points -= price;
         const index = replacePosition - 1;
@@ -588,7 +617,9 @@
         }
         if (discarded.key === "magic_mallet") {
           this.syncMallets();
-          this.malletCounts.splice(this.inventory.slice(0, index).filter((held) => held.key === "magic_mallet").length, 1);
+          const nth = this.inventory.slice(0, index).filter((held) => held.key === "magic_mallet").length;
+          this.malletCounts.splice(nth, 1);
+          this.malletMade.splice(nth, 1);
         }
         this.inventory[index] = entry.boss ? { ...entry } : entry;
         this.notify("discarded_for_purchase", discarded.key);
@@ -607,13 +638,13 @@
         case "time":
           this.mainTimeCap += 30;
           this.notify("hourglass_obtained", null);
-          return `メインタイマーの上限が${this.mainTimeCap}秒になりました。`;
+          return `メインタイマーの上限が${this.mainTimeCap}秒になりました`;
         case "stack":
           this.limit += 3;
-          return `${this.stackName}スタック上限が${this.limit}個になりました。`;
+          return `${this.stackName}スタック上限が${this.limit}個になりました`;
         case "small_stack":
           this.limit += 1;
-          return `${this.stackName}スタック上限が${this.limit}個になりました。`;
+          return `${this.stackName}スタック上限が${this.limit}個になりました`;
         case "lucky_number":
         case "lucky_operator": {
           const numberMode = entry.key === "lucky_number";
@@ -631,15 +662,15 @@
         case "subscription":
           this.vipBonus = Math.min(Math.max(0, VIP_MAX_CHANCE - Math.round(this.baseShopChance() * 100)),
                                    this.vipBonus + VIP_STEP);
-          return `ショップの出現確率が${Math.round(this.shopChance * 100)}%になりました。`;
+          return `ショップの出現確率が${percent(this.shopChance * 100)}%になりました`;
         case "shelf":
-          this.shopSlots += 1;
-          return `今後のショップ陳列数が${this.shopSlots}個になりました。`;
+          this.shopSlots += SHELF_STEP;
+          return `今後のショップ陳列数が${this.shopSlots}個になりました`;
         case "organizer":
           this.inventoryLimit += 1;
-          return `アイテム所持上限が${this.inventoryLimit}個になりました。`;
+          return `アイテム所持上限が${this.inventoryLimit}個になりました`;
         default:
-          throw new ItemError("即時発動できないアイテムです。");
+          throw new ItemError("即時発動できないアイテムです");
       }
     }
 
@@ -711,14 +742,14 @@
     // cheatExpression: for カンニングペーパー, the formula the page already searched for
     // (undefined: search here, at once). Returns the message to show; throws ItemError.
     activateItem(position, targets = [], { cheatExpression } = {}) {
-      if (!(position >= 1 && position <= this.inventory.length)) throw new ItemError("その番号のアイテムはありません。");
+      if (!(position >= 1 && position <= this.inventory.length)) throw new ItemError("その番号のアイテムはありません");
       const wasOver = this.stackOver;
       const inventoryBefore = [...this.inventory];
       const entry = this.inventory[position - 1];
       if (PASSIVE_ITEM_KEYS.has(entry.key)) {
         throw new ItemError(`${entry.name}は持っているだけで効果を発揮します。使用はできません。`);
       }
-      if (targets.length && entry.key !== "scratch") throw new ItemError("番号を付けて使えるのはスクラッチだけです。");
+      if (targets.length && entry.key !== "scratch") throw new ItemError("番号を付けて使えるのはスクラッチだけです");
       let result;
       const operatorCards = { power_operator: ["^", "累乗演算子 ^"], factorial_operator: ["!", "階乗演算子 !"],
         root_operator: ["√", "平方根演算子 √"], log_operator: ["log", "対数演算子 log"],
@@ -730,17 +761,17 @@
       } else if (entry.key === "double") {
         if (this.doubleMakesRemaining > 0) this.notify("amplifier_overdose", entry.key);
         this.doubleMakesRemaining += 5;
-        result = "次に5回10を作るまで、すべての獲得ポイントが2倍になります。";
+        result = "次に5回10を作るまで、すべての獲得ポイントが2倍になります";
       } else if (entry.key === "wild_number") {
         this.addStackItem(WILD_NUMBER);
-        result = "ワイルド数字をスタックへ追加しました。";
+        result = "ワイルド数字をスタックへ追加しました";
       } else if (entry.key === "wild_operator") {
         this.addStackItem(WILD_OPERATOR);
-        result = "ワイルド演算子をスタックへ追加しました。";
+        result = "ワイルド演算子をスタックへ追加しました";
       } else if (operatorCards[entry.key]) {
         const [symbol, name] = operatorCards[entry.key];
         this.addStackItem(symbol);
-        result = `${name} をスタックへ追加しました。`;
+        result = `${name} をスタックへ追加しました`;
       } else if (entry.key === "cheat_sheet") {
         const expression = cheatExpression === undefined
           ? deps.findTenExpression(this.usableStack(), { timeLimit: this.searchSeconds, target: this.target }) : cheatExpression;
@@ -767,12 +798,12 @@
           result += `\nAll Clear！+${earned}P  ポイント: ${this.points}P`;
         }
       } else if (entry.key === "shop_bell") {
-        if (this.shopLocked) throw new ItemError("ショップ縛り中は呼び鈴を使えません。");
+        if (this.shopLocked) throw new ItemError("ショップ縛り中は呼び鈴を使えません");
         this.shopRequested = true;
-        result = "呼び鈴でショップを呼び出しました。";
+        result = "呼び鈴でショップを呼び出しました";
       } else if (entry.key === "pocket_watch") {
         this.timeFrozen = true;
-        result = "次にドローをするまで、残り時間が減らなくなりました。";
+        result = "次にドローをするまで、残り時間が減らなくなりました";
       } else if (entry.key === "surprise") {
         result = this.grantRandomItem();
         if (this.lastRewardKey === "surprise") {
@@ -781,7 +812,7 @@
           result += `\nなんという偶然！ +${earned}P  ポイント: ${this.points}P`;
         }
       } else if (entry.key === "hacking") {
-        if (!this.stack.length) throw new ItemError("スタックが空です。"); // like the breakers: nothing to rewrite
+        if (!this.stack.length) throw new ItemError("スタックが空です"); // like the breakers: nothing to rewrite
         // A boss that limits the draw limits this too (Β: only the present mode's digits).
         // (A boss may add its own: Γ's fight, Γ.)
         const every = this.hackingExtra && this.hackingExtra.length ? [...HACKING_DRAW_POOL, ...this.hackingExtra] : HACKING_DRAW_POOL;
@@ -789,7 +820,7 @@
         this.stack = this.stack.map((card) => ({ id: card.id, symbol: this.unleashedSymbol(this.rng.choice(pool)) }));
         result = "スタックを一新しました: " + formatStack(this.stack);
       } else {
-        throw new ItemError("使用できないアイテムです。");
+        throw new ItemError("使用できないアイテムです");
       }
       if (this.inventory.length < inventoryBefore.length) {
         // A card added by the item can use up a safety net before the item is removed.
@@ -834,8 +865,8 @@
     // 半額シール on the card chosen: { before, after } (3 → 1.5, 6 → 3, 1.5 → 0.75). Throws ExpressionError.
     halveCard(card) {
       if (!this.halvable(card)) {
-        throw new ExpressionError(DECIMAL_CARD.test(card.symbol) ? "これ以上は半分にできません。"
-          : "半額シールは、1〜9の数字のカードか、半分にした数のカードに使ってください。");
+        throw new ExpressionError(DECIMAL_CARD.test(card.symbol) ? "これ以上は半分にできません"
+          : "半額シールは、1〜9の数字のカードか、半分にした数のカードに使ってください");
       }
       const before = card.symbol;
       card.symbol = this.halvedSymbol(before);
@@ -859,8 +890,8 @@
         [minimum, maximum] = [6, 8];
       }
       if (!candidates.length) {
-        throw new ItemError(kind === "breaker" ? "スタックが空です。"
-          : kind === "digit_breaker" ? "消去対象の数字がありません。" : "消去対象の演算子がありません。");
+        throw new ItemError(kind === "breaker" ? "スタックが空です"
+          : kind === "digit_breaker" ? "消去対象の数字がありません" : "消去対象の演算子がありません");
       }
       const count = Math.min(candidates.length, this.rng.randint(minimum, maximum));
       const removed = this.rng.sample(candidates, count);
@@ -908,7 +939,7 @@
       const held = this.inventory[index];
       if (held.key === "magic_mallet") { // 打ち出の小槌 shows its draws towards the next item
         const nth = this.inventory.slice(0, index).filter((entry) => entry.key === "magic_mallet").length;
-        return `${held.name}（${this.malletCountsHeld()[nth]}/${MALLET_DRAWS}）`;
+        return `${held.name}（${this.malletCountsHeld()[nth]}/${MALLET_DRAWS}・あと${MALLET_MAX - this.malletMadeHeld()[nth]}個）`;
       }
       if (held.uses !== undefined) return `${held.name}（残り${held.uses}回）`; // a boss item used a few times (解毒薬)
       if (held.key !== "vip_card") return held.name;
@@ -935,6 +966,6 @@
     MODE_COMMANDS, modeCommands,
     Game, Clock, DIFFICULTIES, DIFFICULTY_BY_KEY, MAKE_TIME_BONUS, BASE_DRAW_POOL, HACKING_DRAW_POOL,
     WILD_NUMBER, WILD_OPERATOR, SHOP_CATALOG, PAGE_ITEMS, PAGE_CATALOG, ITEM_BY_KEY, PASSIVE_ITEM_KEYS, IMMEDIATE_ITEM_KEYS,
-    SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack, MALLET_DRAWS,
+    SHOP_TIME_LIMIT, PURCHASE_MESSAGE_SECONDS, ALL_CLEAR, InventoryFullError, ItemError, makeRng, formatStack, MALLET_DRAWS, MALLET_MAX,
   };
 });

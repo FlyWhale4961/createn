@@ -371,10 +371,18 @@ THINKING_TIME = 20
 DRAW_TIME_BONUS = 5
 SHOP_CHANCE = 0.05
 LUCKY_STEP = 5         # % added to a wild chance by each 幸運の数字 / 幸運の演算子
-VIP_STEP = 5           # % added to the shop chance by each 定期購入プラン
+VIP_STEP = 2.5         # % added to the shop chance by each 定期購入プラン (5 until 2026-12-22: a hard game's shops doubled at once)
 VIP_USES = 5           # purchases one VIP会員証 halves before it is used up
-MALLET_DRAWS = 10      # draws between two items from one 打ち出の小槌
+MALLET_DRAWS = 20      # draws between two items from one 打ち出の小槌 (10 until 2026-12-22)
+MALLET_MAX = 10        # items one 打ち出の小槌 makes at the most: it is gone with the last
+SHELF_STEP = 2         # shop slots added by each 陳列棚 (1 until 2026-12-22: the slots grow by themselves anyway)
 VIP_MAX_CHANCE = 30    # the shop chance never goes above this % through VIP会員証
+
+
+def percent(value: float) -> str:
+    """A percentage as the shop says it: 7.5 or 10 (定期購入プラン goes by 2.5)."""
+    return f"{round(value, 1):g}"
+
 SHOP_TIME_LIMIT = 20
 PURCHASE_MESSAGE_SECONDS = 5
 NORMAL_EXIT_DELAY = 3
@@ -445,32 +453,32 @@ SHOP_CATALOG = (
     ShopItem("stack", "大型バッグ", 6, "購入時にスタック上限を永続的に+3"),
     ShopItem("wild_number", WILD_NUMBER, 3, "任意の0〜9として使えるスタックを1個追加"),
     ShopItem("wild_operator", WILD_OPERATOR, 3, "任意の演算子として使えるスタックを1個追加"),
-    ShopItem("power_operator", "累乗演算子 ^", 0, "使用すると ^ をスタックへ追加。例: 2^3"),
-    ShopItem("factorial_operator", "階乗演算子 !", 0, "使用すると ! をスタックへ追加。例: 3!"),
+    ShopItem("power_operator", "累乗演算子 ^", 0, "^ をスタックへ追加。例: 2^3"),
+    ShopItem("factorial_operator", "階乗演算子 !", 0, "! をスタックへ追加。例: 3!"),
     ShopItem(
         "root_operator",
         "平方根演算子 √",
         0,
-        "使用すると √ をスタックへ追加。式では √4 ではなく r4 と入力",
+        "√ をスタックへ追加。式では √4 ではなく r4 と入力",
     ),
     ShopItem(
         "log_operator",
         "対数演算子 log",
         0,
-        "使用すると log をスタックへ追加。入力例: log3_9、log5_(5^7)",
+        "log をスタックへ追加。入力例: log3_9、log5_(5^7)",
     ),
     ShopItem("digit_draw", "数字ドローボタン", 1, "アイテム使用時に数字を1個確定ドロー"),
     ShopItem("operator_draw", "演算子ドローボタン", 1, "アイテム使用時に演算子を1個確定ドロー"),
     ShopItem("breaker", "ランダムブレイカー", 4, "アイテム使用時にスタックを6〜8個ランダムに消去"),
-    ShopItem("shelf", "陳列棚", 5, "購入時に今後のショップ陳列数を永続的に+1"),
-    ShopItem("surprise", "ビックリ箱", 2, "使用するとランダムなアイテムを1個入手"),
+    ShopItem("shelf", "陳列棚", 5, f"購入時に今後のショップ陳列数を永続的に+{SHELF_STEP}"),
+    ShopItem("surprise", "ビックリ箱", 2, "ランダムなアイテムを1個入手"),
     ShopItem("hacking", "ハッキングプロトコル", 3, "特殊演算子を含む候補で全スタックを一新"),
     ShopItem("organizer", "整頓のすゝめ", 4, "購入時に所持できるアイテムの上限を永続的に+1"),
     ShopItem("prime_operator", "プライム演算子 '（微分）", 0,
-             "使用すると ' をスタックへ追加。数字の後につけると0。例: 14'、7'"),
+             "' をスタックへ追加。数字の後につけると0。例: 14'、7'"),
     ShopItem("cheat_sheet", "カンニングペーパー", 1,
              "1回だけ、10を作るために使えるスタックを表示。見つからなければ消費しない"),
-    ShopItem("shop_bell", "呼び鈴", 2, "使用するとその場でショップを開く"),
+    ShopItem("shop_bell", "呼び鈴", 2, "その場でショップを開く"),
     ShopItem("unleashed_operator", "解き放たれた演算子", 100,
              "購入時、このプレイ中の現在と今後のすべての演算子をワイルド演算子に変える"),
     ShopItem("unleashed_number", "解き放たれた数字", 100,
@@ -493,9 +501,9 @@ SHOP_CATALOG = (
              "使用時に選んだカードを1〜3枚消去。ターミナルでは a1 3 5 のようにスタックの番号を付ける"),
     ShopItem("combo_charm", "コンボのお守り", 3,
              "パッシブ：持っている間、コンボが途切れるまでのドロー回数+1（複数持つと重なる）"),
-    ShopItem("pocket_watch", "近未来の懐中時計", 4, "使用すると、次にドローをするまで時間が減らなくなる"),
+    ShopItem("pocket_watch", "近未来の懐中時計", 4, "次にドローをするまで時間が減らなくなる"),
     ShopItem("magic_mallet", "打ち出の小槌", 15,
-             f"パッシブ：持っていると{MALLET_DRAWS}ドローに1回アイテムを1個生成する。アイテム欄が満杯の時は生成されない"),
+             f"パッシブ：持っていると{MALLET_DRAWS}ドローに1回アイテムを1個生成する（{MALLET_MAX}個まで）。アイテム欄が満杯の時は生成されない"),
 )
 
 # Passive items work just by being owned; they cannot be activated.
@@ -586,6 +594,7 @@ class Make10Game:
         self.listener = None  # listener(event, data): reports item use, purchases... (achievements)
         self.vip_charges: list[int] = []  # uses left on each VIP会員証 held, oldest first
         self.mallet_counts: list[int] = []  # draws so far towards the next item, per 打ち出の小槌 held
+        self.mallet_made: list[int] = []  # items made so far, per 打ち出の小槌 held (MALLET_MAX at the most)
         self.time_frozen = False  # 近未来の懐中時計: the main time stands still until the next draw
         self.notices: list[str] = []  # messages from passive effects (打ち出の小槌), for the loop to show
         self.notice_sounds: list[str] = []  # and their sounds: shop_buy for an item got, item for one set off at once
@@ -605,7 +614,7 @@ class Make10Game:
 
     def draw(self, kind: str | None = None) -> Item:
         if self.game_over:
-            raise RuntimeError("ゲームはすでに終了しています。")
+            raise RuntimeError("ゲームはすでに終了しています")
         if kind == "digit":
             pool = tuple("0123456789")
         elif kind == "operator":
@@ -652,28 +661,50 @@ class Make10Game:
         while len(self.mallet_counts) < held:
             self.mallet_counts.append(0)
         del self.mallet_counts[held:]
+        while len(self.mallet_made) < held:
+            self.mallet_made.append(0)
+        del self.mallet_made[held:]
 
     def mallet_counts_held(self) -> list[int]:
         self._sync_mallets()
         return list(self.mallet_counts)
 
-    def _mallet_tick(self) -> None:
-        """Each 打ち出の小槌 counts the draws since it came; at the tenth it makes an item (if there is room)."""
+    def mallet_made_held(self) -> list[int]:
         self._sync_mallets()
+        return list(self.mallet_made)
+
+    def _drop_mallet(self, nth: int) -> None:
+        """The nth 打ち出の小槌 held leaves the items (with its counts)."""
+        positions = [index for index, entry in enumerate(self.inventory) if entry.key == "magic_mallet"]
+        del self.inventory[positions[nth]]
+        del self.mallet_counts[nth]
+        del self.mallet_made[nth]
+
+    def _mallet_tick(self) -> None:
+        """Each 打ち出の小槌 counts the draws since it came; every MALLET_DRAWS it makes an item (if there is
+        room), and with its MALLET_MAX-th it is gone."""
+        self._sync_mallets()
+        spent = []
         for index in range(len(self.mallet_counts)):
             self.mallet_counts[index] += 1
             if self.mallet_counts[index] < MALLET_DRAWS:
                 continue
             self.mallet_counts[index] = 0
             if len(self.inventory) >= self.inventory_limit:
-                self.notices.append("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした。")
+                self.notices.append("打ち出の小槌：アイテム欄が満杯のため、アイテムは出ませんでした")
                 self._notify("mallet_full", None)
                 continue
             self.notices.append(self._grant_random_item(exclude="magic_mallet", source="打ち出の小槌"))
             # Got (shop_buy) or set off at once (item: only that one, not both one after the other).
             self.notice_sounds.append("item.mp3" if self.last_reward_key in IMMEDIATE_ITEM_KEYS else "shop_buy.mp3")
             self._notify("item_used", "magic_mallet")
+            self.mallet_made[index] += 1
+            if self.mallet_made[index] >= MALLET_MAX:
+                spent.append(index)
             self.check_clear()
+        for nth in reversed(spent):
+            self._drop_mallet(nth)
+            self.notices.append(f"打ち出の小槌は{MALLET_MAX}個のアイテムを出し終えて、消えました")
         self._sync_mallets()
 
     def _grant_random_item(self, exclude: str | None = None, source: str = "ビックリ箱") -> str:
@@ -739,16 +770,16 @@ class Make10Game:
         self.last_art_awards = []
         source = close_parentheses(expression.replace(" ", ""))  # a ( left open is closed at the end
         if not source:
-            raise ExpressionError("式を入力してください。")
+            raise ExpressionError("式を入力してください")
         if re.search(r"[^0-9+\-*/()^!r_log']", source):
-            raise ExpressionError("使用できない文字が含まれています。")
+            raise ExpressionError("使用できない文字が含まれています")
         reject_minus_runs(source)  # before matching, so the reason is the formula, not a missing "-"
 
         # Match the stack first: an expression the stack cannot build is only an
         # input error, even if it would divide by zero.
         used = self._find_items(source)
         if require_all and len(used) < len(self.stack):
-            raise ExpressionError(f"すべてのカードを使ってください（あと{len(self.stack) - len(used)}枚）。")
+            raise ExpressionError(f"すべてのカードを使ってください（あと{len(self.stack) - len(used)}枚）")
         parser = ExpressionParser(source)
         try:
             value = parser.parse()
@@ -848,7 +879,7 @@ class Make10Game:
             if match is None and symbol in ("+", "-", "*", "/", "^", "!", "r", "log", "'"):
                 match = next((item for item in available if item.symbol == WILD_OPERATOR), None)
             if match is None:
-                raise ExpressionError(f"スタックに「{stack_symbol}」が足りません。")
+                raise ExpressionError(f"スタックに「{stack_symbol}」が足りません")
             used.append(match)
             available.remove(match)
         return used
@@ -904,7 +935,7 @@ class Make10Game:
         if key == "subscription":
             base = round(self._base_shop_chance() * 100)
             after = base + min(max(0, VIP_MAX_CHANCE - base), self.vip_bonus + VIP_STEP)
-            return f"ショップ出現率 {round(self.shop_chance * 100)}% → {after}%"
+            return f"ショップ出現率 {percent(self.shop_chance * 100)}% → {percent(after)}%"
         if key in ("stack", "small_stack"):
             return f"スタック上限 {self.limit} → {self.limit + (3 if key == 'stack' else 1)}"
         if key == "time":
@@ -912,7 +943,7 @@ class Make10Game:
         if key == "organizer":
             return f"所持品の上限 {self.inventory_limit} → {self.inventory_limit + 1}"
         if key == "shelf":
-            return f"陳列数 {self.shop_slots} → {self.shop_slots + 1}"
+            return f"陳列数 {self.shop_slots} → {self.shop_slots + SHELF_STEP}"
         return ""
 
     def _item_can_appear(self, item: ShopItem) -> bool:
@@ -923,14 +954,14 @@ class Make10Game:
     def buy(self, item: ShopItem, replace_position: int | None = None) -> str | None:
         price = self.price_of(item)
         if self.points < price:
-            raise ValueError("ポイントが足りません。")
+            raise ValueError("ポイントが足りません")
         self.last_discount = None
         discount = self._discount_applies(item)
         self._sync_vip()
         frees_slot = discount and self.vip_charges[0] == 1  # the card's last use frees its slot
         if (item.key not in IMMEDIATE_ITEM_KEYS and replace_position is None and not frees_slot
                 and len(self.inventory) >= self.inventory_limit):
-            raise InventoryFullError("インベントリが満杯です。")
+            raise InventoryFullError("インベントリが満杯です")
         if discount:
             self.vip_charges[0] -= 1
             if self.vip_charges[0] == 0:  # used up: the card leaves and its slot is free
@@ -947,9 +978,9 @@ class Make10Game:
             return result
         if len(self.inventory) >= self.inventory_limit:
             if replace_position is None:
-                raise InventoryFullError("インベントリが満杯です。")
+                raise InventoryFullError("インベントリが満杯です")
             if not 1 <= replace_position <= len(self.inventory):
-                raise ValueError("交換するアイテム番号が正しくありません。")
+                raise ValueError("交換するアイテム番号が正しくありません")
             self.points -= price
             index = replace_position - 1
             discarded = self.inventory[index]
@@ -958,7 +989,9 @@ class Make10Game:
                 self.vip_charges.pop(vip_index)
             if discarded.key == "magic_mallet":
                 self._sync_mallets()
-                self.mallet_counts.pop(sum(entry.key == "magic_mallet" for entry in self.inventory[:index]))
+                nth = sum(entry.key == "magic_mallet" for entry in self.inventory[:index])
+                self.mallet_counts.pop(nth)
+                self.mallet_made.pop(nth)
             self.inventory[index] = item
             self._notify("discarded_for_purchase", discarded.key)
             self._notify("purchased_item", item.key)
@@ -973,13 +1006,13 @@ class Make10Game:
         if item.key == "time":
             self.main_time_cap += 30
             self._notify("hourglass_obtained", None)  # bought or out of a ビックリ箱: both count
-            return f"メインタイマーの上限が{self.main_time_cap}秒になりました。"
+            return f"メインタイマーの上限が{self.main_time_cap}秒になりました"
         if item.key == "stack":
             self.limit += 3
-            return f"スタック上限が{self.limit}個になりました。"
+            return f"スタック上限が{self.limit}個になりました"
         if item.key == "small_stack":
             self.limit += 1
-            return f"スタック上限が{self.limit}個になりました。"
+            return f"スタック上限が{self.limit}個になりました"
         if item.key in ("lucky_number", "lucky_operator"):
             number_mode = item.key == "lucky_number"
             attribute = "lucky_number_percent" if number_mode else "lucky_operator_percent"
@@ -999,14 +1032,14 @@ class Make10Game:
         if item.key == "subscription":
             self.vip_bonus = min(max(0, VIP_MAX_CHANCE - round(self._base_shop_chance() * 100)),
                                  self.vip_bonus + VIP_STEP)
-            return f"ショップの出現確率が{round(self.shop_chance * 100)}%になりました。"
+            return f"ショップの出現確率が{percent(self.shop_chance * 100)}%になりました"
         if item.key == "shelf":
-            self.shop_slots += 1
-            return f"今後のショップ陳列数が{self.shop_slots}個になりました。"
+            self.shop_slots += SHELF_STEP
+            return f"今後のショップ陳列数が{self.shop_slots}個になりました"
         if item.key == "organizer":
             self.inventory_limit += 1
-            return f"アイテム所持上限が{self.inventory_limit}個になりました。"
-        raise ValueError("即時発動できないアイテムです。")
+            return f"アイテム所持上限が{self.inventory_limit}個になりました"
+        raise ValueError("即時発動できないアイテムです")
 
     def _notify(self, event: str, data) -> None:
         if self.listener is not None:
@@ -1071,14 +1104,14 @@ class Make10Game:
 
     def activate_item(self, position: int, targets: list[int] | None = None) -> str:
         if not 1 <= position <= len(self.inventory):
-            raise ValueError("その番号のアイテムはありません。")
+            raise ValueError("その番号のアイテムはありません")
         was_over = self.game_over
         inventory_before = self.inventory.copy()
         item = self.inventory[position - 1]
         if item.key in PASSIVE_ITEM_KEYS:
             raise ValueError(f"{item.name}は持っているだけで効果を発揮します。使用はできません。")
         if targets and item.key != "scratch":
-            raise ValueError("番号を付けて使えるのはスクラッチだけです。")
+            raise ValueError("番号を付けて使えるのはスクラッチだけです")
         if item.key == "scratch":
             result = self._scratch(targets or [])
         elif item.key in IMMEDIATE_ITEM_KEYS:
@@ -1087,28 +1120,28 @@ class Make10Game:
             if self.double_point_makes_remaining > 0:
                 self._notify("amplifier_overdose", item.key)
             self.double_point_makes_remaining += 5
-            result = "次に5回10を作るまで、すべての獲得ポイントが2倍になります。"
+            result = "次に5回10を作るまで、すべての獲得ポイントが2倍になります"
         elif item.key == "wild_number":
             self._add_stack_item(WILD_NUMBER)
-            result = "ワイルド数字をスタックへ追加しました。"
+            result = "ワイルド数字をスタックへ追加しました"
         elif item.key == "wild_operator":
             self._add_stack_item(WILD_OPERATOR)
-            result = "ワイルド演算子をスタックへ追加しました。"
+            result = "ワイルド演算子をスタックへ追加しました"
         elif item.key == "power_operator":
             self._add_stack_item("^")
-            result = "累乗演算子 ^ をスタックへ追加しました。"
+            result = "累乗演算子 ^ をスタックへ追加しました"
         elif item.key == "factorial_operator":
             self._add_stack_item("!")
-            result = "階乗演算子 ! をスタックへ追加しました。"
+            result = "階乗演算子 ! をスタックへ追加しました"
         elif item.key == "root_operator":
             self._add_stack_item("√")
-            result = "平方根演算子 √ をスタックへ追加しました。"
+            result = "平方根演算子 √ をスタックへ追加しました"
         elif item.key == "log_operator":
             self._add_stack_item("log")
-            result = "対数演算子 log をスタックへ追加しました。"
+            result = "対数演算子 log をスタックへ追加しました"
         elif item.key == "prime_operator":
             self._add_stack_item("'")
-            result = "プライム演算子 ' をスタックへ追加しました。"
+            result = "プライム演算子 ' をスタックへ追加しました"
         elif item.key == "cheat_sheet":
             expression = find_ten_expression(self.stack)
             if expression is None:
@@ -1137,12 +1170,12 @@ class Make10Game:
                 result += f"\nAll Clear！+{earned}P  ポイント: {self.points}P"
         elif item.key == "shop_bell":
             if self.shop_locked:
-                raise ValueError("ショップ縛り中は呼び鈴を使えません。")
+                raise ValueError("ショップ縛り中は呼び鈴を使えません")
             self.shop_requested = True
-            result = "呼び鈴でショップを呼び出しました。"
+            result = "呼び鈴でショップを呼び出しました"
         elif item.key == "pocket_watch":
             self.time_frozen = True
-            result = "次にドローをするまで、残り時間が減らなくなりました。"
+            result = "次にドローをするまで、残り時間が減らなくなりました"
         elif item.key == "surprise":
             result = self._grant_random_item()
             reward_key = self.last_reward_key
@@ -1152,14 +1185,14 @@ class Make10Game:
                 result += f"\nなんという偶然！ +{earned}P  ポイント: {self.points}P"
         elif item.key == "hacking":
             if not self.stack:  # like the breakers: nothing to rewrite
-                raise ValueError("スタックが空です。")
+                raise ValueError("スタックが空です")
             self.stack = [
                 Item(stack_item.id, self._unleashed_symbol(self.rng.choice(HACKING_DRAW_POOL)))
                 for stack_item in self.stack
             ]
             result = "スタックを一新しました: " + format_stack(self.stack)
         else:
-            raise ValueError("使用できないアイテムです。")
+            raise ValueError("使用できないアイテムです")
         if len(self.inventory) < len(inventory_before):
             # A card added by the item can use up a safety net before the item is removed.
             net_index = next(i for i, entry in enumerate(inventory_before)
@@ -1192,8 +1225,8 @@ class Make10Game:
             candidates = self.stack
             minimum, maximum = 6, 8
         if not candidates:
-            message = "スタックが空です。" if kind == "breaker" else (
-                "消去対象の数字がありません。" if kind == "digit_breaker" else "消去対象の演算子がありません。")
+            message = "スタックが空です" if kind == "breaker" else (
+                "消去対象の数字がありません" if kind == "digit_breaker" else "消去対象の演算子がありません")
             raise ValueError(message)
         count = min(len(candidates), self.rng.randint(minimum, maximum))
         removed = self.rng.sample(candidates, count)
@@ -1244,13 +1277,13 @@ class Make10Game:
 def exact_log(base: Fraction, argument: Fraction) -> Fraction:
     """Return an exactly verified rational logarithm."""
     if base <= 0 or base == 1:
-        raise ExpressionError("logの底は0より大きく、1以外にしてください。")
+        raise ExpressionError("logの底は0より大きく、1以外にしてください")
     if argument <= 0:
-        raise ExpressionError("logの真数は0より大きくしてください。")
+        raise ExpressionError("logの真数は0より大きくしてください")
     try:
         approximation = math.log(float(argument)) / math.log(float(base))
     except (OverflowError, ValueError, ZeroDivisionError) as exc:
-        raise ExpressionError("logを計算できません。") from exc
+        raise ExpressionError("logを計算できません") from exc
 
     for denominator in range(1, 13):
         numerator = round(approximation * denominator)
@@ -1266,9 +1299,9 @@ def exact_log(base: Fraction, argument: Fraction) -> Fraction:
 
 ROOT_TRIAL_PRIMES = tuple(p for p in range(2, 10_000) if all(p % q for q in range(2, math.isqrt(p) + 1)))
 ROOT_PRIME_LIMIT = 10_000 ** 2  # a cofactor left below this after trial division is a prime
-SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません。"
-SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません。"
-SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません。"
+SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算には、この形では対応していません"
+SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません"
+SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません"
 SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。1億以下の整数か、分子と分母が1万以下の分数にしてください。"
 
 
@@ -1391,7 +1424,7 @@ class Surd:
             raise ExpressionError(SURD_ROOT_ERROR)
         ((key, c),) = self.terms.items()
         if c < 0:
-            raise ExpressionError("負の数の平方根は計算できません。")
+            raise ExpressionError("負の数の平方根は計算できません")
         # √(a/b) = √(a*b) / b, and a*b = s^2 * (primes left once each).
         n = c.numerator * c.denominator
         square, once = 1, []
@@ -1458,9 +1491,9 @@ def surd_log(base: Surd, argument: Surd) -> Surd:
     base_key, base_c = base.monomial(SURD_LOG_ERROR)
     argument_key, argument_c = argument.monomial(SURD_LOG_ERROR)
     if base_c <= 0 or base == 1:
-        raise ExpressionError("logの底は0より大きく、1以外にしてください。")
+        raise ExpressionError("logの底は0より大きく、1以外にしてください")
     if argument_c <= 0:
-        raise ExpressionError("logの真数は0より大きくしてください。")
+        raise ExpressionError("logの真数は0より大きくしてください")
     def ln(key, c):
         total = math.log(float(c))
         for p, e in key:
@@ -1470,7 +1503,7 @@ def surd_log(base: Surd, argument: Surd) -> Surd:
     try:
         approximation = ln(argument_key, argument_c) / ln(base_key, base_c)
     except (OverflowError, ValueError, ZeroDivisionError) as exc:
-        raise ExpressionError("logを計算できません。") from exc
+        raise ExpressionError("logを計算できません") from exc
     for denominator in range(1, 13):
         numerator = round(approximation * denominator)
         if abs(numerator) > 100:
@@ -1529,7 +1562,7 @@ class ExpressionParser:
         except (OverflowError, ValueError, ZeroDivisionError) as exc:
             if isinstance(exc, ExpressionError):
                 raise
-            raise ExpressionError("計算できない式です。") from exc
+            raise ExpressionError("計算できない式です") from exc
 
     def expression(self) -> Surd:
         value = self.term()
@@ -1547,7 +1580,7 @@ class ExpressionParser:
             operator = self.take()
             right = self.power()
             if operator == "/" and right == 0:
-                raise DivisionByZeroError("0で割ろうとしました。")
+                raise DivisionByZeroError("0で割ろうとしました")
             if (operator == "*" and (value in (0, 1) or right in (0, 1))) or (operator == "/" and right == 1):
                 self.inventory_processing = True
             value = value * right if operator == "*" else value / right
@@ -1560,11 +1593,11 @@ class ExpressionParser:
             power = self.power()
             exponent = power.rational()
             if not power.is_rational() or exponent.denominator != 1:
-                raise ExpressionError("累乗の指数は整数にしてください。")
+                raise ExpressionError("累乗の指数は整数にしてください")
             if abs(exponent.numerator) > 100:
                 raise ExpressionError("累乗の指数が大きすぎます。指数は−100以上100以下にしてください。")
             if value == 0 and exponent < 0:
-                raise FatalExpressionError("0を負の数で累乗しようとしました。")
+                raise FatalExpressionError("0を負の数で累乗しようとしました")
             value = value ** exponent.numerator
         return value
 
@@ -1588,7 +1621,7 @@ class ExpressionParser:
             self.pos += 3
             base = self.power()
             if self.take() != "_":
-                raise ExpressionError("logは log底_真数 の形で入力してください。")
+                raise ExpressionError("logは log底_真数 の形で入力してください")
             argument = self.prefix()
             return surd_log(base, argument)
         return self.postfix()
@@ -1608,7 +1641,7 @@ class ExpressionParser:
                 order += 1
             whole = value.rational()
             if not value.is_rational() or whole.denominator != 1 or whole < 0:
-                raise ExpressionError("階乗には0以上の整数を使ってください。")
+                raise ExpressionError("階乗には0以上の整数を使ってください")
             if whole > 100:
                 raise ExpressionError("階乗の値が大きすぎます。階乗は100以下の数にしてください。")
             value = Surd.of(multifactorial(whole.numerator, order))
@@ -1622,7 +1655,7 @@ class ExpressionParser:
                 self.take()
             digits = self.source[start : self.pos]
             if len(digits) > 1 and digits.startswith("0"):
-                raise ExpressionError("多桁の数の先頭を0にはできません。")
+                raise ExpressionError("多桁の数の先頭を0にはできません")
             return Surd.of(int(digits))
         if char == "(":
             self.take()
@@ -1643,7 +1676,7 @@ class ExpressionParser:
 
     @staticmethod
     def fail() -> None:
-        raise ExpressionError("数字と演算子の並びが正しくありません。")
+        raise ExpressionError("数字と演算子の並びが正しくありません")
 
 
 FIRST_TEN_PROOF_SECONDS = 20.0  # background budget for 「どうしようもないよね」
@@ -1922,7 +1955,8 @@ def item_label(game: Make10Game, index: int) -> str:
     item = game.inventory[index]
     if item.key == "magic_mallet":
         nth = sum(1 for entry in game.inventory[:index] if entry.key == "magic_mallet")
-        return f"{item.name}（{game.mallet_counts_held()[nth]}/{MALLET_DRAWS}）"
+        left = MALLET_MAX - game.mallet_made_held()[nth]
+        return f"{item.name}（{game.mallet_counts_held()[nth]}/{MALLET_DRAWS}・あと{left}個）"
     if item.key != "vip_card":
         return item.name
     nth = sum(1 for entry in game.inventory[:index] if entry.key == "vip_card")
@@ -1979,7 +2013,7 @@ def run_shop(game: Make10Game, audio: GameAudio | None = None) -> None:
         choice = choice_input.strip()
         if not choice:
             audio.effect("shop_no.mp3")
-            print("ショップを退出しました。")
+            print("ショップを退出しました")
             return
         if not choice.isdigit() or not 1 <= int(choice) <= len(offers):
             audio.effect("error.mp3")
@@ -2086,12 +2120,14 @@ def print_item_notes() -> None:
     print("ビックリ箱からビックリ箱が出ると「なんという偶然！」として1Pを獲得します。")
     print("ビックリ箱の偶然報酬は累計ポイントにも加算され、ポイント増幅器の効果中は2Pになります。")
     print("\n【近未来の懐中時計の補足】")
-    print("使うと、次にドローするまで残り時間が止まります。ショップに入っても、アイテムを使っても止まったままです。")
+    print("次にドローするまで残り時間が止まります。ショップに入っても、アイテムを使っても止まったままです。")
     print("数字ドローボタンなどアイテムによるドローでは、止まった時間は動き出しません。")
     print("\n【打ち出の小槌の補足】")
     print(f"持ってから{MALLET_DRAWS}回ドローするごとに、ビックリ箱と同じ確率でアイテムを1個生成します（打ち出の小槌自身は出ません）。")
-    print(f"アイテム欄には、次の生成までのドロー回数が「打ち出の小槌（3/{MALLET_DRAWS}）」のように表示されます。")
-    print("生成するときにアイテム欄が満杯だと、その回は生成されません。アイテムによるドローも1回と数えます。")
+    print(f"1つの打ち出の小槌が生成するのは{MALLET_MAX}個までで、{MALLET_MAX}個目を生成すると消えます。")
+    print(f"アイテム欄には、次の生成までのドロー回数と残りの数が「打ち出の小槌（3/{MALLET_DRAWS}・あと7個）」のように表示されます。")
+    print("生成するときにアイテム欄が満杯だと、その回は生成されません（生成した数にも数えません）。"
+          "数字ドローボタン・演算子ドローボタンによるドローは数えません。")
     print("複数持つと、それぞれが別々に数えて生成します。")
 
 
@@ -2591,7 +2627,7 @@ class TerminalPresenter:
         print("すべてのカードを使って10を作ってください。制限時間はありません。")
 
     def quiz_result(self, problem, solved: bool) -> None:
-        print(f"正解！ {problem.title}クリア！" if solved else f"{problem.title}をギブアップしました。")
+        print(f"正解！ {problem.title}クリア！" if solved else f"{problem.title}をギブアップしました")
 
     def manual(self, tabs, tab: int, page: int) -> None:
         current = tabs[tab]
@@ -2849,7 +2885,7 @@ def result_trivia(game: Make10Game) -> str:
         hint = find_ten_expression(hint_stack)
     if hint is not None:
         return f"スタックには10を作れる式が残っていました: {hint}"
-    return "現在のスタックから作れる10は見つかりませんでした。"
+    return "現在のスタックから作れる10は見つかりませんでした"
 
 
 def extend_main_time(game: Make10Game, deadline: float, seconds: float, reason: str) -> float:
@@ -3162,7 +3198,7 @@ def offer_clear_reward(audio: GameAudio, game: Make10Game) -> bool:
     audio.commands_unlocked = True
     audio.cleared_this_session = True
     audio.music(first_present(*game.difficulty.clear_music) or "clear.mp3", loop=False)
-    headline = ["GAME CLEAR！ 数字と演算子を解き放ちました！", "クリア時の成績を確定しました。"]
+    headline = ["GAME CLEAR！ 数字と演算子を解き放ちました！", "クリア時の成績を確定しました"]
     if not audio.save_config():
         headline.append("報酬を保存できませんでした。今回の起動中は記録されます。")
     result = game.clear_result
@@ -3381,7 +3417,7 @@ def run_quiz(audio: "GameAudio", problem: QuizProblem) -> bool:
             presenter.quiz_result(problem, False)
             break
         if not answer:
-            print("式を入力してください。")
+            print("式を入力してください")
             continue
         stack_before = list(game.stack)
         try:
@@ -3537,7 +3573,7 @@ def run_tutorial_step(audio: "GameAudio", step: TutorialStep, number: int) -> bo
                 presenter.tutorial_draw(game, item)
                 print(f"{item.symbol} を引きました！ これで10が作れるはずです。")
             else:
-                print("式を入力してください。" + ("このステップでは、もうドローは必要ありません。" if step.draw else ""))
+                print("式を入力してください。このステップでは、もうドローは必要ありません。" if step.draw else "式を入力してください")
             continue
         stack_before = list(game.stack)
         try:

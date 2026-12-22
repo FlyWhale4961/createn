@@ -34,7 +34,10 @@ test("the keys: shown and typed once their condition is met; the fourth opens th
   P.ensurePilgrimage(profile);
   assert.deepEqual(P.enterKey(profile, "monas").result, "unmet");
   assert.equal(P.enterKey(profile, "hello"), null);
-  profile.stats.by_difficulty = { easy: { clears: 4 }, hard: { clears: 6 } };
+  profile.stats.by_difficulty = { easy: { clears: 2 }, hard: { clears: 2 } };
+  assert.equal(P.keyStates(profile).find((key) => key.word === "monas").met, false);
+  profile.stats.by_difficulty.hard.clears = 3; // five clears in all
+  assert.equal(P.keyStates(profile).find((key) => key.word === "monas").met, true);
   for (let i = 0; i < 10; i++) profile.quiz_solved[`q${i}`] = "t";
   for (let i = 0; i < 50; i++) profile.unlocked[`a${i}`] = "t";
   profile.speed.makes = 100;

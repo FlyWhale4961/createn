@@ -29,7 +29,7 @@ test("what is too big is an error, with the limit, when its value is needed", ()
   for (const formula of ["2^1000", "2^1000/2^999", "2^101+1", "(r2)^200"]) assert.equal(error(formula).message, POWER_BIG_ERROR, formula);
   for (const formula of ["200!", "200!+1", "r(200!)", "log2_(200!)", "(200!)^2"]) assert.equal(error(formula).message, FACTORIAL_BIG_ERROR, formula);
   assert.equal(error("0^-1000").fatal, true);
-  assert.equal(error("(-(200!))!").message, "階乗には0以上の整数を使ってください。");
+  assert.equal(error("(-(200!))!").message, "階乗には0以上の整数を使ってください");
   assert.equal(error("2^(r(200!))").message, FACTORIAL_BIG_ERROR); // whether it is whole is not known
 });
 

@@ -39,7 +39,7 @@ test("a new player starts with an empty profile, also when storage is unusable",
   assert.equal(save.loadProfile(new MemoryStorage()).plays, 0);
   assert.equal(save.loadProfile(BROKEN_STORAGE).plays, 0);
   assert.equal(save.saveProfile(BROKEN_STORAGE, save.emptyProfile()), false);
-  assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, make10_music: "default",
+  assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2, make10_music: "default",
     key_map: {}, key_map_version: 3 });
 });
 

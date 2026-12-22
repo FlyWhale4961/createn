@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.83";
+  const WEB_VERSION = "ブラウザ試作版 0.84";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
@@ -180,10 +180,7 @@
     renderPilgrimageTile();
     const rows = tracker.rows();
     $("open-achievements").textContent = `実績（${rows.filter(([, when]) => when).length} / ${rows.length}）`;
-    $("bgm-volume").value = audio.bgmVolume;
-    $("se-volume").value = audio.seVolume;
-    $("bgm-value").textContent = `${audio.bgmVolume}%`;
-    $("se-value").textContent = `${audio.seVolume}%`;
+    renderSettings();
     renderMusicChoice();
     renderTitleCommands();
   }
@@ -303,7 +300,7 @@
     const commands = readCommands(text);
     if (!commands) {
       audio.effect("error.mp3");
-      commandStatus("title-command-status", "そのコマンドはありません。", true);
+      commandStatus("title-command-status", "そのコマンドはありません", true);
       return;
     }
     audio.effect("item.mp3");
@@ -330,7 +327,7 @@
     const commands = readCommands(text);
     if (!commands) {
       audio.effect("error.mp3");
-      commandStatus("result-command-status", "そのコマンドはありません。", true);
+      commandStatus("result-command-status", "そのコマンドはありません", true);
       return;
     }
     startGame(state.lastDifficulty || profile.last_difficulty, commands);
@@ -375,13 +372,25 @@
     box.append(plays, caption, table, speedLine);
   }
 
-  function setVolume(channel, input, label) {
+  // The volumes and the shop's wait: on the title and on the pause screen alike (the same settings).
+  function renderSettings() {
+    for (const prefix of ["", "pause-"]) {
+      $(`${prefix}bgm-volume`).value = audio.bgmVolume;
+      $(`${prefix}se-volume`).value = audio.seVolume;
+      $(`${prefix}bgm-value`).textContent = `${audio.bgmVolume}%`;
+      $(`${prefix}se-value`).textContent = `${audio.seVolume}%`;
+      $(`${prefix}shop-wait`).checked = config.shop_purchase_wait !== false;
+      $(`${prefix}shop-taps`).value = String(config.shop_taps || 2);
+    }
+  }
+
+  function setVolume(channel, input) {
     const volume = Number(input.value);
     audio.setVolume(channel, volume);
     config[`${channel}_volume`] = volume;
-    label.textContent = `${volume}%`;
     C.saveConfig(storage, config);
-    if (channel === "se") audio.effect("item.mp3");
+    renderSettings();
+    if (channel === "se") audio.effect("item.mp3"); // (silent while paused: the sound waits with the game)
   }
 
   function exportSave() {
@@ -395,7 +404,7 @@
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    $("save-status").textContent = "セーブデータを書き出しました。";
+    $("save-status").textContent = "セーブデータを書き出しました";
   }
 
   async function importSave(file) {
@@ -409,7 +418,7 @@
       C.ensurePilgrimage(profile);
       tracker.profile = profile;
       C.saveProfile(storage, profile);
-      $("save-status").textContent = "セーブデータを読み込みました。";
+      $("save-status").textContent = "セーブデータを読み込みました";
       renderTitle();
     } catch (error) {
       $("save-status").textContent = error.message;
@@ -1094,7 +1103,8 @@
     const typed = Boolean(text.trim());
     if (typed && state.mode === "speed" && state.speed) state.speed.passArmed = false; // typing calls the pass off
     const canDraw = state.mode === "game" || state.mode === "speed"
-      || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn);
+      || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn)
+      || (state.mode === "tutorial" && state.practice.step.shop && !state.practice.shopDone); // its shop opens
     const hintLine = $("hint");
     const enter = keyLabel("Enter");
     if (typed && preview.missing.length && !/^a\d/i.test(text.trim())) {
@@ -1183,9 +1193,12 @@
     }
   }
 
-  // The main clock goes on again after a pause (shop, search, clear), unless 近未来の懐中時計 holds it.
+  // The time stands still: 近未来の懐中時計, or Ε's turn held by フェルマータ.
+  const timeHeld = () => Boolean(state.game && (state.game.timeFrozen || (state.boss && state.boss.kind.held)));
+
+  // The main clock goes on again after a pause (shop, search, clear), unless the time is held.
   function resumeClock() {
-    if (state.game && state.game.timeFrozen) return;
+    if (timeHeld()) return;
     state.clock.resume(performance.now());
   }
 
@@ -1193,7 +1206,7 @@
     const remaining = state.clock.remaining(now);
     const seconds = $("clock-seconds");
     seconds.textContent = `${Math.ceil(remaining)} 秒`;
-    seconds.style.color = state.game && state.game.timeFrozen ? HELD_COLOR
+    seconds.style.color = timeHeld() ? HELD_COLOR
       : state.clockFlash ? COLORS.GOLD : remaining <= 10 ? COLORS.DANGER : COLORS.MINT;
     $("clock-bar").style.width = `${Math.min(100, (remaining / state.clock.cap) * 100)}%`;
     return remaining;
@@ -1444,6 +1457,7 @@
     state.ending = false;
     proofOptions = null;
     state.boss = boss ? new C.BossFight(boss, game) : null;
+    if (state.boss) state.boss.deferFrenzy = true; // the frenzy begins with the third beat (frenzyBeats)
     // A boss's items from 打ち出の小槌 act through the page too (its effects and achievements).
     if (boss) game.applyExtraReward = (entry) => applyBossItem(entry);
     setMode("game");
@@ -1500,7 +1514,7 @@
       // Ε's 縦の柱 came while the shop was open and the stack is full now: the draw that was to follow
       // would go over with no chance to act, so it is not made (the player draws again when ready).
       if (game.limit < limitBefore && game.stack.length >= game.limit) {
-        log("縦の柱の妨害でスタックが満杯になったので、ショップのあとのドローは取りやめました。", "bad", { hold: true });
+        log("縦の柱の妨害でスタックが満杯になったので、ショップのあとのドローは取りやめました", "bad", { hold: true });
         afterChange();
         return;
       }
@@ -1542,7 +1556,7 @@
   // Resolves true to play on (or when there is nothing to settle), false when the game ended there.
   function settleClear() {
     const game = state.game;
-    if (game && game.clearResult && !state.clearNoted && !state.shop && !state.holdClear) {
+    if (game && game.clearResult && !state.clearNoted && !state.shop && !state.holdClear && state.mode === "game") {
       state.clearNoted = true;
       state.clearOffer = offerClear(game);
     }
@@ -1570,7 +1584,7 @@
           show("play-screen");
           playMake10Music(game.difficulty);
           resumeClock();
-          log("自由プレイを続けます。", "good");
+          log("自由プレイを続けます", "good");
           updatePreview();
           $("formula").focus();
           resolve(true);
@@ -1589,13 +1603,14 @@
     if (game.safetyNetFired) {
       game.safetyNetFired = false;
       log("セーフティーネットが発動！ スタックをすべて消去しました。", "good", { hold: true });
+      audio.effect("item.mp3"); // the item's own sound, as when one is used
       state.kick = 1.6; // the backdrop surges, like a narrow escape
       const cards = game.safetyNetCards || [];
       game.safetyNetCards = null;
       if (cards.length && (state.mode === "game" || state.mode === "speed")) overflowTrivia(game, cards); // ちなみに…
     }
     state.clock.cap = game.mainTimeCap;
-    if (game.timeFrozen) state.clock.pause(performance.now()); // 近未来の懐中時計 holds the time
+    if (timeHeld()) state.clock.pause(performance.now()); // 近未来の懐中時計 (or フェルマータ) holds the time
     for (const notice of game.takeNotices()) log(notice, "item-line", { hold: true }); // 打ち出の小槌 made an item
     for (const sound of game.takeNoticeSounds()) audio.effect(sound);
     renderBoss();
@@ -1677,7 +1692,7 @@
     resumeClock();
     if (at && at.makeTime !== null) { // Ε's 下の腕
       if (at.makeTime > 0) addTime(at.makeTime, { pulse: true });
-      log(at.makeTime > 0 ? `下の腕の妨害：時間は +${at.makeTime}秒だけ。` : "下の腕の妨害：時間が増えなかった。", "bad", { hold: true });
+      log(at.makeTime > 0 ? `下の腕の妨害：時間は +${at.makeTime}秒だけ` : "下の腕の妨害：時間が増えなかった", "bad", { hold: true });
     } else addTime(C.MAKE_TIME_BONUS, { pulse: true });
     setBusy(false);
     renderStack();
@@ -1696,7 +1711,7 @@
   // The rules give the Python version's messages (so the two can be compared). A few are worded
   // for the terminal; the page shows them without the parts the screen already shows.
   function forScreen(text) {
-    return text.replace(/^(現在と今後のスタックを解き放ちました): .*$/m, "$1。");
+    return text.replace(/^(現在と今後のスタックを解き放ちました): .*$/m, "$1");
   }
   function renderItems() {
     const game = state.game;
@@ -1753,7 +1768,7 @@
       if (state.picks.size) {
         if (state.picks.size > 3) {
           audio.effect("error.mp3");
-          return log("スクラッチで消せるのは3枚までです。", "bad");
+          return log("スクラッチで消せるのは3枚までです", "bad");
         }
         const targets = game.stack.map((card, index) => (state.picks.has(card.id) ? index + 1 : 0)).filter(Boolean);
         return useItem(position, targets, { source: button });
@@ -1782,7 +1797,7 @@
   async function useCheatSheet(held, source) {
     const game = state.game;
     if (state.cheatSearch && state.cheatSearch.game === game) {
-      log("カンニングペーパーで探しているところです。", "note-line");
+      log("カンニングペーパーで探しているところです", "note-line");
       return;
     }
     const search = (state.cheatSearch = { game, held });
@@ -1791,7 +1806,7 @@
     const say = (deeper) => {
       if (live()) $("hint").textContent = `カンニングペーパー：${targetsText(game)}を作れるカードを${deeper ? "さらに" : ""}探しています…`;
     };
-    log("カンニングペーパー：探し始めました。", "item-line");
+    log("カンニングペーパー：探し始めました", "item-line");
     let expression = null;
     try {
       for (;;) {
@@ -1854,7 +1869,7 @@
       if (drawn) audio.effect(isWild(drawn.symbol) ? "draw_w.mp3" : "draw.mp3"); // none: a safety net took it
     }
     if (held && held.key === "cheat_sheet" && game.currentHint().size) {
-      result = `光っているカードで${String(C.evaluate(options.cheatExpression))}が作れます。`; // the cards themselves show which ones
+      result = `光っているカードで${String(C.evaluate(options.cheatExpression))}が作れます`; // the cards themselves show which ones
     }
     hideStage();
     for (const [index, line] of forScreen(result).split("\n").filter(Boolean).entries()) {
@@ -1879,7 +1894,7 @@
   function startScratch(position) {
     if (!state.game.stack.length) {
       audio.effect("error.mp3");
-      return log("消せるカードがありません。", "bad");
+      return log("消せるカードがありません", "bad");
     }
     state.scratch = { position, marks: new Set() };
     $("mode-bar").hidden = false;
@@ -1909,7 +1924,7 @@
       return updatePreview();
     }
     const count = state.scratch.marks.size;
-    $("mode-text").textContent = `スクラッチ：消すカードをクリック（${count}/${scratchLimit()}枚）。`
+    $("mode-text").textContent = `スクラッチ：消すカードをクリック（${count}/${scratchLimit()}枚）`
       + "もう一度スクラッチを押すか「選んだカードを消す」で確定、Escでやめる";
     $("mode-confirm").disabled = !count;
     updatePreview();
@@ -1970,7 +1985,7 @@
   function startItemPick(position, held) {
     if (!state.game.stack.some((card) => pickable(held, card))) {
       audio.effect("error.mp3");
-      return log(held.select === "number" ? "半分にできる数字のカード（1〜9か、半分にした数）がありません。" : "元に戻せるΓのカードがありません。", "bad");
+      return log(held.select === "number" ? "半分にできる数字のカード（1〜9か、半分にした数）がありません" : "元に戻せるΓのカードがありません", "bad");
     }
     endScratch();
     state.scratch = { position, marks: new Set(), pick: held };
@@ -2001,7 +2016,7 @@
     state.picks.delete(card.id);
     if (held.key === "half_sticker" && !game.halvable(card)) tracker.unlock("bargain_goods"); // おつとめ品
     audio.effect("item.mp3");
-    log(`アイテム発動: ${held.name}　${cardLabel(change.before)} が ${cardLabel(change.after)} になった。`
+    log(`アイテム発動: ${held.name}　${cardLabel(change.before)} が ${cardLabel(change.after)} になった`
       + (held.uses > 0 ? `（残り${held.uses}回）` : ""), "item-line", { hold: true });
     // Still some uses left: keep choosing, if there is another Γ card (else stop; it stays for later).
     if (!spent && !game.stack.some((each) => pickable(held, each))) endScratch();
@@ -2029,20 +2044,25 @@
   // ---------- the shop (run_shop) ----------
   const SHOP_GUARD = 1000; // ms after opening before anything can be bought (a draw click may still be going)
 
-  function runShop() {
+  // fixedOffers: the tutorial's own shelf (its shop steps). The tutorial's shop counts for no achievement.
+  function runShop(fixedOffers = null) {
     const game = state.game;
     if (!game || game.shopLocked) return Promise.resolve();
+    const tutorialShop = state.mode === "tutorial";
     return new Promise((resolve) => {
       endScratch();
       closeWildMenu();
       audio.effect("shop_enter.mp3");
       // Ε's 中の腕: a shop opened in its turn is dearer for the whole visit.
       game.priceExtra = state.boss && state.boss.kind.shopPriceUp ? state.boss.kind.shopPriceUp() : 0;
-      const offers = state.boss ? bossOffers(game) : game.shopOffers();
-      tracker.shopOpened(game, offers);
+      const offers = fixedOffers || (state.boss ? bossOffers(game) : game.shopOffers());
+      if (!tutorialShop) tracker.shopOpened(game, offers);
+      // Items seen for the first time: NEW, and the shop's time is twice as long (to read them).
+      const fresh = tutorialShop ? new Set() : seeItems(offers);
+      const seconds = C.SHOP_TIME_LIMIT * (fresh.size ? 2 : 1);
       state.clock.pause(performance.now()); // the main clock waits while shopping
-      state.shop = { offers, phase: "buy", item: null, resolve, readyAt: performance.now() + SHOP_GUARD,
-                     deadline: game.unlimitedTime ? null : performance.now() + C.SHOP_TIME_LIMIT * 1000 };
+      state.shop = { offers, fresh, phase: "buy", item: null, selected: null, taps: 0, preview: null, resolve, readyAt: performance.now() + SHOP_GUARD,
+                     deadline: game.unlimitedTime ? null : performance.now() + seconds * 1000 };
       state.scene = "shop";
       rememberFormula();
       setFormula("");
@@ -2052,8 +2072,9 @@
       state.shopKept = [...$("log").children].filter((line) => Number(line.dataset.until || 0) > now)
         .map((line) => ({ line, left: Number(line.dataset.until) - now }));
       $("log").textContent = "";
-      log(`ショップ（${C.SHOP_TIME_LIMIT}秒）`, "heading");
+      log(tutorialShop || game.unlimitedTime ? "ショップ" : `ショップ（${seconds}秒）`, "heading");
       log("買えるのは1回に1つです。赤字はポイント不足です。");
+      if (fresh.size && !game.unlimitedTime) log("初めて見るアイテムがあるので、時間が2倍です", "good");
       if (game.priceExtra) log(`中の腕の妨害：このショップの値段はすべて +${game.priceExtra}P`, "bad");
       $("shop-title").textContent = game.priceExtra ? `ショップ　中の腕の妨害で値段 +${game.priceExtra}P` : "ショップ";
       showShopPanel(true);
@@ -2063,13 +2084,30 @@
     });
   }
 
+  // The items this player has seen in a shop (profile.seen_items: keys; this version's own field, kept as it
+  // is by the other). A profile from before starts with those it has used. Returns the offers not seen till
+  // now (as keys), and remembers them.
+  function seeItems(offers) {
+    const profile = tracker.profile;
+    if (!Array.isArray(profile.seen_items)) profile.seen_items = Object.keys(profile.items_used || {});
+    const seen = new Set(profile.seen_items);
+    const fresh = new Set(offers.map((entry) => entry.key).filter((key) => !seen.has(key)));
+    if (fresh.size) {
+      profile.seen_items = [...seen, ...fresh];
+      C.saveProfile(storage, profile);
+    }
+    return fresh;
+  }
+
   function showShopPanel(open) {
     // The shop takes the place of the hint line and the keys, at exactly their height,
     // so the page below it does not move while shopping.
     if (open && !$("controls").hidden) {
       const top = $("formula-row-end").getBoundingClientRect().bottom;
       const bottom = $("controls").getBoundingClientRect().bottom;
-      $("shop").style.height = `${Math.round(bottom - top)}px`;
+      // At least that: it grows below it when its offers need more (the band of the chosen one, many offers).
+      $("shop").style.height = "";
+      $("shop").style.minHeight = `${Math.round(bottom - top)}px`;
     }
     $("hint").hidden = open;
     $("shop").hidden = !open;
@@ -2085,56 +2123,183 @@
     const game = state.game;
     const shop = state.shop;
     if (!game || !shop) return;
-    const ready = performance.now() >= shop.readyAt && shop.phase === "buy";
     const box = $("shop-offers");
     box.textContent = "";
     box.classList.toggle("many", shop.offers.length > 6);
+    const span = (className, text) => {
+      const element = document.createElement("span");
+      element.className = className;
+      element.textContent = text;
+      return element;
+    };
+    // The offers, two lines each: number, name and price; then (in green) what it changes in this game, if it
+    // does, and its description, as far as they go (the whole is told in the band above). Every offer can be
+    // chosen, even one there are not the points for: to read it. Where there is a mouse, pointing at one
+    // tells it whole too.
+    const need = shopTaps();
     shop.offers.forEach((entry, index) => {
-      const price = entry.boss && !entry.held ? entry.price + game.priceExtra : game.priceOf(entry);
-      const listed = entry.boss && !entry.held ? entry.price : game.listPrice(entry);
-      const affordable = price <= game.points;
+      const { price, listed } = offerPrice(entry);
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `button offer${entry.boss ? " boss-offer" : ""}`;
-      const span = (className, text) => {
-        const element = document.createElement("span");
-        element.className = className;
-        element.textContent = text;
-        return element;
-      };
-      // Name and price share the first line, so two rows of offers fit without scrolling.
-      const top = document.createElement("span");
-      top.className = "offer-top";
+      button.className = `button offer${entry.boss ? " boss-offer" : ""}${isUnleashed(entry) ? " unleashed-offer" : ""}`
+        + `${shop.selected === index ? " chosen" : ""}${price <= game.points ? "" : " short"}`;
+      const top = span("offer-top", "");
       top.append(span("offer-name", `${index + 1}. ${entry.name}`),
-                 span(`offer-price${affordable ? "" : " short"}`, price !== listed ? `${listed}→${price}P` : `${price}P`));
-      button.append(top, span("offer-desc", describe(entry)));
-      const status = entry.key === "boss_rack" && state.boss ? `（ボス戦専用アイテムの陳列数） ${state.boss.bossSlots} → ${state.boss.bossSlots + 1}`
-        : game.itemStatus(entry);
-      if (status) button.append(span("offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`));
-      button.title = `${entry.name}（${price}P）\n${describe(entry)}`;
-      button.disabled = !(ready && affordable);
-      button.addEventListener("click", () => buyOffer(index));
+                 span(`offer-price${price <= game.points ? "" : " short"}`, price !== listed ? `${listed}→${price}P` : `${price}P`));
+      const second = span("offer-line", "");
+      const change = offerChange(entry);
+      if (change) second.append(span("offer-change", change));
+      second.append(describe(entry).replace(/^［[^］]*］/, ""));
+      button.append(top, second);
+      if (shop.fresh && shop.fresh.has(entry.key)) button.append(span("offer-new", "NEW"));
+      if (isUnleashed(entry)) button.append(span("offer-star", "★"));
+      if (shop.selected === index && shop.phase === "buy" && need > 1 && shop.taps > 0) {
+        button.append(span("offer-taps", `あと${need - shop.taps}回で購入`));
+      }
+      button.disabled = shop.phase === "wait";
+      button.addEventListener("click", () => selectOffer(index));
+      if (HOVER) {
+        button.addEventListener("mouseenter", () => { shop.preview = index; renderShopDetail(); });
+        button.addEventListener("mouseleave", () => { if (shop.preview === index) shop.preview = null; renderShopDetail(); });
+      }
       box.append(button);
     });
+    renderShopDetail();
     const leave = $("shop-leave");
     leave.hidden = shop.phase === "wait";
     leave.disabled = performance.now() < shop.readyAt;
     leave.textContent = shop.phase === "exchange" ? "購入を諦める" : "購入を見送る";
     document.querySelector(".shop-head").classList.toggle("exchange", shop.phase === "exchange");
-    $("shop-caption").textContent = shop.phase === "exchange"
-      ? "入れ替えるアイテムを右（スマホでは下）から選ぶ"
-      : shop.phase === "wait" ? "" : "買う品を選ぶ（1〜9のキーでも選べます）";
+    $("shop-caption").textContent = shop.phase === "exchange" ? "入れ替える所持品を選ぶ（別の品を押すと選び直し）"
+      : shop.phase === "wait" ? ""
+      : need === 1 ? "品を押すと購入（1〜9のキーでも）"
+      : `品を押すと説明、${need === 2 ? "もう一度" : "あと2回"}押すと購入（1〜9のキーでも。Enterで選んだ品を購入）`;
     if (shop.phase === "buy" && !shop.scrolled) {
       shop.scrolled = true;
       box.scrollTop = 0; // a new shop starts at the top of its list
     }
   }
 
+  const isUnleashed = (entry) => entry.key === "unleashed_number" || entry.key === "unleashed_operator";
+  const HOVER = typeof window.matchMedia === "function" && window.matchMedia("(hover: hover)").matches; // a mouse
+  // Presses of an offer that buy it (the setting: 1, 2 or 3; the first of more shows it whole).
+  const shopTaps = () => ([1, 2, 3].includes(config.shop_taps) ? config.shop_taps : 2);
+
+  // What an offer changes in this game, as "now → after" ("陳列数 3 → 5": 3→5), or "".
+  function offerStatus(entry) {
+    return entry.key === "boss_rack" && state.boss ? `（ボス戦専用アイテムの陳列数） ${state.boss.bossSlots} → ${state.boss.bossSlots + 1}`
+      : state.game.itemStatus(entry);
+  }
+  const offerChange = (entry) => offerStatus(entry).split(" ").slice(1).join("").trim();
+
+  // An offer's price now (Ε's 中の腕 and VIP会員証 in it) and as listed.
+  function offerPrice(entry) {
+    const game = state.game;
+    const own = entry.boss && !entry.held;
+    return { price: own ? entry.price + game.priceExtra : game.priceOf(entry), listed: own ? entry.price : game.listPrice(entry) };
+  }
+
+  // The band above the offers (always the same height: nothing moves when one is chosen): the one pointed at
+  // or chosen, whole, with 買う; while choosing what to give up for one (a full bag), the items held, to
+  // choose from there.
+  function renderShopDetail() {
+    const game = state.game;
+    const shop = state.shop;
+    const box = $("shop-detail");
+    box.textContent = "";
+    const line = (className, text) => box.appendChild(Object.assign(document.createElement("p"), { className, textContent: text }));
+    box.classList.toggle("swap", shop.phase === "exchange");
+    if (shop.phase === "exchange" && shop.item) {
+      box.classList.remove("unleashed");
+      const head = line("shop-detail-name", `「${shop.item.name}」と入れ替える所持品は？`);
+      const stop = Object.assign(document.createElement("button"), { type: "button", className: "button ghost small shop-swap-stop",
+        textContent: "選ぶのをやめる" });
+      stop.addEventListener("click", () => selectOffer(shop.selected));
+      head.append(stop);
+      const row = box.appendChild(Object.assign(document.createElement("div"), { className: "shop-swap" }));
+      game.inventory.forEach((held, i) => {
+        const button = Object.assign(document.createElement("button"), { type: "button", className: "button small shop-swap-item",
+          textContent: `a${i + 1}: ${held.name}` });
+        button.addEventListener("click", () => chooseExchange(i + 1));
+        row.append(button);
+      });
+      return;
+    }
+    const shown = shop.preview ?? shop.selected;
+    const entry = shown === null ? null : shop.offers[shown];
+    box.classList.toggle("unleashed", Boolean(entry && isUnleashed(entry)));
+    if (!entry) {
+      if (shop.phase !== "wait") line("shop-detail-hint", HOVER ? "品にカーソルを乗せるか押すと、ここに説明が出ます" : "品を押すと、ここに説明が出ます");
+      return;
+    }
+    const { price, listed } = offerPrice(entry);
+    const head = line("shop-detail-name", entry.name);
+    head.append(Object.assign(document.createElement("span"), { className: `offer-price${price <= game.points ? "" : " short"}`,
+      textContent: price !== listed ? `${listed}→${price}P` : `${price}P` }));
+    line("shop-detail-desc", describe(entry));
+    const status = offerStatus(entry);
+    if (status) line("offer-status", `▶ 今 ${status.split(" ").slice(1).join(" ")}`);
+    // 解き放たれた○○: the way to the clear, said on it.
+    if (isUnleashed(entry)) {
+      const left = 2 - Number(game.numbersUnleashed) - Number(game.operatorsUnleashed);
+      line("offer-goal", left === 1 ? "★ クリア条件：これであと1つ！" : "★ クリア条件：2つそろえるとクリア");
+    }
+    if (shop.phase === "wait") return;
+    const buy = document.createElement("button");
+    buy.type = "button";
+    buy.className = "button gold shop-buy";
+    buy.textContent = price <= game.points ? `買う（${price}P）` : `ポイント不足（${price}P）`;
+    buy.disabled = price > game.points || performance.now() < shop.readyAt;
+    buy.addEventListener("click", () => buyOffer(shown));
+    box.append(buy);
+  }
+
+  // Pressing an offer chooses it (it is told whole above); pressing it as many times as the setting says
+  // (1, 2 or 3) buys it. While choosing what to give up for one (a full bag), the same offer again lets it
+  // go, another one is chosen instead.
+  function selectOffer(index) {
+    const shop = state.shop;
+    if (!shop || shop.phase === "wait" || !shop.offers[index]) return;
+    if (shop.phase === "exchange") {
+      if (shop.offers[index] === shop.item) {
+        audio.effect("shop_no.mp3");
+        log(`「${shop.item.name}」を選ぶのをやめました`);
+      }
+      shop.phase = "buy";
+      shop.item = null;
+      shop.selected = index;
+      shop.taps = 1;
+    } else {
+      shop.taps = shop.selected === index ? shop.taps + 1 : 1;
+      shop.selected = index;
+      if (shop.taps >= shopTaps()) {
+        shop.taps = 0;
+        buyOffer(index);
+        return;
+      }
+    }
+    renderShop();
+    renderItems();
+  }
+
   function buyOffer(index, replace = null) {
     const game = state.game;
     const shop = state.shop;
-    if (!game || !shop || performance.now() < shop.readyAt) return;
-    if (shop.phase === "buy") shop.item = shop.offers[index];
+    if (!game || !shop || performance.now() < shop.readyAt || shop.phase === "wait") return;
+    if (index !== null) {
+      const chosen = shop.offers[index];
+      if (!chosen) return;
+      shop.selected = index;
+      shop.taps = 0;
+      if (offerPrice(chosen).price > game.points) { // (said by the 買う button too)
+        audio.effect("error.mp3");
+        log(`「${chosen.name}」はポイントが足りません`, "bad");
+        renderShop();
+        return;
+      }
+      shop.phase = "buy";
+      shop.item = chosen;
+    }
     if (!shop.item) return;
     if (shop.item.boss && !shop.item.held) return buyBossItem(shop.item);
     let result;
@@ -2142,8 +2307,11 @@
       result = game.buy(shop.item, replace);
     } catch (error) {
       if (error instanceof C.InventoryFullError) {
-        const held = game.inventory.map((_, i) => `a${i + 1}:${game.itemLabel(i)}`).join(" / ") || "（空）";
-        log(`インベントリは最大${game.inventoryLimit}個です: ${held}`);
+        if (!shop.told) { // said once a visit (choosing another offer goes on without it)
+          shop.told = true;
+          const held = game.inventory.map((_, i) => `a${i + 1}:${game.itemLabel(i)}`).join(" / ") || "（空）";
+          log(`インベントリは最大${game.inventoryLimit}個です: ${held}`);
+        }
         shop.phase = "exchange";
         renderShop();
         renderItems();
@@ -2154,7 +2322,7 @@
       log(error.message, "bad");
       return;
     }
-    tracker.shopPurchase(game, shop.item.key);
+    if (state.mode !== "tutorial") tracker.shopPurchase(game, shop.item.key);
     purchased(shop.item, result);
   }
 
@@ -2180,7 +2348,7 @@
     shop.phase = "wait";
     afterChange();
     renderShop();
-    if (config.shop_purchase_wait === false) return closeShop();
+    if (config.shop_purchase_wait === false || state.mode === "tutorial") return closeShop(); // (the tutorial goes on at once)
     shop.waitUntil = performance.now() + C.PURCHASE_MESSAGE_SECONDS * 1000;
   }
 
@@ -2188,7 +2356,7 @@
     const shop = state.shop;
     if (!shop || shop.phase === "wait" || performance.now() < shop.readyAt) return;
     audio.effect("shop_no.mp3");
-    log(shop.phase === "exchange" ? "購入を諦めました。ポイントは消費されません。" : "ショップを退出しました。");
+    log(shop.phase === "exchange" ? "購入を諦めました。ポイントは消費されません。" : "ショップを退出しました");
     closeShop();
   }
 
@@ -2307,7 +2475,7 @@
     timeout: () => ["ゲームオーバー！ 残り時間が0秒になりました。", ""],
     zero: () => ["ゲームオーバー！ 0除算を行おうとしました。", "Guiltyyyyyy!!!!!!!"],
     give_up: () => ["ゲームオーバー！ ギブアップしました。", ""],
-    clear: () => ["GAME CLEAR！ クリア時のリザルト", state.freePlay ? "括弧内はクリア後の自由プレイ分です。" : ""],
+    clear: () => ["GAME CLEAR！ クリア時のリザルト", state.freePlay ? "括弧内はクリア後の自由プレイ分です" : ""],
   };
 
   // reason: how the game stopped. A cleared game is kept as a clear, however its free play ended.
@@ -2354,7 +2522,7 @@
       setBusy(false);
       renderTitle();
       show("title-screen");
-      $("save-status").textContent = saved ? "クリアの記録を保存しました。" : "このブラウザでは記録を保存できませんでした。";
+      $("save-status").textContent = saved ? "クリアの記録を保存しました" : "このブラウザでは記録を保存できませんでした";
       return;
     }
     showResult(game, shownReason, seconds, beaten, saved);
@@ -2369,7 +2537,7 @@
     const [headline, sub] = HEADLINES[reason](game);
     $("result-headline").textContent = headline;
     $("result-sub").textContent = game.clearResult
-      ? `クリア済み（自由プレイ）・難易度: ${game.difficulty.name}${commandLabel(state.commands)}　括弧内はクリア後の自由プレイ分です。`
+      ? `クリア済み（自由プレイ）・難易度: ${game.difficulty.name}${commandLabel(state.commands)}　括弧内はクリア後の自由プレイ分です`
       : sub || `難易度: ${game.difficulty.name}${commandLabel(state.commands)}`;
     const stats = $("result-stats");
     stats.textContent = "";
@@ -2407,7 +2575,7 @@
     }
     $("result-bests").textContent = [
       beaten.length ? `自己ベスト更新！ ${beaten.join(" / ")}` : "",
-      saved ? "" : "このブラウザでは記録を保存できませんでした。",
+      saved ? "" : "このブラウザでは記録を保存できませんでした",
     ].filter(Boolean).join("　");
     const unlocked = tracker.thisGame;
     $("result-achievements").textContent = unlocked.length
@@ -2468,7 +2636,7 @@
   function showClearScreen(game) {
     const result = game.clearResult;
     $("result-headline").textContent = "GAME CLEAR！ 数字と演算子を解き放ちました！";
-    $("result-sub").textContent = "クリア時の成績を確定しました。";
+    $("result-sub").textContent = "クリア時の成績を確定しました";
     const stats = $("result-stats");
     stats.textContent = "";
     for (const [label, text] of [
@@ -2691,8 +2859,8 @@
     const ring = $("boss-ring");
     ring.style.strokeDasharray = `${RING}`;
     ring.style.strokeDashoffset = `${-RING * (1 - left)}`; // what is lost opens clockwise from the top
-    ring.classList.toggle("half", left < 0.5 && !frenzyShown(boss, left));
-    ring.classList.toggle("low", frenzyShown(boss, left));
+    ring.classList.toggle("half", left < 0.5 && !boss.frenzy);
+    ring.classList.toggle("low", boss.frenzy);
     $("boss-name").textContent = `${def.title} ${def.upper}（${def.name}）`;
     $("boss-target").textContent = `${def.target}を作れ！`;
     renderBossHp(boss, left);
@@ -2873,7 +3041,15 @@
       setBusy(true);
       state.clock.pause(performance.now());
     }
-    await frenzyPulse(() => state.boss === boss, () => frenzyRed(boss)); // red with the third beat
+    // With the third beat the frenzy begins (BossFight.enterFrenzy: Ε's parts come back, every hindrance) and
+    // the board shows it: nothing of it is seen before.
+    await frenzyPulse(() => state.boss === boss, () => {
+      boss.enterFrenzy();
+      frenzyRed(boss);
+      renderStack();
+      updatePreview();
+    });
+    if (state.boss === boss) boss.enterFrenzy(); // (stopped before the third beat: it has begun all the same)
     await sleep(500);
     if (own && state.boss === boss && !boss.done && !state.ending) {
       setBusy(false);
@@ -2993,6 +3169,10 @@
     // Only digits: one number or nothing (プリミティブ！), known at once without searching.
     const digitsOnly = C.digitsOnlyAnswer(cards, options.target ?? 10);
     if (digitsOnly) return digitsOnly;
+    // Digits and one + or * card: two numbers at most, also known at once (C.singleOperatorAnswer).
+    // (Not in Γ's fight, where ÷√π takes no card: more can be written there.)
+    const single = freeRootPi() ? null : C.singleOperatorAnswer(cards, options.target ?? 10);
+    if (single) return single;
     const first = await C.findTenExpressionAsync(cards, options);
     if (first) return { expression: first, proven: false };
     if (options.cancelled && options.cancelled()) return { expression: null, proven: false, cancelled: true };
@@ -3004,7 +3184,7 @@
   const freeRootPi = () => Boolean(state.boss && state.boss.def.freeRootPi);
   const wildGamma = () => Boolean(state.boss && state.boss.def.wildGamma); // a wild operator may be Γ (Γ's)
   // ちなみに… when no 10 was found: proven none, or not found (the search could not go through everything).
-  const noTenText = (proven, what = "10") => (proven ? `このスタックからは、どうやっても${what}を作れませんでした。`
+  const noTenText = (proven, what = "10") => (proven ? `このスタックからは、どうやっても${what}を作れませんでした`
     : `このスタックから作れる${what}は見つかりませんでした。すべての式は調べきれませんでした。`);
 
   // 癒しのアミュレット filled a heart (BossFight.mendStep).
@@ -3012,8 +3192,8 @@
     renderItems();
     const box = $("boss-life").getBoundingClientRect();
     C.floatLabel("+1", box.left + box.width / 2, box.top - 4, "#d33a2f");
-    log(`癒しのアミュレットでHPが1回復しました（${boss.lives}/${boss.maxLives}）。`, "good", { hold: true }); // after the draw cleared the log
-    if (broke) log("癒しのアミュレットが砕けた。", "bad", { hold: true });
+    log(`癒しのアミュレットでHPが1回復しました（${boss.lives}/${boss.maxLives}）`, "good", { hold: true }); // after the draw cleared the log
+    if (broke) log("癒しのアミュレットが砕けた", "bad", { hold: true });
   }
 
   // The attack: boss_attack_charge warns (the cards blink like a bulb, faster and faster), then
@@ -3058,7 +3238,7 @@
     const outcome = boss.attack();
     // Guarded (プロテクトプロンプト): boss_guard instead of the impact.
     audio.effect(outcome.guarded ? "boss_guard.mp3" : "boss_attack_impact.mp3");
-    if (outcome.guarded) log(`プロテクトプロンプトが ${boss.def.upper} の攻撃を防ぎました。`, "good", { hold: true });
+    if (outcome.guarded) log(`プロテクトプロンプトが ${boss.def.upper} の攻撃を防ぎました`, "good", { hold: true });
     else {
       view.attacked(boss, outcome);
       bossFlash();
@@ -3090,7 +3270,7 @@
   const VIEWS = {
     parity: {
       frenzyText: "いつスタックが切り替わるか分からない。切り替わるたびに、次の切り替えまで使えない数字が送り込まれる",
-      frenzyLog: "切り替えの時期が読めなくなり、切り替わるたびに、次の切り替えまで使えない数字を送り込んでくる。",
+      frenzyLog: "切り替えの時期が読めなくなり、切り替わるたびに、次の切り替えまで使えない数字を送り込んでくる",
       // The present stack shrinks away into the reserve (below the board, left); the waiting one comes
       // out of it into the rack. (The DOM still shows the old stack when this is called.)
       attacked(boss, outcome) {
@@ -3133,20 +3313,20 @@
   // ---------- Γ's own view (gamma): a card of the stack turned into Γ (and, in the frenzy, a digit into Γn) ----------
   VIEWS.gamma = {
     frenzyText: "反撃のたびに、カードを Γ に変えるだけでなく、数字を1枚 Γn に変えてくる",
-    frenzyLog: "反撃のたびに、カードを Γ に変えるだけでなく、数字を1枚 Γn に変えてくるようになった。",
+    frenzyLog: "反撃のたびに、カードを Γ に変えるだけでなく、数字を1枚 Γn に変えてくるようになった",
     attacked(boss, outcome) {
       const name = boss.def.upper;
       if (outcome.empty) {
-        log(`${name} の反撃：スタックは空っぽ。変えるカードがなかった！`, "good", { hold: true });
+        log(`${name} の反撃：空を切った`, "note-line", { hold: true }); // (as when every card is already Γ)
         tracker.unlock("empty_fort"); // 空城の計
         return;
       }
       if (!outcome.changed.length) {
-        log(`${name} の反撃：空を切った。`, "note-line", { hold: true });
+        log(`${name} の反撃：空を切った`, "note-line", { hold: true });
         return;
       }
       this.hit(outcome.changed);
-      log(`${name} の反撃：${this.what(outcome.changed)}変わった。`, "bad", { hold: true });
+      log(`${name} の反撃：${this.what(outcome.changed)}変わった`, "bad", { hold: true });
       this.cruel(outcome.changed);
     },
     // The frenzy's second blow (a moment after the first, without a second charge, as Β's).
@@ -3159,7 +3339,7 @@
       bossFlash();
       state.kick = 1.4;
       this.hit(changed);
-      log(`${boss.def.upper} の追撃：${this.what(changed)}変わった。`, "bad", { hold: true });
+      log(`${boss.def.upper} の追撃：${this.what(changed)}変わった`, "bad", { hold: true });
       this.cruel(changed);
     },
     // 非道: a wild card turned into Γ.
@@ -3255,6 +3435,7 @@
         const [nx, ny] = partNode(index);
         lines += `<line class="part-link" data-part="${part.key}" x1="${ax.toFixed(1)}" y1="${ay.toFixed(1)}" x2="${nx.toFixed(1)}" y2="${ny.toFixed(1)}"/>`;
         nodes += `<g class="part-node" data-part="${part.key}" transform="translate(${nx.toFixed(1)} ${ny.toFixed(1)})">`
+          + `<text class="part-accent" x="${NODE_R + 3}" y="${-NODE_R + 4}">&gt;</text>`
           + `<circle class="node-now" r="${NODE_R + 8}"/><circle class="node-alert" r="${NODE_R + 4}"/><circle class="node-back" r="${NODE_R}"/>`
           + `<circle class="node-track" r="${NODE_R}"/><circle class="node-ring" r="${NODE_R}" transform="rotate(-90)"`
           + ` stroke-dasharray="${NODE_LENGTH.toFixed(2)}"/>`
@@ -3274,6 +3455,7 @@
       node.classList.toggle("now", now);
       node.classList.toggle("hindering", hindrances.has(part.key));
       node.classList.toggle("broken", broken);
+      node.classList.toggle("accented", kind.accents.has(part.key)); // アクセント: its turns are doubled
       node.querySelector(".part-hp").textContent = broken ? "×" : kind.hp[part.key];
       const left = kind.hp[part.key] / C.CHORUS.partHp;
       const ring = node.querySelector(".node-ring");
@@ -3285,6 +3467,7 @@
       pill.classList.toggle("hindering", hindrances.has(part.key));
       pill.classList.toggle("now", now);
       pill.classList.toggle("broken", broken);
+      pill.classList.toggle("accented", kind.accents.has(part.key));
       pill.querySelector("span").textContent = broken ? "×" : kind.hp[part.key];
       pill.style.setProperty("--left", `${Math.round(left * 100)}%`);
       pill.classList.toggle("half", left < 0.5 && left >= 0.25);
@@ -3422,13 +3605,16 @@
       const turn = C.turnAt(t);
       const left = (turn + 1) * C.CHORUS.turn - t;
       const next = (turn + 1) % turns;
-      if (left <= C.CHORUS.chargeBefore && conductor.charged !== next && !conductor.pending && !state.ending && !boss.entering) {
+      // (Not while the frenzy shows itself: the turn changes after it, with its impact.)
+      if (left <= C.CHORUS.chargeBefore && conductor.charged !== next && !conductor.pending && !state.ending && !boss.entering
+          && !state.frenzyShowing) {
         conductor.charged = next;
         conductor.charging = true;
         conductor.pending = true;
         renderAttackGauge(boss);
         Promise.all([audio.effect("boss_attack_charge.mp3"), sleep(550)])
           .then(() => sleep(C.CHORUS.impactGap * 1000))
+          .then(() => state.frenzyShowing) // a frenzy that began meanwhile shows first
           .then(() => {
             conductor.pending = false;
             conductor.charging = false;
@@ -3438,7 +3624,7 @@
       // The impact may land a little before the music's own change: the turn is then already the next one,
       // which is not a reason to change it back (that gave the impact twice).
       const ahead = boss.kind.musicTurn === next && left <= C.CHORUS.chargeBefore + 1;
-      if (!conductor.pending && turn !== boss.kind.musicTurn && !ahead) {
+      if (!conductor.pending && turn !== boss.kind.musicTurn && !ahead && !state.frenzyShowing) {
         conductor.charging = false;
         turnChange(boss, turn);
       }
@@ -3605,6 +3791,10 @@
   // what it brings — the part to break and its hindrance, the body to strike, or the chance.
   function turnChange(boss, musicTurn) {
     const outcome = boss.kind.switchTo(musicTurn);
+    // フェルマータ's turn: the time stands still in it; after it, the clock goes on (unless something else holds
+    // it now: the shop, the pause, a show — they set it going again themselves).
+    if (outcome.by === "fermata") state.clock.pause(performance.now());
+    else if (!state.shop && !state.busy && !state.paused) resumeClock();
     if (boss.def.key === "5" && outcome.chanceRun >= 3) tracker.unlock("my_turn"); // ずっと俺のターン
     if (outcome.part && outcome.part.key === "pillar" && outcome.hinders && !outcome.guarded) holdInput(1000); // 縦の柱
     releaseFrozen();
@@ -3616,22 +3806,22 @@
     audio.effect(outcome.guarded ? "boss_guard.mp3" : "boss_attack_impact.mp3");
     bossFlash();
     state.kick = Math.max(state.kick || 0, 1.2);
-    const by = outcome.by === "fermata" ? "フェルマータ：" : outcome.by === "unison" ? "ユニゾン：" : "";
+    const by = outcome.by === "fermata" ? "フェルマータ（時間が止まる）：" : outcome.by === "unison" ? "ユニゾン：" : "";
     let title;
     let text;
     let tone;
     if (boss.frenzy) {
       [title, text, tone] = [part ? `${part.numeral} ${part.name}` : "怒り狂っている", "すべての妨害が降りかかる：本体を叩け！", "hinder"];
-      log(`${boss.def.upper} の攻撃：${part ? `${part.numeral} ${part.name}の番。` : "怒り狂っている。"}`, "bad", { hold: true }); // the hindrances are on the screen
+      log(`${boss.def.upper} の攻撃：${part ? `${part.numeral} ${part.name}の番` : "怒り狂っている"}`, "bad", { hold: true }); // the hindrances are on the screen
     } else if (!part) {
       [title, text, tone] = [`${by}チャンス！`, "残る部位をまとめて破壊せよ！", "chance"];
       log(`${by}チャンス！ 作った数が、残るすべての部位に届く。`, "good", { hold: true });
     } else if (outcome.guarded) {
       [title, text, tone] = [`${by}${part.numeral} ${part.name}`, "妨害をプロテクトプロンプトで防いだ", "guarded"];
-      log(`${by}プロテクトプロンプトが ${part.numeral} ${part.name}の妨害を防ぎました。`, "good", { hold: true });
+      log(`${by}プロテクトプロンプトが ${part.numeral} ${part.name}の妨害を防ぎました`, "good", { hold: true });
     } else if (outcome.hinders) {
       [title, text, tone] = [`${by}${part.numeral} ${part.name}`, `妨害：${boss.kind.hindranceText(part)}`, "hinder"];
-      log(`${by}${boss.def.upper} の攻撃：${part.numeral} ${part.name}の番。`, "bad", { hold: true }); // its hindrance is on the screen
+      log(`${by}${boss.def.upper} の攻撃：${part.numeral} ${part.name}の番`, "bad", { hold: true }); // its hindrance is on the screen
     } else {
       [title, text, tone] = [`${by}${part.numeral} ${part.name}`, "本体を叩け！", "open"];
       log(`${by}${part.numeral} ${part.name}の番。この部位は壊れている：本体を叩け！`, "good", { hold: true });
@@ -3731,15 +3921,14 @@
       .finished.catch(() => {}).then(() => ghost.remove());
   }
 
-  // Red (low) from the very strength at which the frenzy comes (boss.js: hp ≤ hp·frenzyAt), as it comes.
-  const frenzyShown = (boss, left) => left <= boss.frenzyAt + 1e-9;
+  // (The ring and the tag are red in the frenzy: from its third beat, when it begins, as all of it shows.)
 
   // The boss's strength left, on a tag at the foot of its ring, in the ring's colour. A blow counts it down.
   function renderBossHp(boss, left) {
     const box = $("boss-hp");
     const now = Math.max(0, Math.ceil(boss.hp - 1e-9)); // whole numbers (a draw may take 0.1)
-    box.classList.toggle("half", left < 0.5 && !frenzyShown(boss, left));
-    box.classList.toggle("low", frenzyShown(boss, left));
+    box.classList.toggle("half", left < 0.5 && !boss.frenzy);
+    box.classList.toggle("low", boss.frenzy);
     box.querySelector(".hp-max").textContent = `/ ${boss.def.hp}`;
     const number = box.querySelector(".hp-now");
     const arena = state.arena;
@@ -3811,7 +4000,7 @@
     if (!boss) return;
     if (!state.game.stack.length && !boss.kind.bag.length) {
       audio.effect("error.mp3");
-      return log("入れるカードも、出すカードもありません。", "bad");
+      return log("入れるカードも、出すカードもありません", "bad");
     }
     endScratch();
     rememberFormula(); // ↶ 復元 brings it back
@@ -3901,7 +4090,7 @@
     game.inventory.splice(position - 1, 1);
     boss.usePower();
     audio.effect("item.mp3");
-    log(`アイテム発動: 力の札　次の${boss.power}回、作ったときのダメージが2倍です。`, "item-line");
+    log(`アイテム発動: 力の札　次の${boss.power}回、作ったときのダメージが2倍です`, "item-line");
     afterChange(source || $("items"));
   }
 
@@ -4094,7 +4283,9 @@
     // its multiplier, which grows with each 芸術点 as the points do (the sounds as in Make10モード).
     // 力の札 comes last, as one more award that doubles it.
     power.hidden = false;
-    let times = multiplier;
+    // The attack's multiplier is the points before ポイント増幅器 (it doubles the points shown, not the attack:
+    // that is 力の札's). multiplier: the amplifier's ×2 or ×1, for the points.
+    let times = 1;
     // The = and the attack's value are there from the start, and change with each award.
     const showTimes = () => {
       power.querySelector(".times").textContent = `×${times}`;
@@ -4112,16 +4303,17 @@
     // (in the frenzy, halves it). The points stay.
     const heartCut = at ? at.heart : null;
     const flat = heartCut !== null;
-    // 力の札 comes first, so 妨害Ⅴ takes that back too.
+    // 力の札, then Ε's アクセント; 妨害Ⅴ always last, so it takes them back too.
+    const accent = Boolean(at && at.accent);
     const chips = [...awards.map(([title, points]) => ({ title, points })), ...(doubled ? [{ title: "力の札", double: true }] : []),
-                   ...(flat ? [{ title: "妨害Ⅴ", flat: true }] : [])];
+                   ...(accent ? [{ title: "アクセント", double: true, accent: true }] : []), ...(flat ? [{ title: "妨害Ⅴ", flat: true }] : [])];
     for (const [index, chip] of chips.entries()) {
       await sleep(chip.flat ? 700 : 500);
       const element = document.createElement("span");
       const after = heartCut === 0 ? 1 : times * heartCut;
       // In its turn it sets the multiplier (×3 → ×1); in the frenzy it is a factor of its own (×0.5).
       const cut = heartCut === 0 ? `×${times} → ×1` : `×${heartCut}`;
-      element.textContent = chip.double ? "力の札 ×2" : chip.flat ? `妨害Ⅴ ${cut}` : `${awardLabel(chip.title)}+${chip.points}`;
+      element.textContent = chip.accent ? "アクセント ×2" : chip.double ? "力の札 ×2" : chip.flat ? `妨害Ⅴ ${cut}` : `${awardLabel(chip.title)}+${chip.points}`;
       if (chip.double) element.className = "double";
       if (chip.flat) element.className = "hindered";
       list.append(element);
@@ -4135,7 +4327,7 @@
       if (chip.double) {
         times *= 2;
       } else {
-        times += chip.points * multiplier;
+        times += chip.points;
         shown += chip.points * multiplier;
         setPoints(shown, { pulse: true });
       }
@@ -4240,7 +4432,7 @@
     const price = entry.price + game.priceExtra; // Ε's 中の腕
     if (game.points < price) {
       audio.effect("error.mp3");
-      return log("ポイントが足りません。", "bad");
+      return log("ポイントが足りません", "bad");
     }
     game.points -= price;
     game.lastDiscount = null;
@@ -4358,8 +4550,8 @@
     const text = $("boss-continue-text");
     text.textContent = "";
     if (can) text.append(primeCard(digit, primes), "を1つ使って、コンティニューしますか？");
-    else if (boss.continues >= RULES.CONTINUES) text.append("この戦いでは、もうコンティニューできない。");
-    else text.append(primeCard(digit, 0), "が足りない。");
+    else if (boss.continues >= RULES.CONTINUES) text.append("この戦いでは、もうコンティニューできない");
+    else text.append(primeCard(digit, 0), "が足りない");
     $("boss-continue-label").textContent = `コンティニュー（${RULES.CONTINUES - boss.continues}/${RULES.CONTINUES}）`;
     $("boss-continue-yes").hidden = !can;
     panel.querySelector(".boss-continue-note").hidden = !can;
@@ -4674,9 +4866,9 @@
     const { answer, target, proven } = await findAnyTarget(usable, [game.target, ...game.weakSpots], 5, null,
                                                            { deepShare: 0.6, cancelled, maxConcat: 5 });
     if (cancelled()) return null;
-    return answer ? `ちなみに ${speedStackText(cards)} は ${pretty(answer)} = ${target} でした。`
-      : proven ? `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は、どうやってもありませんでした。`
-        : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした。`;
+    return answer ? `ちなみに ${speedStackText(cards)} は ${pretty(answer)} = ${target} でした`
+      : proven ? `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は、どうやってもありませんでした`
+        : `ちなみに ${speedStackText(cards)} から${targetsText(game)}を作る式は見つかりませんでした`;
   }
 
   function bossFinish(won, why = "") {
@@ -4805,7 +4997,7 @@
     if (answer.result === "unmet") return null; // its time has not come: a wrong command like any other
     if (answer.result === "used") {
       audio.effect("error.mp3");
-      commandStatus("title-command-status", "その鍵は、もう差し込まれている。", true);
+      commandStatus("title-command-status", "その鍵は、もう差し込まれている", true);
       return true;
     }
     C.saveProfile(storage, profile);
@@ -4919,8 +5111,8 @@
     const place = C.temple(profile, digit);
     $("temple-name").textContent = `${C.TEMPLE_NAMES[Number(digit)]}の神殿`;
     const proving = Boolean(def) && !place.opened;
-    $("temple-words").innerHTML = !def ? "この神殿は、まだ静まり返っている。"
-      : proving ? "愛した数字と<br>集めた演算子を以て<br>約束の理を示せ" : "約束の理は示された。";
+    $("temple-words").innerHTML = !def ? "この神殿は、まだ静まり返っている"
+      : proving ? "愛した数字と<br>集めた演算子を以て<br>約束の理を示せ" : "約束の理は示された";
     $("temple-cards").hidden = !proving;
     $("temple-form").hidden = !proving;
     if (proving) {
@@ -4948,7 +5140,7 @@
       $("temple-boss-record").textContent = place.fights
         ? `挑戦 ${place.fights}回・撃破 ${place.wins}回（ノーコンティニュー ${place.winsNoContinue}回）`
           + (best ? `・最速 ${Math.floor(best / 60)}分${Math.floor(best % 60)}秒` : "")
-        : "まだ挑んでいない。";
+        : "まだ挑んでいない";
       const primes = $("temple-boss-primes");
       primes.textContent = "";
       primes.append("コンティニューに使う ", primeCard(digit, C.primeCount(profile, digit)));
@@ -5019,7 +5211,7 @@
     const row = C.letters(profile).map((each, index) =>
       `<b class="${each ? "got" : ""}${index === Number(digit) ? " this" : ""}">${each || "·"}</b>`).join("");
     box.innerHTML = `<div class="letter-tile">${letter}</div><div class="letter-text">`
-      + `<p>${news.letter ? `鍵の文字「${letter}」を手に入れた。` : `鍵の文字「${letter}」（獲得済み）`}</p>`
+      + `<p>${news.letter ? `鍵の文字「${letter}」を手に入れた` : `鍵の文字「${letter}」（獲得済み）`}</p>`
       + `<p class="letter-row">${row}</p></div>`;
     box.hidden = false;
     box.classList.remove("on");
@@ -5269,7 +5461,7 @@
     state.speed = null;
     renderTitle();
     show("title-screen");
-    $("save-status").textContent = "スピードモードをやめました（記録はしていません）。";
+    $("save-status").textContent = "スピードモードをやめました（記録はしていません）";
   }
 
   function endSpeed() {
@@ -5333,7 +5525,7 @@
     $("result-trivia").hidden = !lines.length;
     $("result-trivia-text").textContent = lines.join("\n");
     $("result-bests").textContent = [beaten && best ? `自己ベスト更新！（前回 ${best}P）` : beaten ? "初記録！" : "",
-                                     saved ? "" : "このブラウザでは記録を保存できませんでした。"].filter(Boolean).join("　");
+                                     saved ? "" : "このブラウザでは記録を保存できませんでした"].filter(Boolean).join("　");
     const unlocked = tracker.thisGame;
     $("result-achievements").textContent = unlocked.length
       ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
@@ -5391,7 +5583,7 @@
       audio.effect("boss_attack_impact.mp3");
       state.kick = 1.4;
       VIEWS.gamma.hit([{ card, from: card.from }]);
-      log(`Γ の攻撃：${cardLabel(card.from)} が Γ に変わった。`, "bad");
+      log(`Γ の攻撃：${cardLabel(card.from)} が Γ に変わった`, "bad");
       setBusy(false);
       updatePreview();
       $("formula").focus();
@@ -5438,13 +5630,73 @@
     log(step.title, "heading");
     for (const line of step.lines) log(withKeys(line));
     $("log").scrollTop = 0; // the instructions are read from the top
+    if (step.shop) { // the points given for the step, and the item slots (a game's own)
+      game.points = step.shop.points;
+      document.querySelector(".points-line").hidden = false;
+      $("items").hidden = false;
+      setPoints(game.points);
+      renderItems();
+    }
     updatePreview();
     if (step.demo && tutorial.demo) tutorial.demo(step.demo);
+  }
+
+  // A shop step of the tutorial: 「次をドロー」 opens its shop (the items not bought yet), then tells what next.
+  async function tutorialShop() {
+    const practice = state.practice;
+    const game = state.game;
+    const { shop } = practice.step;
+    const onStack = { wild_number: C.WILD_NUMBER, root_operator: "√" };
+    const bought = (key) => (key === "unleashed_number" ? game.numbersUnleashed : key === "unleashed_operator" ? game.operatorsUnleashed
+      : game.inventory.some((held) => held.key === key) || game.stack.some((card) => card.symbol === onStack[key]));
+    const offers = shop.offers.filter((key) => !(shop.clear && bought(key))).map((key) => C.ITEM_BY_KEY[key]);
+    const wanted = () => (shop.want || []).some(bought); // the items the step is made for (any one of them)
+    await runShop(offers);
+    if (state.game !== game || state.practice !== practice) return;
+    if (shop.clear && game.clearResult) {
+      practice.shopDone = true;
+      return tutorialClear(practice.step);
+    }
+    const [done, not] = practice.step.afterShop;
+    const lines = shop.clear ? (game.numbersUnleashed || game.operatorsUnleashed ? done : not) : wanted() ? done : not;
+    if (!shop.clear && wanted()) practice.shopDone = true;
+    for (const line of lines) log(withKeys(line), "good");
+    if (lines === done && practice.step.explain) { // what was bought, and that only
+      for (const key of shop.want.filter(bought)) log(withKeys(practice.step.explain[key]), "good");
+    }
+    updatePreview();
+  }
+
+  // Both 解き放たれた○○ bought in the tutorial: what a clear looks like, then a 10 with the wild cards.
+  async function tutorialClear(step) {
+    const game = state.game;
+    audio.effect("Allclear.mp3");
+    showStage();
+    state.stagePhase = "result";
+    const stamp = stageNote("GAME CLEAR！", "stage-stamp wide");
+    await sleep(260);
+    if (state.game !== game) return;
+    $("stage").classList.add("shake");
+    setTimeout(() => $("stage").classList.remove("shake"), 400);
+    if (FX.particles) state.flash = 1;
+    state.kick = 1.6;
+    const box = stamp.getBoundingClientRect();
+    burstAt(box.left + box.width / 2, box.top + box.height / 2, 44, 1.3);
+    stageNote("数字と演算子を解き放ちました！", "award");
+    for (const line of step.cleared) {
+      log(withKeys(line), "good");
+      stageNote(line);
+    }
+    updatePreview();
   }
 
   function practiceDraw() {
     const practice = state.practice;
     const game = state.game;
+    if (state.mode === "tutorial" && practice.step.shop && !practice.shopDone) {
+      tutorialShop();
+      return;
+    }
     if (state.mode === "tutorial" && practice.step.draw && !practice.drawn) {
       practice.drawn = true;
       const card = game.addStackItem(practice.step.draw);
@@ -5456,8 +5708,8 @@
       updatePreview();
       return;
     }
-    log("式を入力してください。" + (state.mode === "tutorial" && practice.step.draw
-      ? "このステップでは、もうドローは必要ありません。" : ""));
+    log(state.mode === "tutorial" && practice.step.draw
+      ? "式を入力してください。このステップでは、もうドローは必要ありません。" : "式を入力してください");
   }
 
   async function practiceSubmit(formula) {
@@ -5476,6 +5728,14 @@
         updatePreview();
         return;
       }
+    }
+    // The clear step: its 10 comes after both 解き放たれた○○ (with only the numbers, two wild digits are 10).
+    if (state.mode === "tutorial" && practice.step.shop && practice.step.shop.clear && !game.clearResult) {
+      audio.effect("error.mp3");
+      setFormula("");
+      log(practice.step.beforeClear, "bad");
+      updatePreview();
+      return;
     }
     let result;
     try {
@@ -5590,7 +5850,7 @@
     jingle("quiz_clear.mp3"); // 一問一答's jingle
     tracker.tutorialCleared();
     state.game = null;
-    showInfo("チュートリアル完了！", TUTORIAL.summary.map((line) => ["p", withKeys(line)]),
+    showInfo("チュートリアル完了！", C.webTutorialSummary(TUTORIAL.summary).map((line) => ["p", withKeys(line)]),
              [["タイトルへ", "gold", () => { renderTitle(); show("title-screen"); }]]);
   }
 
@@ -5605,6 +5865,7 @@
     endScratch();
     closeWildMenu();
     renderPauseStats(game);
+    renderSettings();
     $("pause-screen").hidden = false;
     $("pause-resume").focus();
   }
@@ -5665,7 +5926,7 @@
       return;
     }
     jingle("gameover.mp3");
-    log(`${state.practice.problem.title}をギブアップしました。`, "bad");
+    log(`${state.practice.problem.title}をギブアップしました`, "bad");
     awaitNext("問題一覧へ", showQuizMenu);
   }
 
@@ -5719,7 +5980,7 @@
     $("mode-label").textContent = `一問一答：${problem.title}`;
     $("draw-info").textContent = "一問一答";
     log(problem.title, "heading");
-    log("すべてのカードを使って10を作ってください。");
+    log("すべてのカードを使って10を作ってください");
     log("制限時間はありません。間違えても何度でもやり直せます。");
     updatePreview();
   }
@@ -5779,11 +6040,12 @@
     ] };
   }
   // 巡礼モード: told as little as possible. Its tab is there from the start, as 「？？？」 until the mode
-  // opens; its second page hints (vaguely) at the four keys, not where they are.
+  // opens, with one page: the four keys (hinted vaguely, not where they are). What the mode is (the first
+  // page) is told only once the door has opened.
   function pilgrimageManual() {
     const open = pilgrimageOpen();
-    return { key: "pilgrimage", title: open ? "巡礼" : "？？？", pages: [
-      { title: open ? "巡礼" : "？？？", link: null, figure: [], lines: [
+    const pages = [
+      { title: "巡礼", link: null, figure: [], lines: [
         "十の神殿には、それぞれ主が棲む。",
         "約束の理を示した者だけが、主の前に立つことができる。",
         "主は、自らの数を求める。その数を作れば、刃は主に届く。",
@@ -5802,7 +6064,8 @@
         "神託を紡ぎ、命を下すべき場にて詠唱せよ。",
         "その場は、初めより汝の眼前にある。",
       ] },
-    ] };
+    ];
+    return { key: "pilgrimage", title: open ? "巡礼" : "？？？", pages: open ? pages : pages.slice(1) };
   }
   const pilgrimageOpen = () => Boolean(profile.pilgrimage && profile.pilgrimage.open) || DEV_BOSS;
 
@@ -6105,8 +6368,21 @@
     for (const type of ["blur", "focus"]) window.addEventListener(type, () => setTimeout(markActive, 0));
     document.addEventListener("visibilitychange", markActive);
     markActive();
-    $("bgm-volume").addEventListener("change", () => setVolume("bgm", $("bgm-volume"), $("bgm-value")));
-    $("se-volume").addEventListener("change", () => setVolume("se", $("se-volume"), $("se-value")));
+    for (const prefix of ["", "pause-"]) {
+      $(`${prefix}bgm-volume`).addEventListener("change", (event) => setVolume("bgm", event.target));
+      $(`${prefix}se-volume`).addEventListener("change", (event) => setVolume("se", event.target));
+      $(`${prefix}shop-taps`).addEventListener("change", (event) => {
+        config.shop_taps = Number(event.target.value);
+        C.saveConfig(storage, config);
+        renderSettings();
+        if (state.shop) renderShop();
+      });
+      $(`${prefix}shop-wait`).addEventListener("change", (event) => {
+        config.shop_purchase_wait = event.target.checked;
+        C.saveConfig(storage, config);
+        renderSettings();
+      });
+    }
     $("make10-music").addEventListener("change", chooseMusic);
     $("export-save").addEventListener("click", exportSave);
     $("import-save").addEventListener("click", () => $("import-file").click());
@@ -6124,9 +6400,11 @@
       giveUp();
     });
     // While paused, the keys are the pause screen's only (nothing reaches the game): Enter or Esc goes on.
+    // On its settings the keys do their usual work there (← → on a volume, Space on the check).
     window.addEventListener("keydown", (event) => {
       if (!state.paused) return;
-      event.preventDefault();
+      const setting = event.target.closest && event.target.closest(".pause-settings");
+      if (!setting || event.key === "Enter" || event.key === "Escape") event.preventDefault();
       event.stopImmediatePropagation();
       if (!event.repeat && (event.key === "Enter" || event.key === "Escape")) closePause();
     }, { capture: true });
@@ -6149,12 +6427,7 @@
     $("mode-cancel").addEventListener("click", endScratch);
     $("shop-leave").addEventListener("click", leaveShop);
     $("shop-lock").addEventListener("click", toggleShopLock);
-    $("shop-wait").checked = config.shop_purchase_wait !== false;
     $("show-shop-lock").checked = config.show_shop_lock === true;
-    $("shop-wait").addEventListener("change", () => {
-      config.shop_purchase_wait = $("shop-wait").checked;
-      C.saveConfig(storage, config);
-    });
     $("show-shop-lock").addEventListener("change", () => {
       config.show_shop_lock = $("show-shop-lock").checked;
       C.saveConfig(storage, config);
@@ -6256,7 +6529,12 @@
         event.stopPropagation();
         state.next();
       } else if (state.shop) {
-        if (/^[1-9]$/.test(event.key)) buyOffer(Number(event.key) - 1);
+        // 1〜9 choose (the same again buys); Enter buys the one chosen (none: leaves); Esc leaves, or lets go
+        // of the one being given a place for.
+        const shop = state.shop;
+        if (/^[1-9]$/.test(event.key)) selectOffer(Number(event.key) - 1);
+        else if (event.key === "Enter" && shop.selected !== null && shop.phase === "buy") buyOffer(shop.selected);
+        else if (event.key === "Escape" && shop.phase === "exchange") selectOffer(shop.selected);
         else if (event.key === "Enter" || event.key === "Escape") leaveShop();
         else return;
         event.preventDefault();
@@ -6376,5 +6654,7 @@
     window.CreaTEN.testRefresh = () => afterChange();
     window.CreaTEN.testAudio = audio;
     window.CreaTEN.testGammaGuide = () => startGammaGuide();
+    window.CreaTEN.testShop = (offers = null) => runShop(offers);
+    window.CreaTEN.testRenderShop = () => renderShop();
   }
 })();

@@ -298,6 +298,39 @@
     return wild >= 0 ? { expression: String(goal), proven: false } : { expression: null, proven: true };
   }
 
+  // Digits and a single + or * card: the formula is one number, or two numbers joined by it (X+Y, X*Y; each
+  // number's digits on their own cards, a leading 0 only alone). For a whole-number target that is a short
+  // list to check (X from 0 to the target, or the target's divisors), instead of joining the digits every
+  // way they can be. { expression, proven } with the fewest cards, or null when the cards are anything else.
+  // (- and / are left to the search: X−Y and X/Y have no such short list.)
+  function singleOperatorAnswer(items, target) {
+    const digitLike = (item) => isDigit(item.symbol) || item.symbol === WILD_NUMBER;
+    const operators = items.filter((item) => !digitLike(item));
+    if (operators.length !== 1 || !["+", "*"].includes(operators[0].symbol)) return null;
+    const goal = Number(target);
+    if (!Number.isSafeInteger(goal) || goal < 1) return null;
+    const digits = items.filter(digitLike);
+    const have = {};
+    for (const item of digits) have[item.symbol] = (have[item.symbol] || 0) + 1;
+    const fits = (numbers) => {
+      let wild = have[WILD_NUMBER] || 0;
+      const need = {};
+      for (const digit of numbers.join("")) need[digit] = (need[digit] || 0) + 1;
+      for (const [digit, n] of Object.entries(need)) wild -= Math.max(0, n - (have[digit] || 0));
+      return wild >= 0;
+    };
+    if (fits([String(goal)])) return { expression: String(goal), proven: false };
+    const operator = operators[0].symbol;
+    let best = null;
+    for (let x = operator === "+" ? 0 : 1; x <= goal; x++) {
+      if (operator === "*" && goal % x) continue;
+      const pair = [String(x), String(operator === "+" ? goal - x : goal / x)];
+      const cards = pair[0].length + pair[1].length;
+      if ((!best || cards < best.cards) && fits(pair)) best = { cards, expression: pair.join(operator) };
+    }
+    return best ? { expression: best.expression, proven: false } : { expression: null, proven: true };
+  }
+
   // True only when no formula of these cards makes 10 at all (proves_no_ten): the deep search went
   // through everything. Running out of time or room is not a proof. options: timeLimit, slice (raise to hurry).
   async function provesNoTen(items, options = {}) {
@@ -663,6 +696,6 @@
     }
   }
 
-  return { findTenExpression, findTenExpressionAsync, provesNoTen, digitsOnlyAnswer, MAX_CONCATENATED_DIGITS,
+  return { findTenExpression, findTenExpressionAsync, provesNoTen, digitsOnlyAnswer, singleOperatorAnswer, MAX_CONCATENATED_DIGITS,
            deepSearchAsync, deepSearchNow, DEEP_LIMITS, FREE_ROOT_PI_USES };
 });

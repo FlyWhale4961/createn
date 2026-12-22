@@ -196,7 +196,7 @@
     if (entry.key in COMMAND_REWARDS) {
       const [command, effect] = COMMAND_REWARDS[entry.key];
       shown = { ...shown, reward: entry.key in unlocked
-        ? `裏コマンド「${command}」が判明：メニューで入力すると、${effect}。` : HIDDEN_COMMAND_REWARD };
+        ? `裏コマンド「${command}」が判明：メニューで入力すると、${effect}` : HIDDEN_COMMAND_REWARD };
     }
     return shown;
   }

@@ -130,7 +130,7 @@
   }
 
   function hintTrivia(hint) {
-    return hint !== null ? `スタックには10を作れる式が残っていました: ${hint}` : "現在のスタックから作れる10は見つかりませんでした。";
+    return hint !== null ? `スタックには10を作れる式が残っていました: ${hint}` : "現在のスタックから作れる10は見つかりませんでした";
   }
 
   return { ART_AWARD_TITLES, REASON_TEXT, resultArtAwardTitles, formatRecord, formatDuration, statisticsLines,
