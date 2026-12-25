@@ -194,8 +194,61 @@
     ],
   });
 
+  // Η's guide: shown before the first fight at 八の神殿, and whenever 「手引きを見る」 is pressed. (Its frenzy is
+  // left for the fight to show.)
+  const ETA_GUIDE = Object.freeze({
+    steps: [
+      {
+        title: "挿入されるカードを選ぶ",
+        symbols: ["1", "0", "8"],
+        choices: ["-", "*", "5"],
+        want: "*",
+        then: "8×10 で80を作ってみましょう",
+        lines: [
+          "八の神殿の主 Η は、4小節ごとにスタックへカードを1枚挿入してきます。",
+          "挿入されるカードは、候補の中から選べます。Tab キー（Shift+Tab で逆向き）か、候補をクリックして選びましょう。",
+          "挿入の直前には、ドローのボタンが点滅します。",
+          "",
+          "候補から × を選んで挿入させ、8×10 で80を作ってみましょう。",
+        ],
+        after: ["挿入されたカードは色がくすみ、小さく「Η」の印が付きます。"],
+      },
+      {
+        title: "S でショップを呼ぶ",
+        symbols: ["8", "*", "1"],
+        choices: ["7", "S", "+"],
+        want: "S",
+        // S's shop (as a game's own): the wild digit makes 80 (8×1 and the wild as 0); スタック costs too much.
+        sShop: { points: 3, offers: ["wild_number", "stack"], want: ["wild_number"] },
+        lines: [
+          "候補には、まれに「S」が混ざります。S を挿入させると、カードの代わりにショップが開きます。",
+          "",
+          "今のスタックでは80を作れません。このステップでは特別に 3P を用意しました。",
+          "候補から S を選んで挿入させ、ショップで80を作れそうなアイテムを買ってみましょう。",
+        ],
+        afterShop: [
+          ["買ったアイテムはアイテム欄に入ります。アイテム欄のアイテムを押して、スタックに加えましょう。"],
+          ["80を作れるアイテムを買わずに出ました。もう一度 S を選んで、挿入させましょう。"],
+        ],
+        explain: { wild_number: "ワイルド数字は 0〜9 のどれとしても使えます。スタックに加えたら、80を作ってみましょう。" },
+        after: ["S から開くショップは、ふだんのショップと同じです。"],
+      },
+    ].map((step) => Object.freeze({ draw: null, missing: [], ...step })),
+    summary: [
+      "これで Η との戦い方はばっちりです。",
+      "",
+      "【この戦いだけのこと】",
+      "・Η は4小節ごとに、候補から選ばれているカードをスタックへ挿入してきます。候補は Tab キーかクリックで選べます。",
+      "・挿入されたカードでは時間が増えません。スタックがあふれないように気をつけましょう。",
+      "・候補に「S」が出たら、挿入させるとショップが開きます。",
+      "・Η が挿入したカードを使わずに80を作ると、芸術点「ハンドメイド！」が付きます。",
+      "",
+      "手引きは、八の神殿の「手引きを見る」からいつでも見直せます。",
+    ],
+  });
+
   const worded = (line) => (Object.prototype.hasOwnProperty.call(WEB_WORDING, line) ? WEB_WORDING[line] : line);
-  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, webTutorialSummary, GAMMA_GUIDE, worded };
+  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, webTutorialSummary, GAMMA_GUIDE, ETA_GUIDE, worded };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this);

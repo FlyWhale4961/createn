@@ -39,7 +39,7 @@ test("a new player starts with an empty profile, also when storage is unusable",
   assert.equal(save.loadProfile(new MemoryStorage()).plays, 0);
   assert.equal(save.loadProfile(BROKEN_STORAGE).plays, 0);
   assert.equal(save.saveProfile(BROKEN_STORAGE, save.emptyProfile()), false);
-  assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2, make10_music: "default",
+  assert.deepEqual(save.loadConfig(BROKEN_STORAGE), { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2, item_taps: 2, make10_music: "default",
     key_map: {}, key_map_version: 3 });
 });
 
@@ -175,4 +175,12 @@ test("old art award titles are renamed: ○○愛好家！ to ○○収集家！
   assert.deepEqual(profile.stats.awards, { "+収集家！": 3, "7愛好家！": 1 });
   assert.deepEqual(profile.stats.best_formula.awards, ["√収集家！", "3愛好家！"]);
   assert.deepEqual(save.normalizeProfile(JSON.parse(JSON.stringify(profile))), profile); // twice: no change
+});
+
+test("presses to use an item: 1–3 kept, anything else back to 2", () => {
+  const load = (value) => save.loadConfig({ getItem: () => JSON.stringify({ item_taps: value }) }).item_taps;
+  assert.equal(load(1), 1);
+  assert.equal(load(3), 3);
+  assert.equal(load(4), 2);
+  assert.equal(load("1"), 2);
 });

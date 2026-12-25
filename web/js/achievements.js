@@ -36,6 +36,7 @@
     pilgrim_beat_2: ["beta", "20を作る Make10モードで遊べる"],
     pilgrim_beat_3: ["gamma", "30を作る Make10モードで遊べる"],
     pilgrim_beat_5: ["epsilon", "50を作る Make10モードで遊べる"],
+    pilgrim_beat_8: ["eta", "80を作る Make10モードで遊べる"],
   };
   const HIDDEN_COMMAND_REWARD = "裏コマンドがひとつ判明する"; // shown until the achievement is unlocked
   const QUIZ_REWARD = "一問一答の問題が1問解禁される";
@@ -174,7 +175,15 @@
     achievement("my_turn", "ずっと俺のターン", "A", "［巡礼・五］チャンスを3回続ける"),
     achievement("samurai_mercy", "武士の情け", "S", "［巡礼・五］すべての部位を壊す前に発狂させる"),
     achievement("seize_the_chance", "機を見るに敏", "A", "［巡礼・五］1回のチャンスの間に、数を作って合わせて25以上のダメージを与える"),
-  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "5" })));
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "5" }))).concat([
+    achievement("pilgrim_beat_8", "討伐-八", "B", "［巡礼・八］撃破する"),
+    achievement("pilgrim_conquer_8", "征服-八", "A", "［巡礼・八］ノーコンティニューで撃破する"),
+    achievement("eight_arms", "八面六臂", "S", "［巡礼・八］HPが5以上残った状態で撃破する"),
+    achievement("no_complaints", "強者は環境に不平を言わない", "B", "［巡礼・八］挿入されるカードの候補を一度も選び直さずに、5回続けて挿入を受ける"),
+    achievement("bomb_maker", "そいつの開発者 俺だもん。", "A", "［巡礼・八］時限札を一度も爆発させずに撃破する"),
+    achievement("manual_unread", "トリセツ読まない派", "S", "［巡礼・八］Η 戦の手引きの1ステップ目で、元からあるスタックを1枚も使わずに80を作る",
+      "", "手引書の言うとおりにしなくてもいいんです"),
+  ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "8" })));
 
   // The modes of the 実績 page's filter: ［スピード］ and ［巡礼・…］ mark theirs, the rest are Make10モード's.
   const ACHIEVEMENT_MODES = ["make10", "speed", "pilgrimage"];

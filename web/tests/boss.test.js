@@ -673,3 +673,181 @@ test("ポイント増幅器 doubles the points of a blow, not its damage (力の
   boss.usePower();
   assert.equal(boss.afterMake({ earned: 6, base: 3 }).amount, BOSS_RULES.MAKE_DAMAGE * 3 * 2); // 力の札 doubles it
 });
+
+// ---------- Η (insertKind) ----------
+const { ETA, insertsBy, insertTime } = require("../js/boss.js");
+const { WILD_NUMBER: WILD_DIGIT, WILD_OPERATOR } = require("../js/expression.js");
+function etaFight(numbers = [0.5]) {
+  const game = new Game({ difficulty: "hard", seed: 7 });
+  let i = 0;
+  const random = () => numbers[i++ % numbers.length];
+  return { game, boss: new BossFight(BOSSES["8"], game, { random }) };
+}
+
+test("Η: the inserts keep time with the music — none in the first 8 bars, then every four bars, two before the chorus (bar 43)", () => {
+  assert.equal(BOSSES["8"].target, 80);
+  assert.equal(BOSSES["8"].hp, 1000);
+  assert.equal(insertsBy(0), 0);
+  assert.equal(insertsBy(9.59), 0);
+  assert.equal(insertsBy(9.6), 1); // the end of the 8th bar
+  assert.equal(insertsBy(14.39), 1);
+  assert.equal(insertsBy(14.4), 2);
+  assert.equal(insertTime(0), 9.6);
+  const songBar = (n) => insertTime(n) / ETA.bar + 1; // the bar of the song it lands on (from 1)
+  assert.deepEqual([7, 8, 9, 10].map((n) => Math.round(songBar(n))), [37, 41, 43, 47]); // 41–42: two bars
+  assert.equal(insertTime(17), ETA.intro); // the loop's start: an insert, as the 66's first bar
+  assert.equal(insertTime(17 + 9), ETA.intro + 34 * ETA.bar); // the chorus again, in the loop
+  for (let n = 0; n < 60; n++) {
+    assert.equal(insertsBy(insertTime(n)), n + 1);
+    assert.equal(insertsBy(insertTime(n) - 0.01), n);
+    const gap = (insertTime(n + 1) - insertTime(n)) / ETA.bar;
+    assert.ok(Math.abs(gap - (n % 17 === 8 ? 2 : 4)) < 1e-9);
+  }
+});
+
+test("Η: three choices, one chosen at random; the insert puts the chosen card in (not a draw: no score, no combo, no time)", () => {
+  const { game, boss } = etaFight([0.7]);
+  const kind = boss.kind;
+  assert.equal(kind.choices.length, 3);
+  assert.equal(kind.selected, 2); // 0.7 × 3
+  kind.cycle(1);
+  assert.equal(kind.selected, 0);
+  kind.cycle(-1);
+  assert.equal(kind.selected, 2);
+  const symbol = kind.choices[2].symbol;
+  game.stack = cards(game, "12");
+  const score = game.score;
+  const drawsSinceMake = game.drawsSinceMake;
+  const { card } = boss.attack();
+  assert.equal(card.symbol, symbol);
+  assert.equal(card.inserted, true);
+  assert.equal(game.stack.at(-1), card);
+  assert.equal(game.score, score);
+  assert.equal(game.drawsSinceMake, drawsSinceMake);
+  assert.equal(kind.choices.length, 3); // new choices
+  // プロテクトプロンプト stops one insert.
+  boss.guards = 1;
+  const length = game.stack.length;
+  assert.equal(boss.attack().guarded, true);
+  assert.equal(game.stack.length, length);
+});
+
+test("Η: an insert can send the stack over the limit, as a draw does", () => {
+  const { game, boss } = etaFight();
+  game.stack = cards(game, "1".repeat(game.limit));
+  boss.attack();
+  assert.equal(game.stackOver, true);
+});
+
+test("Η: ハンドメイド！ for a number made without Η's cards; a typed formula takes the player's own cards before Η's", () => {
+  const { game } = etaFight();
+  game.stack = [...cards(game, "8*", { inserted: true }), ...cards(game, "8*10")];
+  game.submit("8*10");
+  assert.ok(game.lastAwards.some(([title]) => title === "ハンドメイド！"));
+  assert.deepEqual(game.stack.map((card) => card.symbol), ["8", "*"]); // Η's 8 and * are left
+  game.stack = cards(game, "10", { inserted: true }).concat(cards(game, "8*"));
+  game.submit("8*10");
+  assert.ok(!game.lastAwards.some(([title]) => title === "ハンドメイド！"));
+});
+
+test("Η: in the frenzy each choice has a fuse (5–10 inserts, from the next choices); it goes off unless used — and a typed formula takes it first", () => {
+  const { game, boss } = etaFight([0.99]);
+  const kind = boss.kind;
+  assert.ok(kind.choices.every((choice) => choice.fuse === undefined)); // not before the frenzy
+  boss.damage(boss.hp - 200); // under a quarter: the frenzy
+  assert.equal(boss.frenzy, true);
+  assert.ok(kind.choices.every((choice) => choice.fuse === undefined)); // the choices shown stay as they were
+  game.stack = cards(game, "7");
+  boss.attack();
+  assert.ok(kind.choices.every((choice) => choice.fuse === 10)); // the next ones: 5 + ⌊0.99 × 6⌋
+  const { card } = boss.attack();
+  assert.equal(card.fuse, 10 * ETA.every); // seconds (the page gives the time to the 10th insert)
+  assert.deepEqual(kind.burn(47.9), []);
+  assert.deepEqual(kind.burn(0.2), [card]); // after 48 s (held time is not given to burn)
+  // One going off sets off every other in the stack (one explosion: one heart).
+  const near = { id: game.nextId++, symbol: "3", inserted: true, fuse: 1 };
+  const far = { id: game.nextId++, symbol: "+", inserted: true, fuse: 20 };
+  const own = { id: game.nextId++, symbol: "4" };
+  game.stack = [near, own, far];
+  assert.deepEqual(kind.burn(1), [near, far]);
+  assert.deepEqual(game.stack, [own]);
+  assert.equal(kind.exploded, 2);
+  assert.equal(boss.attack((inserts) => inserts * 2).card.fuse, 20);
+  game.stack = game.stack.filter((each) => each.fuse === undefined);
+  assert.equal(game.stack.includes(card), false);
+  assert.equal(kind.exploded, 2);
+  // Typed, the card with the fuse is taken before an ordinary one.
+  const bomb = { id: game.nextId++, symbol: "8", inserted: true, fuse: 2 };
+  game.stack = [...cards(game, "8*10"), bomb];
+  game.submit("8*10");
+  assert.equal(game.stack.some((each) => each === bomb), false);
+});
+
+test("Η: changing the choice breaks the run of inserts taken as they came (強者は環境に不平を言わない: 5 in a row)", () => {
+  const { boss } = etaFight();
+  const kind = boss.kind;
+  boss.attack();
+  boss.attack();
+  assert.equal(kind.steady, 2);
+  kind.cycle(1);
+  boss.attack();
+  assert.equal(kind.steady, 0);
+  kind.choose(kind.selected); // clicking the one already chosen changes nothing
+  boss.attack();
+  assert.equal(kind.steady, 1);
+});
+
+test("Η: DLC引き換えコード adds a choice from the next choices, twice at most (then it is not sold, nor given by 打ち出の小槌)", () => {
+  const { game, boss } = etaFight();
+  const dlc = boss.item("boss_dlc");
+  assert.equal(dlc.name, "DLC引き換えコード");
+  assert.equal(boss.applyItem(dlc), "Η が挿入するカードの候補が4つになりました");
+  assert.equal(boss.kind.choices.length, 3); // the choices shown stay as they were
+  boss.attack();
+  assert.equal(boss.kind.choices.length, 4);
+  assert.equal(boss.sells("boss_dlc"), true);
+  boss.applyItem(dlc);
+  assert.equal(boss.sells("boss_dlc"), false);
+  assert.ok(!game.extraRewards().some((entry) => entry.key === "boss_dlc"));
+  boss.attack();
+  assert.equal(boss.kind.choices.length, 5);
+});
+
+test("Η: S among the choices (5% each): inserted, no card comes and the shop is to open", () => {
+  const { game, boss } = etaFight([0.5]);
+  const kind = boss.kind;
+  kind.choices = [{ symbol: "S", shop: true }, { symbol: "7" }, { symbol: "+" }];
+  kind.selected = 0;
+  game.stack = cards(game, "12");
+  const outcome = boss.attack();
+  assert.equal(outcome.shop, true);
+  assert.equal(outcome.card, null);
+  assert.equal(game.stack.length, 2);
+  assert.equal(kind.inserts, 1);
+  // Dealt: S when the draw is under 5%.
+  const { boss: lucky } = etaFight([0.04]);
+  assert.ok(lucky.kind.choices.every((choice) => choice.shop));
+});
+
+test("Η: 幸運の変換 — +5% each (to 100%), and at the charge the choice chosen may turn wild, its fuse kept", () => {
+  const { boss } = etaFight([0.5]);
+  const kind = boss.kind;
+  const convert = boss.item("boss_lucky_convert");
+  assert.equal(kind.convert(), null); // 0%
+  assert.equal(boss.applyItem(convert), "Η が挿入するカードがワイルドに化ける確率が5%になりました");
+  kind.convertPercent = 60; // (0.5 × 100 = 50 < 60: it turns)
+  kind.choices = [{ symbol: "7", fuse: 4 }, { symbol: "+" }, { symbol: "S", shop: true }];
+  kind.selected = 0;
+  assert.equal(kind.convert(), 0);
+  assert.deepEqual(kind.choices[0], { symbol: WILD_DIGIT, fuse: 4 });
+  assert.equal(kind.convert(), null); // already wild
+  kind.selected = 1;
+  kind.convert();
+  assert.equal(kind.choices[1].symbol, WILD_OPERATOR);
+  kind.selected = 2;
+  assert.equal(kind.convert(), null); // S stays S
+  kind.convertPercent = 95;
+  boss.applyItem(convert);
+  assert.equal(kind.convertPercent, 100);
+  assert.equal(boss.sells("boss_lucky_convert"), false);
+});

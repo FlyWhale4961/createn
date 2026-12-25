@@ -225,6 +225,7 @@
       this.extraRewards = null; // a boss's own items, among what 打ち出の小槌 and ビックリ箱 give: () -> entries
       this.applyExtraReward = null; // (entry) -> the line saying what one that acts at once did
       this.extraAwards = null; // a boss's own 芸術点: (used cards, source) -> [[title, points]]
+      this.cardOrder = null; // a boss's order of the cards a typed formula takes: (cards) -> cards
       this.stackName = ""; // which stack the limit belongs to, where there are several (Β: "偶数の")
       this.priceExtra = 0; // added to every price in the shop (Ε's 中の腕)
       this.cardFilter = null; // a boss's rule: (card) -> may this card be used now (Β: no sealed card)
@@ -532,8 +533,10 @@
 
     // The cards a formula may take: a card the boss's rule shuts out is passed over, so a wild card
     // stands in for it (8+12 with a sealed 1 and a wild number in the stack uses the wild one).
+    // (cardOrder, a boss's: which card a typed formula takes first — Η's.)
     usableStack() {
-      return this.cardFilter ? this.stack.filter(this.cardFilter) : this.stack;
+      const usable = this.cardFilter ? this.stack.filter(this.cardFilter) : this.stack;
+      return this.cardOrder ? this.cardOrder(usable) : usable;
     }
 
     // ---------- the shop ----------

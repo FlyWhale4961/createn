@@ -59,7 +59,7 @@ test("the 実績 page sorts by rarity both ways, keeping the usual order within 
   const cs = rows.filter(([entry]) => entry.rarity === "C").map(([entry]) => entry.key);
   const usual = tracker.rows().filter(([entry]) => entry.rarity === "C" && !entry.hidden).map(([entry]) => entry.key);
   assert.deepEqual(cs, usual);
-  assert.equal(achievementView(tracker.rows(), { tab: "hidden" }).length, 3);
+  assert.equal(achievementView(tracker.rows(), { tab: "hidden" }).length, 4); // (トリセツ読まない派: 巡礼・八, hidden)
 });
 
 test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 until a 10 at their temple", () => {
@@ -67,7 +67,7 @@ test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 un
   const names = (mode) => achievementView(tracker.rows(), { tab: "normal", mode }).map(([entry]) => entry.name);
   assert.ok(names("speed").includes("リセマラ") && !names("speed").includes("はじめの一歩"));
   assert.ok(names("make10").includes("はじめの一歩") && !names("make10").includes("リセマラ"));
-  assert.deepEqual(names("pilgrimage"), Array(19).fill("？？？"));
+  assert.deepEqual(names("pilgrimage"), Array(24).fill("？？？"));
   // Masked rows go last in either rarity order.
   assert.equal(achievementView(tracker.rows(), { tab: "normal", sort: "rarity_up" }).at(-1)[0].masked, true);
   tracker.profile.pilgrimage = { open: true, temples: { 2: { opened: true } } };

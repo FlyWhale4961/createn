@@ -59,6 +59,7 @@
             <button id="open-boss" class="button gold" type="button" hidden>開発用：Β と戦う</button>
             <button id="open-boss-3" class="button gold" type="button" hidden>開発用：Γ と戦う</button>
             <button id="open-boss-5" class="button gold" type="button" hidden>開発用：Ε と戦う</button>
+            <button id="open-boss-8" class="button gold" type="button" hidden>開発用：Η と戦う</button>
             <button id="open-quiz" class="button gold" type="button">一問一答</button>
             <button id="open-manual" class="button mint" type="button">ルール説明</button>
             <button id="open-items" class="button mint" type="button">アイテム一覧</button>
@@ -69,13 +70,15 @@
 
         <div class="panel">
           <h2>設定</h2>
-          <label class="slider">BGM <input id="bgm-volume" type="range" min="0" max="100" step="5"> <span id="bgm-value"></span></label>
-          <label class="slider">効果音 <input id="se-volume" type="range" min="0" max="100" step="5"> <span id="se-value"></span></label>
+          <label class="slider">BGM <input id="bgm-volume" type="range" min="0" max="100" step="1"> <span id="bgm-value"></span></label>
+          <label class="slider">効果音 <input id="se-volume" type="range" min="0" max="100" step="1"> <span id="se-value"></span></label>
           <!-- 撃破したボスの曲を Make10モードで（ボスを1体でも倒すまでは出さない） -->
           <label id="make10-music-row" class="music-choice" hidden>Make10モードの曲
             <select id="make10-music"></select></label>
           <label class="check"><input id="shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
           <label class="music-choice">ショップの品を押して買う回数 <select id="shop-taps">
+            <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+          <label class="music-choice">アイテムを押して使う回数 <select id="item-taps">
             <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
           <label class="check"><input id="show-shop-lock" type="checkbox"> ショップ縛りボタンを表示する</label>
           <button id="open-key-map" class="button mint space-top" type="button">キー割り当て</button>
@@ -100,10 +103,12 @@
         <dl id="pause-stats" class="pause-stats"></dl>
         <!-- タイトルの設定と同じもの（どちらで変えても同じ設定） -->
         <div class="pause-settings">
-          <label class="slider">BGM <input id="pause-bgm-volume" type="range" min="0" max="100" step="5"> <span id="pause-bgm-value"></span></label>
-          <label class="slider">効果音 <input id="pause-se-volume" type="range" min="0" max="100" step="5"> <span id="pause-se-value"></span></label>
+          <label class="slider">BGM <input id="pause-bgm-volume" type="range" min="0" max="100" step="1"> <span id="pause-bgm-value"></span></label>
+          <label class="slider">効果音 <input id="pause-se-volume" type="range" min="0" max="100" step="1"> <span id="pause-se-value"></span></label>
           <label class="check"><input id="pause-shop-wait" type="checkbox"> ショップで買ったあと5秒待つ</label>
           <label class="music-choice">ショップの品を押して買う回数 <select id="pause-shop-taps">
+            <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
+          <label class="music-choice">アイテムを押して使う回数 <select id="pause-item-taps">
             <option value="1">1回</option><option value="2">2回</option><option value="3">3回</option></select></label>
         </div>
         <div class="pause-buttons">
@@ -157,6 +162,8 @@
               <button id="boss-continue-no" class="button mint continue-button" type="button"><span>あきらめる</span><small>Esc</small></button>
             </div>
           </div>
+          <!-- スマホ：時計の写し（上の時計は目に入りにくい。カードと式の間に。2026-12-25） -->
+          <div id="clock-mini" class="clock-mini" aria-hidden="true"><span id="clock-mini-boss" class="clock-mini-boss" hidden></span><div class="clock-mini-track"><div id="clock-mini-bar" class="clock-mini-bar"></div></div><span id="clock-mini-seconds" class="clock-mini-seconds"></span></div>
           <div class="formula-row">
             <input id="formula" class="formula" type="text" autocomplete="off" spellcheck="false"
                    placeholder="式を入力" aria-label="式" readonly>
@@ -192,7 +199,7 @@
             <div id="shop-detail" class="shop-detail"></div>
             <div id="shop-offers" class="shop-offers"></div>
             <!-- 見送る・諦めるは並びの外の左下（デスクトップ版と同じ。帯の「買う」から離して押し間違えないように） -->
-            <div class="shop-foot"><button id="shop-leave" class="button gold" type="button">購入を見送る</button></div>
+            <div class="shop-foot"><button id="shop-leave" class="button ghost small" type="button">購入を見送る</button></div>
           </div>
           <!-- ボス戦（試作）：待機中のスタック（小さく）と、こちらのHP。いつも盤面の下に出る -->
           <div id="boss-bottom" class="boss-bottom" hidden>
@@ -209,6 +216,8 @@
             <button id="shop-lock" class="button ghost small" type="button" hidden>ショップ縛り：OFF</button>
           </div>
           <div id="item-slots" class="item-slots"></div>
+          <!-- 押したアイテムの説明と「使う」（押す回数が2回以上のとき。2026-12-25） -->
+          <div id="item-detail" class="item-detail" hidden></div>
         </div>
 
         <div class="log-area paper-part">

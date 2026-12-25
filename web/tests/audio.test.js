@@ -207,3 +207,38 @@ test("ポーズ: the music stops where it is (its place stays known) and goes on
   audio.resumeMusic();
   assert.equal(elements[0].paused, false);
 });
+
+test("trying the volume during ポーズ: the sound plays at once, in a context of its own (not held for the game)", async () => {
+  const contexts = [];
+  const makeContext = () => {
+    const log = [];
+    const context = {
+      log, state: "suspended", currentTime: 0, destination: "speaker",
+      resume() { this.state = "running"; return Promise.resolve(); },
+      suspend() { this.state = "suspended"; log.push("suspend"); return Promise.resolve(); },
+      createGain() { return new FakeNode(log, "gain"); },
+      createBufferSource() {
+        const source = new FakeNode(log, "source");
+        source.start = () => log.push(`start ${source.buffer.name}`);
+        return source;
+      },
+      decodeAudioData(data, resolve) { resolve({ name: data.name, duration: 1 }); },
+    };
+    contexts.push(context);
+    return context;
+  };
+  const audio = new WebGameAudio({ folder: "audio/", config: { bgm_volume: 50, se_volume: 30 }, makeContext,
+    load: (url) => Promise.resolve({ name: url.slice("audio/".length) }) });
+  audio.unlock();
+  audio.pauseMusic();
+  await audio.preview("item.mp3");
+  assert.equal(contexts.length, 2);
+  assert.equal(contexts[0].state, "suspended"); // the game's sounds stay held
+  assert.deepEqual(contexts[0].log.filter((line) => line.startsWith("start")), []);
+  assert.deepEqual(contexts[1].log.filter((line) => line.startsWith("start")), ["start item.mp3"]);
+  assert.equal(contexts[1].state, "running");
+  audio.resumeMusic();
+  audio.preview("item.mp3"); // not paused: an ordinary effect
+  await settle();
+  assert.deepEqual(contexts[0].log.filter((line) => line.startsWith("start")), ["start item.mp3"]);
+});

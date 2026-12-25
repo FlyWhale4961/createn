@@ -129,9 +129,14 @@
       });
     }
 
+    // A sound to try the volume with (the settings): at once, even during ポーズ.
+    preview(file) {
+      return this.effect(file);
+    }
+
     setVolume(channel, volume) {
       if (!["bgm", "se"].includes(channel) || !Number.isInteger(volume) || volume < 0 || volume > 100) {
-        throw new RangeError("音量は0〜100の整数で指定してください。");
+        throw new RangeError("音量は0〜100の整数で指定してください");
       }
       if (channel === "bgm") {
         this.bgmVolume = volume;
@@ -344,9 +349,31 @@
       }));
     }
 
+    // A sound to try the volume with (the settings): at once, even during ポーズ — the game's sounds are
+    // held then (its context is suspended), so it plays in a little context of its own.
+    preview(file) {
+      if (!this.paused) return this.effect(file);
+      return this.buffer(file).then((buffer) => {
+        if (!buffer) return;
+        if (!this.previewContext) this.previewContext = this.makeContext();
+        const context = this.previewContext;
+        if (context.state !== "running" && context.resume) {
+          const attempt = context.resume();
+          if (attempt && attempt.catch) attempt.catch(() => {});
+        }
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        const gain = context.createGain();
+        gain.gain.value = this.seVolume / 100;
+        gain.connect(context.destination);
+        source.connect(gain);
+        source.start();
+      });
+    }
+
     setVolume(channel, volume) {
       if (!["bgm", "se"].includes(channel) || !Number.isInteger(volume) || volume < 0 || volume > 100) {
-        throw new RangeError("音量は0〜100の整数で指定してください。");
+        throw new RangeError("音量は0〜100の整数で指定してください");
       }
       if (channel === "bgm") {
         this.bgmVolume = volume;

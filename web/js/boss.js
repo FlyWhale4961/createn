@@ -12,7 +12,7 @@
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this, function (deps) {
   "use strict";
-  const { ExpressionError, WILD_NUMBER } = deps;
+  const { ExpressionError, WILD_NUMBER, WILD_OPERATOR } = deps;
 
   // Hard's rules, with the boss's number to make. Each draw takes DRAW_DAMAGE from the boss, and each
   // number made MAKE_DAMAGE × the points that formula earned (art points count; 力の札 doubles it).
@@ -51,6 +51,11 @@
       description: "次の部位の番がチャンスになる。次がもともとチャンスなら、その次まで持ち越す" },
     { key: "boss_fermata", boss: true, held: true, kind: "Ε", name: "フェルマータ", price: 1,
       description: "次の番も今の番が続き、その延びた番の間は時間が止まる" },
+    // Η's own (acts when bought).
+    { key: "boss_dlc", boss: true, kind: "Η", name: "DLC引き換えコード", price: 5,
+      description: "Η が挿入するカードの候補が1つ増える（2回まで）" },
+    { key: "boss_lucky_convert", boss: true, kind: "Η", name: "幸運の変換", price: 2,
+      description: "Η が挿入するカードがワイルドに化ける確率を永続的に+5%（最大100%）" },
     // Γ's own (used from the item slots on a card the player then clicks). 半額シール (half_sticker), an item of
     // every mode (game.js PAGE_ITEMS), is in the usual shelves; the boss's own slot shows only boss items.
     { key: "boss_recur", boss: true, held: true, kind: "Γ", name: "解毒薬", price: 1, select: "gamma", uses: 3,
@@ -334,10 +339,11 @@
   // and hinders always — a little less hard — and no blow reaches a part any more: only the body.
   const CHORUS = {
     beat: 0.6, bar: 2.4, turn: 19.2, loop: 115.2, // seconds: a beat, a bar, a voice's 8 bars, the whole song
-    chargeBefore: 0.8, // the charge sounds this long before the music changes voice (1.33 beats)…
-    impactGap: 0, // …and the impact (with the change of turn) as soon as the charge has ended
-    // (both set by ear with the 開発用 timing panel, 2026-12-17; the impact may land a little before the
-    // music's own change)
+    chargeBefore: 0.6, // the charge sounds a beat before the music changes voice…
+    impactAt: 0, // …and the impact (with the change of turn) this long after the change: 0 = on the new bar's
+    // first beat (negative: before it). Until 2026-12-24 set by ear for the delay of sound played from a
+    // folder (charge 0.8 s before, the impact when the charge had ended); on the published page there is
+    // hardly any delay, and that was out of time the other way.
     partHp: 100,
     // 妨害: [in its turn, in the frenzy]
     stackCut: [3, 2], // 縦の柱: the stack's limit lower (cards over it are frozen till it ends)
@@ -583,6 +589,177 @@
     return kind;
   }
 
+  // ---------- Η: the inserts (insertKind) ----------
+  // Η keeps time with its music (BPM 200, 4/4: a bar is 1.2 s) and inserts a card into the stack every four
+  // bars, from the end of the 8th bar (the intro's opening section) on. The card inserted is one of three
+  // choices, shown beforehand (one of them chosen at random; Tab and a click choose another). An inserted card
+  // is Β's frenzy's thrown card in the rules: no draw (no combo, no time, no blow), and it may send the stack
+  // over. A number made without any inserted card is ハンドメイド！. In the frenzy each choice carries a fuse
+  // of 3–5 inserts (shown from the start); inserted, it becomes seconds — to that insert's time — and burns
+  // down while the board is not held (the page calls burn: not in the shop, an item's choosing, a number being
+  // made...: 2026-12-24); at 0 it goes off, unless used or removed — with every other fuse in the stack — and
+  // costs a heart. The page reads the music and calls attack at the insert's time.
+  const ETA = {
+    beat: 0.3, // seconds (BPM 200)
+    bar: 1.2,
+    every: 4.8, // four bars between two inserts (two, until 2026-12-24: too fast to think)
+    first: 9.6, // the first at the end of the 8th bar
+    warn: 0.6, // the charge, and the draw button blinking, two beats before
+    // boss_8_intro.mp3 is the opening 8 bars and then the 66 bars that boss_8_loop.mp3 repeats (88.8 s; the
+    // loop 79.2 s). In those 66 bars the inserts come every four bars — but bars 41–42 of the song (33–34 of
+    // the 66: the bass drops out) are a block of two, so the insert at its start is followed by one two bars
+    // later, on the chorus's first beat (bar 43). The inserts' places, in bars from the start of the 66:
+    pattern: [0, 4, 8, 12, 16, 20, 24, 28, 32, 34, 38, 42, 46, 50, 54, 58, 62],
+    // (The owner's other thought, if the two bars are too hard: no insert at 32, six bars from 28 to 34.)
+    body: 66, // bars
+    intro: 88.8,
+    loop: 79.2,
+    choices: 3,
+    extraMax: 2, // DLC引き換えコード: at most two more choices
+    fuse: [5, 10], // the frenzy's fuses: inserts until it goes off (3–5 until 2026-12-25: too short)
+    // The choices are drawn as スピードモード's stacks are: digits 58%, of the operators 8% ^ ! √ log ',
+    // and 1% wild.
+    digitShare: 0.58,
+    specialShare: 0.08,
+    wildShare: 0.01,
+    // Each choice dealt is S (5%; 1% until 2026-12-24: points were left over): inserted, no card comes but the
+    // shop opens (an ordinary one).
+    shopShare: 0.05,
+    // 幸運の変換: each one bought, +5% that the card chosen turns wild at the charge (two beats before).
+    convertStep: 5,
+  };
+  const HANDMADE = ["ハンドメイド！", 1];
+  // How many inserts are due by this time of the music (seconds since the intro began): the rounds of the 66
+  // bars gone by, and the places passed in this one.
+  function insertsBy(seconds) {
+    if (seconds + 1e-6 < ETA.first) return 0;
+    const bars = (seconds - ETA.first) / ETA.bar + 1e-6;
+    const round = Math.floor(bars / ETA.body);
+    const within = bars - round * ETA.body;
+    return round * ETA.pattern.length + ETA.pattern.filter((place) => place <= within).length;
+  }
+  // The time of the n-th insert (from 0).
+  function insertTime(n) {
+    const count = ETA.pattern.length;
+    return ETA.first + (Math.floor(n / count) * ETA.body + ETA.pattern[n % count]) * ETA.bar;
+  }
+
+  function insertKind(fight) {
+    const game = fight.game;
+    const kind = {
+      name: "insert",
+      choices: [], // [{ symbol, fuse? }]
+      selected: 0,
+      extra: 0, // DLC引き換えコード used
+      touched: false, // the choice was changed since the last insert
+      steady: 0, // inserts taken in a row without changing the choice (強者は環境に不平を言わない: 5)
+      exploded: 0, // fuses that went off (そいつの開発者 俺だもん。)
+      inserts: 0,
+      convertPercent: 0, // 幸運の変換
+      drawFilter: () => true,
+      rule() {},
+      // ハンドメイド！: a number made with none of Η's cards.
+      awards: (used) => (used.length && !used.some((card) => card.inserted) ? [HANDMADE] : []),
+      get size() {
+        return ETA.choices + this.extra;
+      },
+      symbol() {
+        const random = fight.random;
+        const digit = random() < ETA.digitShare;
+        if (random() < ETA.wildShare) return digit ? WILD_NUMBER : WILD_OPERATOR;
+        if (digit) return String(Math.floor(random() * 10));
+        if (random() < ETA.specialShare) return ["^", "!", "√", "log", "'"][Math.floor(random() * 5)];
+        return ["+", "-", "*", "/"][Math.floor(random() * 4)];
+      },
+      candidate() {
+        if (fight.random() < ETA.shopShare) return { symbol: "S", shop: true }; // (no fuse: not a card)
+        const choice = { symbol: this.symbol() };
+        if (fight.frenzy) choice.fuse = ETA.fuse[0] + Math.floor(fight.random() * (ETA.fuse[1] - ETA.fuse[0] + 1));
+        return choice;
+      },
+      // New choices, one of them chosen at random.
+      deal() {
+        this.choices = Array.from({ length: this.size }, () => this.candidate());
+        this.selected = Math.floor(fight.random() * this.choices.length);
+        this.touched = false;
+      },
+      choose(index) {
+        if (index < 0 || index >= this.choices.length || index === this.selected) return;
+        this.selected = index;
+        this.touched = true;
+      },
+      cycle(step) {
+        const count = this.choices.length;
+        this.selected = (((this.selected + step) % count) + count) % count;
+        this.touched = true;
+      },
+      // The fuses burn this many seconds. When one reaches 0 it goes off — and every other fuse in the stack goes
+      // off with it (2026-12-24: one heart for them all, rather than one after another). The cards that went
+      // off (all leave the stack).
+      burn(seconds) {
+        const fused = game.stack.filter((card) => card.fuse !== undefined);
+        if (!fused.some((card) => (card.fuse -= seconds) <= 0)) return [];
+        game.stack = game.stack.filter((card) => card.fuse === undefined);
+        this.exploded += 1;
+        return fused;
+      },
+      // The insert: the card chosen goes into the stack, and new choices come. A fuse of n inserts becomes
+      // seconds (secondsOf(n): the page's, to the n-th insert from this one; or n × 4.8).
+      attack(secondsOf = (inserts) => inserts * ETA.every) {
+        const chosen = this.choices[this.selected];
+        if (chosen.shop) { // S: no card; the page opens the shop
+          this.inserts += 1;
+          this.steady = this.touched ? 0 : this.steady + 1;
+          this.deal();
+          return { kind: "insert", card: null, shop: true };
+        }
+        const card = { id: game.nextId++, symbol: chosen.symbol, inserted: true };
+        if (chosen.fuse !== undefined) card.fuse = secondsOf(chosen.fuse);
+        game.stack.push(card);
+        this.inserts += 1;
+        this.steady = this.touched ? 0 : this.steady + 1;
+        this.deal();
+        return { kind: "insert", card };
+      },
+      // 幸運の変換, at the charge: the choice chosen may turn wild (a digit 0–9 a wild digit, an operator a wild
+      // operator; its fuse kept). Its index, or null.
+      convert() {
+        const choice = this.choices[this.selected];
+        if (!choice || choice.shop || choice.symbol === WILD_NUMBER || choice.symbol === WILD_OPERATOR) return null;
+        if (!(fight.random() * 100 < this.convertPercent)) return null;
+        choice.symbol = /^[0-9]$/.test(choice.symbol) ? WILD_NUMBER : WILD_OPERATOR;
+        return this.selected;
+      },
+      // (The frenzy, and DLC引き換えコード, take effect from the next choices dealt — after the next insert —
+      // not on the choices shown: 2026-12-25.)
+      // DLC引き換えコード (twice at most) and 幸運の変換 (to 100%): not sold after that.
+      sells: (key) => (key === "boss_dlc" ? kind.extra < ETA.extraMax : key === "boss_lucky_convert" ? kind.convertPercent < 100 : true),
+      applyItem(entry) {
+        if (entry.key === "boss_lucky_convert") {
+          this.convertPercent = Math.min(100, this.convertPercent + ETA.convertStep);
+          return `${fight.def.upper} が挿入するカードがワイルドに化ける確率が${this.convertPercent}%になりました`;
+        }
+        if (entry.key !== "boss_dlc") return null;
+        if (this.extra >= ETA.extraMax) return "候補はこれ以上増やせません";
+        this.extra += 1;
+        return `${fight.def.upper} が挿入するカードの候補が${this.size}つになりました`;
+      },
+      // A typed formula takes a card with a fuse first (to be rid of it), then the player's own cards, and
+      // Η's other cards last (so ハンドメイド！ is not lost by chance). A clicked card goes before all.
+      order: (stack) => [...stack.filter((card) => card.fuse !== undefined), ...stack.filter((card) => !card.inserted),
+        ...stack.filter((card) => card.inserted && card.fuse === undefined)],
+      resetPresent() {
+        game.stack = [];
+      },
+      resetAll() {
+        game.stack = [];
+      },
+    };
+    kind.deal();
+    game.cardOrder = kind.order;
+    return kind;
+  }
+
   // ---------- the bosses ----------
   // key: the temple's digit. attackEvery: draws between two attacks (until items or the frenzy change it).
   const BOSSES = {
@@ -613,6 +790,14 @@
       lore: "Ε は五つの部位から成り、旋律が移るたびに、攻撃の届く部位も移り変わる。部位が残っているあいだ、本体には攻撃が届かず、"
         + "その部位の番には妨害を受ける。壊せば妨害は消え、その部位の番には本体を叩ける。曲の終わりはチャンス。"
         + "作った数が、残るすべての部位に届く。",
+    },
+    // Η: no attack by draws (attackEvery null); its music brings the inserts (insertKind). Intro, then a loop.
+    "8": {
+      key: "8", upper: "Η", lower: "η", name: "イータ", title: "八の神殿の主", target: 80, hp: 1000, lives: 5,
+      intro: "boss_8_intro.mp3", music: "boss_8_loop.mp3", clear: "boss_8_clear.mp3", attackEvery: null,
+      items: ["boss_dlc", "boss_lucky_convert"], kind: insertKind,
+      lore: "Η は時を刻み、4小節ごとにスタックへカードを1枚挿入してくる。挿入されるカードは候補から選べる（Tab キーかクリック）。"
+        + "挿入されたカードでは時間が増えない。",
     },
   };
 
@@ -652,7 +837,7 @@
       game.cardFilter = (card) => !(this.kind.sealedCard && this.kind.sealedCard(card));
       game.extraAwards = (used, source) => this.kind.awards(used, source);
       // 打ち出の小槌 (and ビックリ箱) may give the fight's own items too.
-      game.extraRewards = () => [...SHARED_ITEMS, ...(def.items || [])].map((key) => this.item(key));
+      game.extraRewards = () => [...SHARED_ITEMS, ...(def.items || [])].filter((key) => this.sells(key)).map((key) => this.item(key));
       game.applyExtraReward = (entry) => this.applyItem(entry);
       game.hackingExtra = def.hackingExtra || []; // ハッキングプロトコル may write these too (Γ's: Γ)
     }
@@ -746,13 +931,14 @@
       return low + Math.floor(this.random() * (this.every + 2 - low + 1));
     }
 
-    // The attack lands: プロテクトプロンプト stops it, or the boss's own attack happens.
-    attack() {
+    // The attack lands: プロテクトプロンプト stops it, or the boss's own attack happens (with what the page
+    // gives it: Η's, the seconds of a fuse).
+    attack(...given) {
       if (this.guards > 0) {
         this.guards -= 1;
         return { guarded: true };
       }
-      return { guarded: false, ...this.kind.attack() };
+      return { guarded: false, ...this.kind.attack(...given) };
     }
 
     // ----- 癒しのアミュレット (passive): each draw mends a little of the next heart -----
@@ -781,8 +967,13 @@
       return 1 + this.racks + Math.floor(this.game.score / RACK_DRAWS);
     }
 
+    // Whether the fight still sells this boss item (Η's DLC引き換えコード: twice at most).
+    sells(key) {
+      return !this.kind.sells || this.kind.sells(key);
+    }
+
     offers(usual, rng) {
-      const keys = [...SHARED_ITEMS, ...(this.def.items || [])];
+      const keys = [...SHARED_ITEMS, ...(this.def.items || [])].filter((key) => this.sells(key));
       const own = rng.sample(keys, Math.min(this.bossSlots, keys.length)).map((key) => this.item(key));
       return [...usual.filter((entry) => !["unleashed_number", "unleashed_operator"].includes(entry.key)), ...own];
     }
@@ -865,6 +1056,7 @@
     BOSSES, BOSS_ITEMS, SHARED_ITEMS, bossItem, BossFight, parityKind, PARITY, TEMPLE_LETTERS, templeLetter,
     gammaKind, isGammaCard, isHalfCard, cureCard, curable, RACK_DRAWS,
     chorusKind, EPSILON_PARTS, CHORUS, turnAt,
+    insertKind, ETA, insertsBy, insertTime, HANDMADE,
     BOSS_RULES: { DRAW_DAMAGE, MAKE_DAMAGE, CONTINUES, FRENZY_AT, MEND_PER_DRAW, MAX_EVERY, BAG_SIZE, POWER_BLOWS, AMULET_HEARTS,
                   OPERATOR_SHARE, RULE_BREAK },
   };

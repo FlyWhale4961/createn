@@ -24,7 +24,8 @@
   const DEFAULT_KEYS = Object.fromEntries(KEY_MAP_SYMBOLS.map((symbol) => [symbol, symbol]));
   Object.assign(DEFAULT_KEYS, { log: "l", restart: "c" }); // l types log; c starts again at once
   // shop_taps: how many presses of a shop's offer buy it (the first shows it whole; 2026-12-23).
-  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2,
+  // item_taps: how many presses of an item use it (the first shows it whole, with 使う; 2026-12-25).
+  const DEFAULT_CONFIG = { bgm_volume: 50, se_volume: 100, shop_purchase_wait: true, show_shop_lock: false, shop_taps: 2, item_taps: 2,
     make10_music: "default", key_map: { ...DEFAULT_KEY_MAP }, key_map_version: KEY_MAP_VERSION };
 
   // Letters are one key whatever the case: Shift+K is k.
@@ -33,7 +34,7 @@
   // Why a key cannot be set, for the player to read; null when it can. Any one character
   // (a letter, a digit, a symbol, the space bar) and Enter can; keys that edit or move cannot.
   function keyMapRefusal(key) {
-    if (typeof key !== "string" || !key) return "このキーは割り当てられません。";
+    if (typeof key !== "string" || !key) return "このキーは割り当てられません";
     if (["Process", "Unidentified", "Dead"].includes(key)) {
       return "日本語入力（IME）がオンになっています。オフにしてからキーを押してください。";
     }
@@ -135,9 +136,9 @@
   // Check and complete a profile read from storage or a file (achievements.Profile.load).
   // Throws an Error with a message for the player when it is not a profile at all.
   function normalizeProfile(data) {
-    if (!isObject(data)) throw new Error("セーブデータの形式ではありません。");
+    if (!isObject(data)) throw new Error("セーブデータの形式ではありません");
     const known = ["version", "plays", "unlocked", "bests", "history", "stats", "last_difficulty"];
-    if (!known.some((key) => key in data)) throw new Error("CreaTENのセーブデータではないようです。");
+    if (!known.some((key) => key in data)) throw new Error("CreaTENのセーブデータではないようです");
     const profile = { ...emptyProfile(), ...data };
     profile.plays = toInt(data.plays);
     for (const key of ["unlocked", "items_used", "bests", "quiz_solved", "speed"]) {
@@ -234,6 +235,7 @@
       config.shop_purchase_wait = data.shop_purchase_wait !== false;
       config.show_shop_lock = data.show_shop_lock === true;
       if ([1, 2, 3].includes(data.shop_taps)) config.shop_taps = data.shop_taps;
+      if ([1, 2, 3].includes(data.item_taps)) config.item_taps = data.item_taps;
       // Make10モードの曲: "default" (each difficulty's own) or a boss's key (only once that boss is beaten).
       if (typeof data.make10_music === "string" && /^(default|\d)$/.test(data.make10_music)) config.make10_music = data.make10_music;
       // Version 2 kept extra keys beside the usual ones; as changed keys they behave the same, since
