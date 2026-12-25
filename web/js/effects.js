@@ -89,6 +89,10 @@
       // { symbols, share }: that share of the floating symbols show one of these instead while it is set
       // (a boss's letter in its fight, the special operators in マスマティクス).
       this.alt = null;
+      // Stars for a night sky (a boss fight): small, dim, each twinkling at its own pace.
+      this.stars = Array.from({ length: 110 }, () => ({ x: random(), y: random(), r: 0.5 + random() * 1.1,
+                                                        pace: 0.6 + random() * 1.4, phase: random() * Math.PI * 2 }));
+      this.clock = 0;
       const symbols = "0123456789+−×÷";
       const sizes = [20, 26, 34, 44, 58, 76];
       for (let i = 0; i < count; i++) {
@@ -109,10 +113,21 @@
       }
     }
 
-    step(dt, background, kick, random = Math.random) {
+    // night: { frenzy } for the stars of a night sky behind the symbols (a boss fight), or null.
+    step(dt, background, kick, random = Math.random, night = null) {
       const { context, width, height } = fitCanvas(this.canvas);
       context.clearRect(0, 0, width, height);
       if (!width || !height) return;
+      this.clock += dt;
+      if (night) {
+        const quick = night.frenzy ? 3 : 1; // (they twinkle faster in a frenzy)
+        for (const star of this.stars) {
+          context.globalAlpha = (night.frenzy ? 0.24 : 0.18) + 0.32 * (0.5 + 0.5 * Math.sin(this.clock * star.pace * quick + star.phase));
+          context.fillStyle = night.frenzy ? "#ffb3a8" : "#c9d3ee"; // (reddened in a frenzy)
+          context.beginPath(); context.arc(star.x * width, star.y * height, star.r, 0, Math.PI * 2); context.fill();
+        }
+        context.globalAlpha = 1;
+      }
       const speed = 1 + 4 * kick;
       context.textAlign = "center";
       context.textBaseline = "middle";
@@ -128,7 +143,9 @@
         context.rotate(-item.angle);
         context.font = `700 ${item.size}px Consolas, Menlo, monospace`;
         // A made 10 gives the symbols a golden glint.
-        context.fillStyle = mix(mix(background, COLORS.PAPER, item.tone), COLORS.GOLD, kick * 0.45);
+        // (at night the symbols take a pale moonlight colour; reddish in a frenzy)
+        const light = night ? (night.frenzy ? "#f0c4c8" : "#c9d4f2") : COLORS.PAPER;
+        context.fillStyle = mix(mix(background, light, item.tone * (night ? 1.15 : 1)), COLORS.GOLD, kick * 0.45);
         const alt = this.alt && item.roll < this.alt.share ? this.alt.symbols[item.pick % this.alt.symbols.length] : null;
         context.fillText(alt || item.text, 0, 0);
         context.restore();

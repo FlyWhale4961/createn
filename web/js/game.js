@@ -244,6 +244,11 @@
       this.highlight = null; // { expression, awards, consumed, afterClear }: the most artistic 10
       this.doubleMakesRemaining = 0;
       this.hintIds = new Set(); // cards the last カンニングペーパー pointed at
+      // Cards held aside, out of the stack for a while but still the player's (Ε's 縦の柱 freezes some; the fight sets
+      // this): the hint keeps them, and スクラッチ and the breakers can remove them. cards(): the list, in order;
+      // remove(ids): take those out of it. searched(): whether カンニングペーパー and ちなみに… look at them too
+      // (they will come back; not when they never will, as in Ε's frenzy).
+      this.aside = { cards: () => [], remove: () => {}, searched: () => false };
       this.vipBonus = 0; // % added to the shop chance by 定期購入プラン
       this.safetyNetFired = false; // set when セーフティーネット saves the run; the page reports it
       this.itemAllClear = false; // set when a breaker empties the stack
@@ -373,6 +378,7 @@
       for (const nth of spent.reverse()) {
         this.dropMallet(nth);
         this.notices.push(`打ち出の小槌は${MALLET_MAX}個のアイテムを出し終えて、消えました`);
+        this.notify("mallet_spent", null); // 完食完飲 (this version's own event)
       }
       this.syncMallets();
     }
@@ -536,6 +542,20 @@
     // (cardOrder, a boss's: which card a typed formula takes first — Η's.)
     usableStack() {
       const usable = this.cardFilter ? this.stack.filter(this.cardFilter) : this.stack;
+      return this.cardOrder ? this.cardOrder(usable) : usable;
+    }
+
+    // The cards held aside that カンニングペーパー and ちなみに… look at too (Game.aside; usually none).
+    searchedAside() {
+      return this.aside.searched() ? this.aside.cards() : [];
+    }
+
+    // The cards カンニングペーパー searches: the usable stack, then the cards held aside that will come back.
+    searchStack() {
+      const aside = this.searchedAside();
+      if (!aside.length) return this.usableStack();
+      const cards = [...this.stack, ...aside];
+      const usable = this.cardFilter ? cards.filter(this.cardFilter) : cards;
       return this.cardOrder ? this.cardOrder(usable) : usable;
     }
 
@@ -735,7 +755,7 @@
 
     // The cheat sheet's cards, while every one of them is still in the stack.
     currentHint() {
-      const ids = new Set(this.stack.map((card) => card.id));
+      const ids = new Set([...this.stack, ...this.aside.cards()].map((card) => card.id));
       if (this.hintIds.size && ![...this.hintIds].every((id) => ids.has(id))) this.hintIds = new Set();
       return this.hintIds;
     }
@@ -777,15 +797,15 @@
         result = `${name} をスタックへ追加しました`;
       } else if (entry.key === "cheat_sheet") {
         const expression = cheatExpression === undefined
-          ? deps.findTenExpression(this.usableStack(), { timeLimit: this.searchSeconds, target: this.target }) : cheatExpression;
+          ? deps.findTenExpression(this.searchStack(), { timeLimit: this.searchSeconds, target: this.target }) : cheatExpression;
         if (expression === null) {
           // Which cheat sheet it was: the n-th one held (そこに無ければ無いですね counts presses of one sheet).
           this.notify("cheat_sheet_missed", this.inventory.slice(0, position - 1).filter((held) => held.key === "cheat_sheet").length);
           return `現在のスタックから作れる${this.target}は見つかりませんでした。カンニングペーパーは消費されません。`;
         }
-        const usedIds = new Set(findItems(this.usableStack(), expression).map((card) => card.id));
+        const usedIds = new Set(findItems(this.searchStack(), expression).map((card) => card.id));
         this.hintIds = usedIds;
-        const clue = this.stack.filter((card) => usedIds.has(card.id));
+        const clue = [...this.stack, ...this.aside.cards()].filter((card) => usedIds.has(card.id));
         result = `${this.target}を作れるスタックが見つかりました。\n\n` + formatStack(clue) + "\n";
       } else if (entry.key === "digit_draw") {
         result = `数字をドローしました: ${this.draw("digit").symbol}`;
@@ -794,7 +814,7 @@
       } else if (["breaker", "digit_breaker", "operator_breaker"].includes(entry.key)) {
         const removed = this.breakStack(entry.key);
         result = "消去しました: " + formatStack(removed);
-        if (!this.stack.length) {
+        if (!this.stack.length && !this.aside.cards().length) {
           const earned = this.gainPoints(2);
           this.itemAllClear = true; // the page plays the All Clear sound
           this.artAwardCounts[ALL_CLEAR] = (this.artAwardCounts[ALL_CLEAR] || 0) + 1;
@@ -881,15 +901,16 @@
       let candidates;
       let minimum;
       let maximum;
+      const cards = [...this.stack, ...this.aside.cards()]; // the cards held aside (Ε's frozen ones) too
       if (kind === "digit_breaker") {
         // Γn (Γ5, Γ's fight) and 半額シール's (1.5, 0.75) cards are numbers too.
-        candidates = this.stack.filter((card) => isNumberCard(card.symbol) || /^(Γ[0-9]|[0-9]+\.[0-9]+)$/.test(card.symbol));
+        candidates = cards.filter((card) => isNumberCard(card.symbol) || /^(Γ[0-9]|[0-9]+\.[0-9]+)$/.test(card.symbol));
         [minimum, maximum] = [4, 6];
       } else if (kind === "operator_breaker") {
-        candidates = this.stack.filter((card) => [...UNLEASHABLE_OPERATORS, WILD_OPERATOR, "Γ"].includes(card.symbol)); // Γ: Γ's fight
+        candidates = cards.filter((card) => [...UNLEASHABLE_OPERATORS, WILD_OPERATOR, "Γ"].includes(card.symbol)); // Γ: Γ's fight
         [minimum, maximum] = [4, 6];
       } else {
-        candidates = this.stack;
+        candidates = cards;
         [minimum, maximum] = [6, 8];
       }
       if (!candidates.length) {
@@ -900,6 +921,7 @@
       const removed = this.rng.sample(candidates, count);
       const removedIds = new Set(removed.map((card) => card.id));
       this.stack = this.stack.filter((card) => !removedIds.has(card.id));
+      this.aside.remove(removedIds);
       return removed;
     }
 
@@ -909,17 +931,19 @@
       return symbol;
     }
 
-    // Remove the chosen cards (1-based stack positions): one to three.
+    // Remove the chosen cards (1-based positions in the stack, then on in the cards held aside): one to three.
     scratch(targets) {
-      if (!this.stack.length) throw new ItemError("消せるカードがありません。スクラッチは消費されません。");
-      const maximum = Math.min(3, this.stack.length);
-      const numbered = this.stack.map((card, index) => `${index + 1}:${card.symbol}`).join("  ");
+      const cards = [...this.stack, ...this.aside.cards()];
+      if (!cards.length) throw new ItemError("消せるカードがありません。スクラッチは消費されません。");
+      const maximum = Math.min(3, cards.length);
+      const numbered = cards.map((card, index) => `${index + 1}:${card.symbol}`).join("  ");
       if (!(targets.length >= 1 && targets.length <= maximum) || new Set(targets).size !== targets.length
-          || !targets.every((target) => target >= 1 && target <= this.stack.length)) {
+          || !targets.every((target) => target >= 1 && target <= cards.length)) {
         throw new ItemError(`消すカードを1〜${maximum}枚選んでください（例: a1 3 5）。スタック: ${numbered}`);
       }
-      const removed = [...targets].sort((a, b) => a - b).map((target) => this.stack[target - 1]);
+      const removed = [...targets].sort((a, b) => a - b).map((target) => cards[target - 1]);
       this.stack = this.stack.filter((card) => !removed.includes(card));
+      this.aside.remove(new Set(removed.map((card) => card.id)));
       return "消去しました: " + formatStack(removed);
     }
 

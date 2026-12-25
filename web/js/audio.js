@@ -38,6 +38,7 @@
     unlock() {} // <audio> needs nothing beyond the click itself
 
     preload() {} // each sound is read when it plays
+    release() {} // (nothing is kept)
 
     play(element) {
       const attempt = element.play();
@@ -106,9 +107,14 @@
     // (for pictures that keep time with the sound).
     // The promise never waits for ever: a sound that cannot play (or never says it ended) lets go
     // after its length (once known) or EFFECT_WAIT_MS — the game must not stop on a silent device.
-    effect(file, { level = null, onStart = null } = {}) {
+    // rate: played faster (and higher) or slower, 1 as it is.
+    effect(file, { level = null, onStart = null, rate = 1 } = {}) {
       const element = this.makeAudio(this.url(file));
       element.volume = level ?? this.seVolume / 100;
+      if (rate !== 1) {
+        element.preservesPitch = false;
+        element.playbackRate = rate;
+      }
       return new Promise((resolve) => {
         const timer = setTimeout(resolve, EFFECT_WAIT_MS);
         const done = () => {
@@ -213,6 +219,12 @@
 
     preload(files) {
       for (const file of files) this.buffer(file);
+    }
+
+    // Let these go (read again if they are played later); not the music playing now.
+    release(files) {
+      const playing = new Set(this.music_ ? this.music_.parts.map((part) => part.file) : []);
+      for (const file of files) if (!playing.has(file)) this.buffers.delete(file);
     }
 
     startMusic(parts) {
@@ -325,7 +337,7 @@
     // level (0-1) plays it at another volume than the effects' own (e.g. the music's).
     // Never waits for ever either: on iPhone and iPad a context that is not running (not yet allowed,
     // or interrupted) never says a sound ended, so it lets go after the sound's length.
-    effect(file, { level = null, onStart = null } = {}) {
+    effect(file, { level = null, onStart = null, rate = 1 } = {}) {
       this.ensureContext();
       const loaded = Promise.race([this.buffer(file), new Promise((resolve) => setTimeout(() => resolve(null), EFFECT_WAIT_MS))]);
       return loaded.then((buffer) => new Promise((resolve) => {
@@ -333,6 +345,7 @@
         setTimeout(resolve, buffer.duration * 1000 + EFFECT_GRACE_MS);
         const source = this.context.createBufferSource();
         source.buffer = buffer;
+        if (rate !== 1) source.playbackRate.value = rate;
         if (level === null) source.connect(this.seGain);
         else {
           const gain = this.context.createGain();

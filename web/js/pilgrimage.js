@@ -99,11 +99,21 @@
 
   // ----- prime stacks -----
   // The awards of one formula ([[title, points]]): the prime stacks they give (["2", "+"]).
-  function gainPrimes(profile, awards) {
+  // used (the cards of the formula, when given): an award counts only when the cards themselves meet it, wild
+  // cards left out — four real 2s for 2愛好家！, three real + for +収集家！ (2026-12-26: after 解き放たれた数字 every
+  // card is wild, and (22-2)/2 over and over was the way to gather 2s). The art points stay as they are.
+  const PRIME_CARDS = { digit: 4, operator: 3 }; // as the awards ask (game.js artAwards)
+
+  function gainPrimes(profile, awards, used = null) {
     const gained = [];
     for (const [title] of awards) {
       const prime = primeOf(title);
       if (prime === null) continue;
+      if (used) {
+        const symbol = prime === "r" ? "√" : prime; // as on the card
+        const real = used.filter((card) => card.symbol === symbol).length;
+        if (real < (DIGITS.includes(prime) ? PRIME_CARDS.digit : PRIME_CARDS.operator)) continue;
+      }
       const pool = DIGITS.includes(prime) ? profile.pilgrimage.digits : profile.pilgrimage.operators;
       pool[prime] += 1;
       gained.push(prime);

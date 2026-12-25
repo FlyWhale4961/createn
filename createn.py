@@ -525,7 +525,7 @@ class FatalExpressionError(ExpressionError):
 
 
 class DivisionByZeroError(FatalExpressionError):
-    """An expression explicitly divides by zero."""
+    """An expression divides by zero (with / or as 0 to a negative power)."""
 
 
 class InventoryFullError(ValueError):
@@ -1303,6 +1303,38 @@ SURD_SUM_ERROR = "√を含む足し算・引き算の結果で割る計算に�
 SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計算できません"
 SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません"
 SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。1億以下の整数か、分子と分母が1万以下の分数にしてください。"
+POWER_BIG_ERROR = "累乗の指数が大きすぎます。指数は−100以上100以下にしてください。"
+# A fraction as the exponent (4^(3/2) = 8, 2^(1/2) = √2): computed when the answer is a whole number, a fraction
+# or one with √ (what the game can write exactly). The same in the browser version.
+EXPONENT_ERROR = "累乗の指数は整数か分数にしてください"
+ROOT_DEGREE_ERROR = "分数の指数の分母が大きすぎます。分母は100以下にしてください。"
+ROOT_INEXACT_ERROR = "分数の指数での累乗は、答えが整数・分数・√で表せるときだけ計算できます"
+
+
+def exact_whole_root(number: int, degree: int) -> int | None:
+    """The whole degree-th root of number >= 0 when there is one, else None."""
+    if number < 2:
+        return number
+    root = 1 << (number.bit_length() // degree + 1)  # past the root: Newton's steps come down to the floor quickly
+    while True:
+        following = ((degree - 1) * root + number // root ** (degree - 1)) // degree
+        if following >= root:
+            break
+        root = following
+    while root ** degree > number:
+        root -= 1
+    while (root + 1) ** degree <= number:
+        root += 1
+    return root if root ** degree == number else None
+
+
+def exact_odd_root(value: Fraction, degree: int) -> Fraction:
+    """The odd root (degree 3, 5, ...) of a fraction, exactly (−8 -> −2 for degree 3)."""
+    top = exact_whole_root(abs(value.numerator), degree)
+    bottom = exact_whole_root(value.denominator, degree)
+    if top is None or bottom is None:
+        raise ExpressionError(ROOT_INEXACT_ERROR)
+    return Fraction(-top if value < 0 else top, bottom)
 
 
 class Surd:
@@ -1592,14 +1624,42 @@ class ExpressionParser:
             self.take()
             power = self.power()
             exponent = power.rational()
-            if not power.is_rational() or exponent.denominator != 1:
-                raise ExpressionError("累乗の指数は整数にしてください")
+            if not power.is_rational():
+                raise ExpressionError(EXPONENT_ERROR)
             if abs(exponent.numerator) > 100:
-                raise ExpressionError("累乗の指数が大きすぎます。指数は−100以上100以下にしてください。")
+                raise ExpressionError(POWER_BIG_ERROR)
+            if exponent.denominator > 100:
+                raise ExpressionError(ROOT_DEGREE_ERROR)
             if value == 0 and exponent < 0:
-                raise FatalExpressionError("0を負の数で累乗しようとしました")
-            value = value ** exponent.numerator
+                raise DivisionByZeroError("0を負の数で累乗しようとしました")  # 1/0^n: a division by zero (fatal error)
+            if exponent.denominator == 1:
+                value = value ** exponent.numerator
+            elif value != 0:
+                value = self.fraction_power(value, exponent)
         return value
+
+    @staticmethod
+    def fraction_power(value: Surd, exponent: Fraction) -> Surd:
+        """value^(p/q), q > 1: the q-th root and the p-th power. q = (odd) * 2^k: the odd root must be exact;
+        each 2 is a square root (√2 stays √2). A rational value is rooted first; one with √ in it is raised first
+        (√2^(2/3) = 2^(1/3), which no √ writes)."""
+        odd, halves = exponent.denominator, 0
+        while odd % 2 == 0:
+            odd //= 2
+            halves += 1
+
+        def root(number: Surd) -> Surd:
+            if odd > 1:
+                if not number.is_rational():
+                    raise ExpressionError(ROOT_INEXACT_ERROR)
+                number = Surd.of(exact_odd_root(number.rational(), odd))
+            for _ in range(halves):
+                number = number.sqrt()
+            return number
+
+        if value.is_rational():
+            return root(value) ** exponent.numerator
+        return root(value ** exponent.numerator)
 
     def prefix(self) -> Surd:
         if self.peek() == "-":

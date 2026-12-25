@@ -319,7 +319,7 @@
         fight.every = Math.min(MAX_EVERY, Math.max(1, fight.every + step));
         fight.untilAttack = Math.min(fight.every, Math.max(1, fight.untilAttack + step));
         return fight.every === before ? `切り替えの間隔はもう${before}ドローから変わりません`
-          : fight.frenzy ? `切り替えの間隔が${step < 0 ? "短く" : "長く"}なりました（今は怒り狂っていて、いつ来るかは分かりません）。`
+          : fight.frenzy ? `切り替えの間隔が${step < 0 ? "短く" : "長く"}なりました（今は怒り狂っていて、いつ来るかは分かりません）`
           : `切り替えの間隔が${before}ドロー → ${fight.every}ドローになりました（次の切り替えまで あと${fight.untilAttack}ドロー）`;
       },
     };
@@ -531,7 +531,7 @@
           if (!part) throw new ExpressionError("チャンスの番には使えません。部位の番に使ってください。");
           if (this.accents.has(part.key)) throw new ExpressionError(`${part.name}の番にはもうアクセントが付いています`);
           this.accents.add(part.key);
-          return `${part.numeral} ${part.name}の番にアクセント！ 以後、この番はダメージが2倍。`;
+          return `${part.numeral} ${part.name}の番にアクセント！ 以後、この番はダメージが2倍`;
         }
         if (entry.key === "boss_unison") {
           this.unison += 1;
@@ -544,6 +544,12 @@
           return `フェルマータ：次の番も${part ? `${part.numeral} ${part.name}` : "チャンス"}の番が続き、その間は時間が止まる`;
         }
         return null;
+      },
+      // アクセント is no longer sold once every part's turn has one, counting those held and not used yet (it would do nothing).
+      sells(key) {
+        if (key !== "boss_accent") return true;
+        const held = fight.game.inventory.filter((entry) => entry.key === "boss_accent").length;
+        return this.accents.size + held < EPSILON_PARTS.length;
       },
       // What is waiting, for the line of buffs under the gauge.
       buffs() {
@@ -586,6 +592,15 @@
       },
     };
     kind.sync();
+    // The frozen cards are still the player's: カンニングペーパー's hint keeps them, and スクラッチ and the breakers
+    // can remove them too (Game.aside).
+    game.aside = {
+      cards: () => kind.frozen,
+      remove: (ids) => { kind.frozen = kind.frozen.filter((card) => !ids.has(card.id)); },
+      // カンニングペーパー and ちなみに… count them in while 縦の柱 is a turn's (they come back when it ends);
+      // in the frenzy it never ends, so there they are left out.
+      searched: () => !fight.frenzy,
+    };
     return kind;
   }
 

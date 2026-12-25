@@ -60,6 +60,7 @@
             <button id="open-boss-3" class="button gold" type="button" hidden>開発用：Γ と戦う</button>
             <button id="open-boss-5" class="button gold" type="button" hidden>開発用：Ε と戦う</button>
             <button id="open-boss-8" class="button gold" type="button" hidden>開発用：Η と戦う</button>
+            <button id="open-temple-trial" class="button gold" type="button" hidden>開発用：約束の理を試す</button>
             <button id="open-quiz" class="button gold" type="button">一問一答</button>
             <button id="open-manual" class="button mint" type="button">ルール説明</button>
             <button id="open-items" class="button mint" type="button">アイテム一覧</button>
@@ -277,7 +278,6 @@
       <div class="page-card pilgrimage-card">
         <div class="page-head">
           <h2>巡礼</h2>
-          <span id="pilgrimage-letters" class="pilgrimage-letters"></span>
           <button class="button mint back-button" type="button">戻る</button>
         </div>
         <div class="pilgrimage-primes">
@@ -288,12 +288,6 @@
         <div id="temple-room" class="temple-room" hidden>
           <h3 id="temple-name" class="temple-name"></h3>
           <p id="temple-words" class="temple-words"></p>
-          <div id="temple-cards" class="temple-cards"></div>
-          <form id="temple-form" class="temple-form" autocomplete="off">
-            <input id="temple-input" class="temple-input" maxlength="60" spellcheck="false" autocapitalize="off"
-                   aria-label="式" placeholder="式を入力">
-            <button id="temple-submit" class="button gold" type="submit">示す</button>
-          </form>
           <p id="temple-status" class="temple-status"></p>
           <div id="temple-boss" class="temple-boss" hidden>
             <div id="temple-boss-name" class="temple-boss-name"></div>
@@ -430,6 +424,7 @@
   <script src="js/boss_glyphs.js"></script>
   <script src="js/boss.js"></script>
   <script src="js/pilgrimage.js"></script>
+  <script src="js/temple_door.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

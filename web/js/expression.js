@@ -15,7 +15,8 @@
   // Every symbol a wild operator can stand for (as written in a formula; r is √).
   const OPERATOR_SYMBOLS = ["+", "-", "*", "/", "^", "!", "r", "log", "'"];
 
-  // kind: "error" is a mistake to fix; "fatal" ends the game; "zero" is the fatal division by zero.
+  // kind: "error" is a mistake to fix; "fatal" ends the game; "zero" is the fatal division by zero
+  // (0 to a negative power is one too: 0^-2 = 1/0², so it also counts for fatal error).
   class ExpressionError extends Error {
     constructor(message, kind = "error") {
       super(message);
@@ -30,6 +31,11 @@
   const MINUS_RUN_ERROR = "-は3個以上続けて書けません。4--6（4-(-6)）のように2個までです。";
   // The limits, said with what is allowed (the same texts as createn.py).
   const POWER_BIG_ERROR = "累乗の指数が大きすぎます。指数は−100以上100以下にしてください。";
+  // A fraction as the exponent (4^(3/2) = 8, 2^(1/2) = √2): computed when the answer is a whole number, a fraction
+  // or one with √ (what the game can write exactly), as in the Python version.
+  const EXPONENT_ERROR = "累乗の指数は整数か分数にしてください";
+  const ROOT_DEGREE_ERROR = "分数の指数の分母が大きすぎます。分母は100以下にしてください。";
+  const ROOT_INEXACT_ERROR = "分数の指数での累乗は、答えが整数・分数・√で表せるときだけ計算できます";
   const FACTORIAL_BIG_ERROR = "階乗の値が大きすぎます。階乗は100以下の数にしてください。";
   const LOG_RANGE_ERROR = "logの結果が対応範囲の有理数になりません。結果が分母12以下、−100以上100以下の分数になる式にしてください。";
 
@@ -557,13 +563,14 @@
     power(value, power, lazy) {
       if (lazy && (isUnevaluated(power) || isUnevaluated(value))) return lazyPower(value, power);
       const exponent = power.rational();
-      if (!power.isRational() || !exponent.isInteger()) throw new ExpressionError("累乗の指数は整数にしてください");
+      if (!power.isRational()) throw new ExpressionError(EXPONENT_ERROR);
+      if (!exponent.isInteger()) return fractionPower(value, exponent);
       if ((exponent.n < 0n ? -exponent.n : exponent.n) > 100n) {
         if (lazy) return lazyPower(value, power);
         throw new ExpressionError(POWER_BIG_ERROR);
       }
       if (value.isZero() && exponent.n < 0n) {
-        throw new ExpressionError("0を負の数で累乗しようとしました", "fatal");
+        throw new ExpressionError("0を負の数で累乗しようとしました", "zero");
       }
       if (isRatio(value) || (exponent.n < 0n && piSum(value))) return ratioOps.power(value, exponent.n);
       return value.pow(exponent.n);
@@ -642,17 +649,73 @@
     },
   };
 
+  // The whole n-th root of a whole number n >= 0 when there is one, else null.
+  function exactWholeRoot(number, degree) {
+    if (number < 2n) return number;
+    // From above (2^(bits/degree + 1) is past the root), Newton's steps come down to the floor quickly.
+    let root = 1n << (BigInt(number.toString(2).length) / degree + 1n);
+    for (;;) {
+      const next = ((degree - 1n) * root + number / root ** (degree - 1n)) / degree;
+      if (next >= root) break;
+      root = next;
+    }
+    while (root ** degree > number) root -= 1n;
+    while ((root + 1n) ** degree <= number) root += 1n;
+    return root ** degree === number ? root : null;
+  }
+
+  // The odd root (degree 3, 5, ...) of a fraction, exactly (−8 -> −2 for degree 3), or ROOT_INEXACT_ERROR.
+  function exactOddRoot(fraction, degree) {
+    const top = exactWholeRoot(fraction.n < 0n ? -fraction.n : fraction.n, degree);
+    const bottom = exactWholeRoot(fraction.d, degree);
+    if (top === null || bottom === null) throw new ExpressionError(ROOT_INEXACT_ERROR);
+    return new Fraction(fraction.n < 0n ? -top : top, bottom);
+  }
+
+  // value^(p/q), q > 1: the q-th root and the p-th power. q = (odd) * 2^k: the odd root must be exact; each 2 is a
+  // square root (√2 stays √2). A rational value is rooted first (smaller numbers); one with √ or π in it is
+  // raised first (√2^(2/3) = 2^(1/3), which no √ writes).
+  function fractionPower(value, exponent) {
+    const p = exponent.n;
+    let odd = exponent.d;
+    if ((p < 0n ? -p : p) > 100n) throw new ExpressionError(POWER_BIG_ERROR);
+    if (odd > 100n) throw new ExpressionError(ROOT_DEGREE_ERROR);
+    if (value.isZero()) {
+      if (p < 0n) throw new ExpressionError("0を負の数で累乗しようとしました", "zero");
+      return value;
+    }
+    if (isRatio(value)) throw new ExpressionError(SURD_ROOT_ERROR);
+    let halves = 0;
+    while (odd % 2n === 0n) {
+      odd /= 2n;
+      halves += 1;
+    }
+    const whole = Surd.of(new Fraction(p));
+    const root = (number) => {
+      let result = number;
+      if (odd > 1n) {
+        if (!result.isRational()) throw new ExpressionError(ROOT_INEXACT_ERROR);
+        result = Surd.of(exactOddRoot(result.rational(), odd));
+      }
+      for (let i = 0; i < halves; i += 1) result = MathOps.root(result);
+      return result;
+    };
+    if (value.isRational()) return MathOps.power(root(value), whole, false);
+    return root(MathOps.power(value, whole, false));
+  }
+
   // value^power when one of them is too big to compute (or the exponent is over ±100): what is left.
   function lazyPower(value, power) {
     if (!integerOf(power)) {
-      if (isUnevaluated(power) && power.integer === null) power.fail();
-      throw new ExpressionError("累乗の指数は整数にしてください");
+      if (isUnevaluated(power)) power.fail(); // too big to tell
+      if (power.isRational() && isUnevaluated(value)) value.fail(); // a fraction of something too big
+      throw new ExpressionError(EXPONENT_ERROR);
     }
     const exponentSign = signOf(power);
     if (exponentSign === 0 && !isUnevaluated(power)) return Surd.of(1); // anything^0 is 1
     if (value.isZero()) {
       if (exponentSign > 0) return value;
-      if (exponentSign < 0) throw new ExpressionError("0を負の数で累乗しようとしました", "fatal");
+      if (exponentSign < 0) throw new ExpressionError("0を負の数で累乗しようとしました", "zero");
       power.fail();
     }
     if (!isUnevaluated(value) && value.equals(1)) return value;

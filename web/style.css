@@ -710,6 +710,8 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
   60% { transform: translate(calc(-50% + 3px), -50%); } 80% { transform: translate(calc(-50% - 1px), -50%); } }
 @media (max-width: 600px) { .strike-formula { font-size: 2.4rem; } .strike-power .total { font-size: 3.2rem; } .strike-power .sword { width: 96px; height: 96px; } .boss-bottom { flex-wrap: wrap; } }
 .card.sealed, .keypad .sealed { opacity: 0.35; filter: grayscale(1); }
+/* A frozen card (Ε's 縦の柱) chosen for スクラッチ or glowing with カンニングペーパー's hint: easier to see. */
+.card.frozen.marked, .card.frozen.hinted { opacity: 0.8; filter: none; }
 .boss-flash { position: absolute; left: 50%; top: 30px; width: 160px; height: 208px; margin-left: -80px; pointer-events: none;
   opacity: 0; color: #f6f3e8; --boss-gold: #e6c36a; --boss-bg: transparent; z-index: 5; }
 .boss-flash.on { animation: boss-flash 1.1s ease-out; }
@@ -956,8 +958,7 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 
 /* The pilgrimage page: the letters so far, the prime stacks, the ten temples as the tetractys, the sanctuary. */
 .pilgrimage-card { max-width: 860px; }
-.pilgrimage-letters { display: inline-flex; gap: 4px; font: 700 1.05rem var(--mono); letter-spacing: 1px; color: #b9b2a0; }
-.pilgrimage-letters b.got, .letter-row b.got { color: #a86a00; }
+.letter-row b.got { color: #a86a00; }
 .pilgrimage-primes { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 6px 0 14px; }
 .primes-label { font-size: 0.85rem; color: var(--muted, #5b6478); font-weight: 700; }
 .primes-row { display: flex; flex-wrap: wrap; gap: 4px 2px; }
@@ -980,10 +981,10 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .temple-room { margin-top: 18px; padding: 16px 18px; border-radius: 10px; background: #efe9d6; text-align: center; }
 .temple-name { margin: 0 0 6px; font-size: 1.2rem; }
 .temple-words { margin: 0 0 12px; font-size: 1.05rem; line-height: 1.9; letter-spacing: 2px; color: #3a3346; }
-.temple-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; margin-bottom: 12px; }
-.temple-form { display: flex; gap: 8px; justify-content: center; }
-.temple-input { flex: 1; max-width: 380px; font: 700 1.2rem var(--mono); padding: 8px 12px; border-radius: 8px; border: 2px solid var(--ink);
-  background: var(--paper); color: var(--ink); }
+/* 約束の理 on the play screen: the prime stacks to draw from (app.js renderTempleDraws), as Η's choices. */
+.temple-draws { margin: 4px 0 8px; padding: 6px 10px 8px; border-radius: 10px; background: #f1ede4; border: 1px solid #d9d2c2; }
+.temple-draw-cards { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
+.temple-draws .prime-card.aimed { outline: 3px solid var(--gold); outline-offset: 1px; transform: translateY(-2px); }
 .temple-status { min-height: 1.4em; margin: 8px 0 0; font-weight: 700; color: #a86a00; }
 .temple-status.bad { color: #b3261e; }
 .temple-boss { display: grid; justify-items: center; gap: 8px; margin-top: 10px; }
@@ -1174,7 +1175,8 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 /* A phone: the effects over the whole screen (the familiar's mark at an attack, the callouts — the number to
    make, Ε's turns...) in the middle of what is seen, wherever the page is scrolled to (2026-12-25). */
 @media (max-width: 900px) {
-  .boss-flash { position: fixed; top: 50%; margin-top: -104px; z-index: 60; }
+  /* (the whole size again: the narrow layout's smaller mark sat at the left, by the boss's ring) */
+  .boss-flash { position: fixed; left: 50%; top: 50%; width: 160px; height: 208px; margin: -104px 0 0 -80px; z-index: 60; }
   .boss-callout { position: fixed; inset: 0; top: 0; justify-content: center; z-index: 60; padding: 0 12px; text-align: center; }
 }
 
@@ -1190,3 +1192,36 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .item-detail-close { flex: none; width: 2rem; height: 2rem; border: none; border-radius: 50%; background: #e4ddcd; color: var(--ink);
   font-size: 1.2rem; font-weight: 700; line-height: 1; cursor: pointer; }
 .item-detail-close:hover { background: #d6cdb9; }
+
+/* 約束の理: the temple's great door over the whole page (temple_door.js), as big as the screen allows. */
+.temple-door-overlay { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; background: rgba(8, 10, 16, 0.94);
+  animation: temple-door-in 0.6s ease-out; }
+.temple-door-overlay canvas { width: min(92vw, calc(92vh * 0.75)); height: auto; aspect-ratio: 3 / 4; border-radius: 14px; }
+.temple-door-overlay.leaving { opacity: 0; transition: opacity 0.5s; }
+@keyframes temple-door-in { from { opacity: 0; } to { opacity: 1; } }
+/* ...and on the paper, under the formula (the page's way: over the messages, where the 10s are shown). */
+.temple-door-stage { flex: 1 1 auto; min-height: 0; display: flex; justify-content: center; align-items: center; animation: temple-door-in 0.6s ease-out; }
+.temple-door-stage canvas { height: 100%; max-width: 100%; aspect-ratio: 3 / 4; object-fit: contain; border-radius: 12px; }
+.temple-door-stage.leaving { opacity: 0; transition: opacity 0.5s; }
+@media (max-width: 900px) { .stage:has(.temple-door-stage) { height: 70vh; } }
+
+/* 約束の理: the page at night (the background and the paper dark; the frame loop sets their colours, app.js NIGHT). */
+body.temple-mode .paper-part { background: #161d2c; color: #d9d4c6; }
+body.temple-mode .score { color: #d9d4c6; }
+body.temple-mode .log .heading, body.temple-mode .log { color: #d9d4c6; }
+body.temple-mode .slot { border-color: #3a4560; }
+body.temple-mode .temple-draws { background: #1d2538; border-color: #333d55; color: #d9d4c6; }
+body.temple-mode .stage { color: #e8e3d4; }
+/* the cards drawn are prime stacks: their colours turned round */
+.card.prime { background: var(--ink); color: var(--paper); border-color: #000; box-shadow: 0 4px 0 #000; }
+.card.prime.operator { background: #7e2a26; border-color: #3a0e0c; box-shadow: 0 4px 0 #3a0e0c; }
+.card.prime.picked { background: var(--pick); color: var(--ink); }
+/* the door: the whole page's background (behind the page, which is a little see-through), then the scene alone */
+.temple-door-backdrop { position: fixed; inset: 0; z-index: 0; }
+.temple-door-backdrop canvas { width: 100%; height: 100%; display: block; }
+body.temple-mode .backdrop { display: none; }
+body.temple-mode .paper-part { background: rgba(22, 29, 44, 0.9); }
+body.temple-scene #app { opacity: 0; pointer-events: none; transition: opacity 0.8s ease; }
+.temple-door-bar { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); z-index: 2; display: flex; justify-content: center; }
+/* the light of the flash over the whole screen */
+.temple-screen-flash { position: fixed; inset: 0; z-index: 85; pointer-events: none; background: #fff1c4; opacity: 0; }

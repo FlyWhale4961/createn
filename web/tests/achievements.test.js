@@ -67,7 +67,7 @@ test("the 実績 page filters by mode; 巡礼モード's stay 「？？？」 un
   const names = (mode) => achievementView(tracker.rows(), { tab: "normal", mode }).map(([entry]) => entry.name);
   assert.ok(names("speed").includes("リセマラ") && !names("speed").includes("はじめの一歩"));
   assert.ok(names("make10").includes("はじめの一歩") && !names("make10").includes("リセマラ"));
-  assert.deepEqual(names("pilgrimage"), Array(24).fill("？？？"));
+  assert.deepEqual(names("pilgrimage"), Array(26).fill("？？？"));
   // Masked rows go last in either rarity order.
   assert.equal(achievementView(tracker.rows(), { tab: "normal", sort: "rarity_up" }).at(-1)[0].masked, true);
   tracker.profile.pilgrimage = { open: true, temples: { 2: { opened: true } } };
@@ -362,4 +362,81 @@ test("Happy New Year！ (hidden, this version's own): this year's number, whiche
   } catch (error) {
     assert.ok(error.value.equals(2026)); // the page compares it with this year
   }
+});
+
+test("while a mode is played, only its own achievements are unlocked", () => {
+  const { profile, tracker, shown } = setUp();
+  tracker.scope = "pilgrimage"; // a boss fight
+  tracker.unlock("fatal_error");
+  tracker.unlock("speed_reroll");
+  assert.deepEqual(shown, []);
+  tracker.unlock("empty_fort");
+  assert.deepEqual(shown, ["空城の計"]);
+  tracker.scope = "speed";
+  tracker.unlockOutsideGame("fatal_error");
+  assert.ok(!("fatal_error" in profile.unlocked));
+  tracker.unlockOutsideGame("speed_reroll");
+  assert.ok("speed_reroll" in profile.unlocked);
+  tracker.scope = "make10";
+  tracker.unlock("fatal_error");
+  assert.ok("fatal_error" in profile.unlocked);
+  tracker.scope = null; // menus, results: anything
+  tracker.unlock("three_arrows");
+  assert.ok("three_arrows" in profile.unlocked);
+});
+
+function pageSetUp() {
+  const { PAGE_CATALOG } = require("../js/game.js");
+  const profile = save.emptyProfile();
+  const shown = [];
+  const tracker = new Tracker({ profile, catalog: PAGE_CATALOG, difficulties: DIFFICULTIES, save: () => {},
+    notify: (entry) => shown.push(entry.name) });
+  const game = new Game({ difficulty: "hard", pageItems: true });
+  tracker.gameStarted(game);
+  game.listener = (event, data) => tracker.handle(game, event, data);
+  return { tracker, game, shown };
+}
+const offer = (key) => ({ key, name: key, price: 3 });
+
+test("しつこい！！: five shops in a row left with nothing bought (a purchase starts the count again)", () => {
+  const { tracker, game, shown } = pageSetUp();
+  for (let i = 0; i < 4; i += 1) tracker.shopClosed(game, false);
+  tracker.shopClosed(game, true);
+  for (let i = 0; i < 4; i += 1) tracker.shopClosed(game, false);
+  assert.deepEqual(shown, []);
+  tracker.shopClosed(game, false);
+  assert.deepEqual(shown, ["しつこい！！"]);
+});
+
+test("いい加減に来てほしい: the first three shops entered with the points for one, none shown", () => {
+  const { tracker, game, shown: all } = pageSetUp();
+  const got = () => all.filter((name) => name === "いい加減に来てほしい");
+  const plain = [offer("hourglass"), offer("scratch")];
+  game.points = 99; // not enough on ハード (100P): not counted, and one shown then does not matter
+  tracker.shopOpened(game, [offer("unleashed_number")]);
+  game.points = 150;
+  tracker.shopOpened(game, plain);
+  tracker.shopOpened(game, [offer("unleashed_operator")]); // shown with the points for it: the count stops
+  tracker.shopOpened(game, plain);
+  tracker.shopOpened(game, plain);
+  tracker.shopOpened(game, plain);
+  assert.deepEqual(got(), []);
+  tracker.purchasedItem(game, "unleashed_operator"); // bought: counted anew
+  game.operatorsUnleashed = true;
+  tracker.shopOpened(game, plain);
+  tracker.shopOpened(game, [offer("unleashed_operator")]); // the one bought: it does not count
+  assert.deepEqual(got(), []);
+  tracker.shopOpened(game, plain);
+  assert.deepEqual(got(), ["いい加減に来てほしい"]);
+});
+
+test("ここまで来たのに: a game over with one 解き放たれた○○; 完食完飲: an 打ち出の小槌 used up", async () => {
+  const { tracker, game, shown } = pageSetUp();
+  game.numbersUnleashed = true;
+  await tracker.gameEnded(game, "give_up"); // not a game over
+  assert.ok(!shown.includes("ここまで来たのに"));
+  await tracker.gameEnded(game, "stack");
+  assert.ok(shown.includes("ここまで来たのに"));
+  game.listener("mallet_spent", null);
+  assert.ok(shown.includes("完食完飲"));
 });

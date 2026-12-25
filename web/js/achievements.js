@@ -148,6 +148,13 @@
     // Hidden: a formula that comes to this year's number (2026 in 2026, 2027 in 2027, ...).
     achievement("happy_new_year", "Happy New Year！", "B", `${new Date().getFullYear()}を作る`, "",
                 "時期によって難易度が上下しそうです"),
+    achievement("mallet_spent", "完食完飲", "A", "打ち出の小槌を使い切る"),
+    achievement("persistent", "しつこい！！", "B", "1回のプレイで、5回続けてショップで何も買わずに出る"),
+    // Counted from the start of a play, and again after each 解き放たれた○○ bought: the shops entered with the
+    // points for one (as the shop opens); one shown there stops the count until one is bought (Tracker.shopOpened).
+    achievement("come_already", "いい加減に来てほしい", "S",
+                "解き放たれた○○を買えるポイントを持って入った最初の3回のショップで、解き放たれた○○が一度も並ばない"),
+    achievement("so_close", "ここまで来たのに", "B", "解き放たれた○○を片方だけ買った状態でゲームオーバーになる"),
   ];
 
   // 巡礼モード (this version only): always listed, but each stays 「？？？」 (name, rarity and condition)
@@ -175,6 +182,8 @@
     achievement("my_turn", "ずっと俺のターン", "A", "［巡礼・五］チャンスを3回続ける"),
     achievement("samurai_mercy", "武士の情け", "S", "［巡礼・五］すべての部位を壊す前に発狂させる"),
     achievement("seize_the_chance", "機を見るに敏", "A", "［巡礼・五］1回のチャンスの間に、数を作って合わせて25以上のダメージを与える"),
+    achievement("accent_siege", "ABCDΕ包囲網", "SS", "［巡礼・五］すべての部位の番にアクセントを付ける"),
+    achievement("buy_when_needed", "欲しい時が買い時", "B", "［巡礼・五］発狂する前に、中の腕の妨害で割高になった商品を買う"),
   ].map((entry) => Object.freeze({ ...entry, pilgrimage: true, temple: "5" }))).concat([
     achievement("pilgrim_beat_8", "討伐-八", "B", "［巡礼・八］撃破する"),
     achievement("pilgrim_conquer_8", "征服-八", "A", "［巡礼・八］ノーコンティニューで撃破する"),
@@ -255,11 +264,16 @@
       this.freePlay = false; // playing on after a clear
       this.proof = null; // the promise of the full-stack proof, while it runs
       this.hopelessIds = null;
+      // The mode being played ("make10", "speed" or "pilgrimage", as ACHIEVEMENT_MODES; the page sets it): only that
+      // mode's achievements are unlocked while it is played (none of Make10モード's in a boss fight or スピードモード).
+      // null outside a play (menus, results, the tutorial, 一問一答): anything may be unlocked.
+      this.scope = null;
     }
 
     // ----- unlocking -----
     unlock(key) {
       if (this.suppressed || key in this.profile.unlocked || !(key in this.byKey)) return;
+      if (this.scope && modeOf(this.byKey[key]) !== this.scope) return;
       this.profile.unlocked[key] = this.now();
       this.save();
       const entry = this.byKey[key];
@@ -366,6 +380,8 @@
       this.lastFormula = null;
       this.hourglasses = 0;
       this.cheatStreak = [null, 0]; // (which cheat sheet, presses in a row that found nothing)
+      this.emptyShops = 0; // shops left with nothing bought, in a row (しつこい！！)
+      this.unleashedWait = 0; // いい加減に来てほしい: shops counted (null: one was shown, until one is bought)
       this.suppressed = Boolean(game.unlimitedTime || game.operatorsUnleashed || game.numbersUnleashed);
       this.freePlay = false;
       this.proof = null;
@@ -471,6 +487,25 @@
       if (this.lastShopDraw !== null && game.score - this.lastShopDraw <= 1) this.unlock("forgot_purchase");
       this.lastShopDraw = game.score;
       if (offers.length && offers.every((entry) => game.priceOf(entry) > game.points)) this.unlock("inflation");
+      // いい加減に来てほしい: a shop entered with the points for a 解き放たれた○○ not bought yet (as it opens: what
+      // is bought there changes nothing) counts when none is shown; one shown stops the count till one is bought.
+      const waiting = [["unleashed_number", game.numbersUnleashed], ["unleashed_operator", game.operatorsUnleashed]]
+        .filter(([, done]) => !done).map(([key]) => key);
+      if (waiting.length && game.points >= game.difficulty.unleashedPrice) {
+        if (offers.some((entry) => waiting.includes(entry.key))) this.unleashedWait = null;
+        else if (this.unleashedWait !== null && ++this.unleashedWait >= 3) this.unlock("come_already");
+      }
+    }
+
+    // A shop has closed (the page tells): left with nothing bought five times in a row (しつこい！！).
+    shopClosed(game, bought) {
+      this.emptyShops = bought ? 0 : this.emptyShops + 1;
+      if (this.emptyShops >= 5) this.unlock("persistent");
+    }
+
+    // An 打ち出の小槌 has made all its items and is gone (完食完飲).
+    malletSpent() {
+      this.unlock("mallet_spent");
     }
 
     itemUsed(game, key) {
@@ -489,6 +524,7 @@
 
     purchasedItem(game, key) {
       this.purchased.push(key);
+      if (key === "unleashed_number" || key === "unleashed_operator") this.unleashedWait = 0; // counted anew
       if (key === "cheat_sheet") this.cheatStreak = [null, 0]; // the sheets held are counted anew
       const unleashed = ["unleashed_number", "unleashed_operator"];
       const before = this.purchased[this.purchased.length - 2];
@@ -547,6 +583,10 @@
           else if (!kept.some(numeric)) this.unlock("all_operators");
         }
       }
+      // ここまで来たのに: a game over with one 解き放たれた○○ of the two.
+      if (["stack", "timeout", "zero"].includes(reason) && game.numbersUnleashed !== game.operatorsUnleashed) {
+        this.unlock("so_close");
+      }
       this.profile.plays += 1;
       this.save();
       for (const [count] of PLAY_MILESTONES) {
@@ -561,6 +601,7 @@
     hourglass_obtained: "hourglassObtained", amplifier_overdose: "amplifierOverdose", surprise_chain: "surpriseChain",
     only_operator_drawn: "onlyOperatorDrawn", stack_filled: "stackFilled", cheat_sheet_missed: "cheatSheetMissed", made_ten: "madeTen",
     divided_by_zero: "dividedByZero", item_overflow: "itemOverflow", mallet_full: "malletFull",
+    mallet_spent: "malletSpent", // this version's own
   };
 
   // The sound of an unlock (achieve.mp3; the Python version also looks for achieve_<rarity>.mp3).

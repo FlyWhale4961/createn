@@ -97,6 +97,15 @@ test("a mistake keeps the game going; dividing by zero ends it", () => {
   assert.equal(fatal.over, "zero");
 });
 
+test("0 to a negative power is a division by zero too (it ends the game and counts for fatal error)", () => {
+  const game = withStack("0^-2+10");
+  const events = [];
+  game.listener = (event) => events.push(event);
+  assert.throws(() => game.submit("0^-2+10"), (error) => error.kind === "zero");
+  assert.equal(game.over, "zero");
+  assert.ok(events.includes("divided_by_zero"));
+});
+
 test("the highlight keeps the 10 with the most kinds of awards", () => {
   const game = withStack("7+3123-113");
   game.submit("7+3");

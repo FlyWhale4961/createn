@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.842";
+  const WEB_VERSION = "ブラウザ試作版 0.85";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
@@ -31,9 +31,15 @@
                                 hasWebAudio: Boolean(window.AudioContext || window.webkitAudioContext) });
   // Sounds of a made 10, read in advance so the first one is not late.
   const HURRY_SOUND = "hurry.mp3"; // each of the last five seconds
-  const EFFECT_FILES = ["draw.mp3", "error.mp3", "10kansei_open.mp3", "10kansei_equal.mp3", "10kansei_last.mp3",
+  // Read at the first touch, so none of them is late the first time it plays (2026-12-26: all the sound effects
+  // and short jingles; till then only some, and the boss's and the temple's came late the first time).
+  // The long music is read when it is near: a boss's when its temple is chosen (prepareBossMusic).
+  const EFFECT_FILES = ["draw.mp3", "draw_w.mp3", "error.mp3", "10kansei_open.mp3", "10kansei_equal.mp3", "10kansei_last.mp3",
     "10kansei_gei1.mp3", "10kansei_gei2.mp3", "10kansei_gei3.mp3", "10kansei_gei4.mp3", "10kansei_gei5.mp3",
-    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND, HURRY_SOUND];
+    "Allclear.mp3", "gameover.mp3", "item.mp3", "createn.mp3", C.ACHIEVEMENT_SOUND, HURRY_SOUND,
+    "shop_enter.mp3", "shop_buy.mp3", "shop_no.mp3", "clear.mp3", "clear_mathmatics.mp3", "quiz_clear.mp3",
+    "boss_attack_charge.mp3", "boss_attack_impact.mp3", "boss_guard.mp3", "boss_break.mp3", "boss_defeat.mp3",
+    "temple_dotshake.mp3", "temple_dotmove.mp3", "temple_dotplot.mp3", "temple_flash.mp3", "temple_opening.mp3"];
   let persistenceAsked = false;
   let welcomeDismissed = false;
 
@@ -107,6 +113,7 @@
                       "manual-screen", "quiz-screen", "info-screen", "pilgrimage-screen"]) {
       $(id).hidden = id !== screen;
     }
+    if (screen !== "play-screen") tracker.scope = null; // out of the play: no mode to keep the achievements to
     if (musicPreview && screen !== "title-screen") { // the preview of Make10モードの曲 ends with the title
       musicPreview = false;
       audio.stopMusic();
@@ -121,7 +128,9 @@
   function updateBackdrop() {
     if (!state.backdrop) return;
     const playing = !$("play-screen").hidden && state.mode === "game" && state.game;
-    state.backdrop.alt = !playing ? null
+    // a boss fight's result: its letter still drifting, under its night sky
+    const bossResult = !$("result-screen").hidden && state.lastMode === "boss" && C.BOSSES[state.lastBoss];
+    state.backdrop.alt = bossResult ? { symbols: [C.BOSSES[state.lastBoss].lower], share: 0.5 } : !playing ? null
       : state.boss ? { symbols: [state.boss.def.lower], share: 0.5 }
       : state.game.difficulty.key === "mathematics" ? { symbols: ["^", "!", "√", "log", "′"], share: 0.3 } : null;
   }
@@ -385,10 +394,16 @@
     }
   }
 
-  function setVolume(channel, input) {
+  // A volume slider: while it moves, the sound follows it at once (the music playing; the number beside it);
+  // let go (done), it is kept and the effects' volume is heard once.
+  function setVolume(channel, input, done = true) {
     const volume = Number(input.value);
     audio.setVolume(channel, volume);
     config[`${channel}_volume`] = volume;
+    if (!done) {
+      for (const prefix of ["", "pause-"]) $(`${prefix}${channel}-value`).textContent = `${volume}%`;
+      return;
+    }
     C.saveConfig(storage, config);
     renderSettings();
     if (channel === "se") audio.preview("item.mp3"); // at once, also during ポーズ (not when it is over)
@@ -446,6 +461,7 @@
   };
   const FX = C.EFFECTS;
   const COLORS = C.COLORS;
+  const NIGHT = { sky: "#0a0f1c", paper: "#161d2c", frenzy: "#1d0b15" }; // 約束の理's page (style.css body.temple-mode); the boss fights' sky
   const narrowScreen = () => window.matchMedia("(max-width: 900px)").matches;
   const touchScreen = window.matchMedia("(pointer: coarse)").matches;
 
@@ -1017,7 +1033,7 @@
         element.className = `card${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}` +
           `${card.symbol.length > 1 ? " wide" : ""}${/^Γ[0-9]$/.test(card.symbol) ? " gamma-number" : ""}` +
           `${/^[0-9]+\.[0-9]+$/.test(card.symbol) ? " half-number" : ""}${card.inserted ? " inserted" : ""}`
-          + `${card.fuse !== undefined ? " fused" : ""}${bigSymbol(card.symbol) ? " big-symbol" : ""}`;
+          + `${card.fuse !== undefined ? " fused" : ""}${bigSymbol(card.symbol) ? " big-symbol" : ""}${card.prime ? " prime" : ""}`;
         element.dataset.id = card.id;
         element.textContent = cardLabel(card.symbol);
         if (card.symbol.length === 1) {
@@ -1068,7 +1084,12 @@
             element.append(corner);
           }
         }
-        element.title = "縦の柱の妨害で使えない。この番が終わると戻る";
+        element.title = "縦の柱の妨害で使えない。この番が終わると戻る（スクラッチやブレイカーでは消せる）";
+        // Still the player's card: カンニングペーパー's glow stays on it, and スクラッチ may choose it (Game.aside).
+        element.dataset.id = card.id;
+        element.addEventListener("click", () => {
+          if (state.scratch && !state.scratch.pick && !state.scratch.bag) clickCard(card, element);
+        });
       }
       rack.append(element);
     }
@@ -1125,7 +1146,7 @@
     });
     const typed = Boolean(text.trim());
     if (typed && state.mode === "speed" && state.speed) state.speed.passArmed = false; // typing calls the pass off
-    const canDraw = state.mode === "game" || state.mode === "speed"
+    const canDraw = state.mode === "game" || state.mode === "speed" || state.mode === "temple" // (約束の理: the prime stacks)
       || (state.mode === "tutorial" && state.practice.step.draw && !state.practice.drawn)
       || (state.mode === "tutorial" && state.practice.step.shop && !state.practice.shopDone); // its shop opens
     const hintLine = $("hint");
@@ -1378,7 +1399,9 @@
   // Which card flies into which character of the formula: place in the formula -> place in the rack.
   const flightsOf = (result, before) => new Map(result.used.map((card, index) => [result.places[index], before.indexOf(card)]));
 
-  async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1, { points = true } = {}) {
+  // last: false leaves out the closing sound after the = (約束の理: the 10 goes on into the seal); splitTen: the
+  // = and the number as two pieces, the number returned (its span), to be taken away (約束の理 flies it off).
+  async function celebrate(source, positions, awards, pointsBefore, combo, multiplier = 1, { points = true, last = true, splitTen = false } = {}) {
     showStage();
     const cards = [...$("rack").children];
     const looks = formulaLooks(source);
@@ -1402,14 +1425,21 @@
       audio.effect("10kansei_open.mp3");
     }
     await sleep(400);
-    const equal = stageAddChar(`=${state.game ? state.game.target : 10}`);
+    let equal, number = null;
+    if (splitTen) {
+      equal = stageAddChar("=");
+      number = stageAddChar(String(state.game ? state.game.target : 10)).span;
+      equal.span.className = number.className = "equal";
+    } else {
+      equal = stageAddChar(`=${state.game ? state.game.target : 10}`);
+    }
     await audio.effect("10kansei_equal.mp3");
-    audio.effect("10kansei_last.mp3");
+    if (last) audio.effect("10kansei_last.mp3");
     let shown = pointsBefore + multiplier;
     if (points) setPoints(shown, { pulse: true });
     const strength = Math.min(combo, 5);
     const box = equal.span.getBoundingClientRect();
-    burstAt(box.right - 30, box.top + box.height / 2, 26 + 8 * strength, 1 + 0.12 * strength);
+    if (!splitTen) burstAt(box.right - 30, box.top + box.height / 2, 26 + 8 * strength, 1 + 0.12 * strength);
     state.kick = Math.min(1.6, 0.7 + 0.2 * combo);
     for (const [index, [title, points]] of awards.entries()) {
       await sleep(500);
@@ -1429,6 +1459,7 @@
     }
     state.stagePhase = "done";
     announcer.release();
+    if (number) return number;
     // On a phone the stage covers the cards, so it steps aside once the celebration is over.
     if (narrowScreen()) {
       const run = state.stageRun;
@@ -1489,7 +1520,7 @@
       $("mode-label").hidden = false;
       $("mode-label").textContent = `${commandLabel(commands)} ${game.target}を作る`;
     }
-    // The usual achievements count in a boss fight too (it does not change the last difficulty played).
+    // A boss fight does not change the last difficulty played (and unlocks only 巡礼モード's achievements: setMode).
     const lastDifficulty = profile.last_difficulty;
     tracker.gameStarted(game);
     if (boss) profile.last_difficulty = lastDifficulty;
@@ -1590,6 +1621,7 @@
   function offerClear(game) {
     state.clock.pause(performance.now());
     tracker.cleared(game);
+    clearPrime(game);
     endScratch();
     closeWildMenu();
     hideStage();
@@ -1628,7 +1660,7 @@
       log("セーフティーネットが発動！ スタックをすべて消去しました。", "good", { hold: true });
       audio.effect("item.mp3"); // the item's own sound, as when one is used
       state.kick = 1.6; // the backdrop surges, like a narrow escape
-      const cards = game.safetyNetCards || [];
+      const cards = [...(game.safetyNetCards || []), ...game.searchedAside()]; // with Ε's frozen ones, as after a lost heart
       game.safetyNetCards = null;
       if (cards.length && (state.mode === "game" || state.mode === "speed")) overflowTrivia(game, cards); // ちなみに…
     }
@@ -1699,7 +1731,8 @@
     }
     setFormula("");
     state.recall = null; // the formula worked; its cards are gone
-    gatherPrimes(game);
+    gatherPrimes(game, result.used);
+    countCardUses(game, result.used);
     setBusy(true);
     $("hint").textContent = "";
     state.clock.pause(performance.now());
@@ -1900,8 +1933,8 @@
     try {
       for (;;) {
         say(false);
-        // In a boss fight: its number, with only the cards that may be used now.
-        const usable = game.usableStack();
+        // In a boss fight: its number, with only the cards that may be used now (and Ε's frozen ones, which come back).
+        const usable = game.searchStack();
         expression = (await findAnyTarget(usable, [game.target, ...game.weakSpots], 5, () => say(true))).answer ?? null;
         if (!live()) return;
         // Wait while something else holds the screen (a shop, the 10 being shown, an attack).
@@ -1909,7 +1942,7 @@
         if (!live()) return;
         if (expression === null) break;
         try {
-          C.findItems(game.usableStack(), expression);
+          C.findItems(game.searchStack(), expression);
           break;
         } catch (error) {
           if (!(error instanceof C.ExpressionError)) throw error;
@@ -1976,12 +2009,15 @@
   }
 
   // ---------- スクラッチ: choosing the cards to remove ----------
+  // The cards スクラッチ may remove: the stack, then the cards held aside (Ε's frozen ones; Game.aside).
+  const scratchCards = () => [...state.game.stack, ...state.game.aside.cards()];
+
   function scratchLimit() {
-    return Math.min(3, state.game.stack.length);
+    return Math.min(3, scratchCards().length);
   }
 
   function startScratch(position) {
-    if (!state.game.stack.length) {
+    if (!scratchCards().length) {
       audio.effect("error.mp3");
       return log("消せるカードがありません", "bad");
     }
@@ -2023,7 +2059,7 @@
     const scratch = state.scratch;
     if (scratch && scratch.bag) return finishBag();
     if (!scratch || !scratch.marks.size) return; // nothing chosen yet: keep choosing
-    const targets = state.game.stack.map((card, index) => (scratch.marks.has(card.id) ? index + 1 : 0)).filter(Boolean);
+    const targets = scratchCards().map((card, index) => (scratch.marks.has(card.id) ? index + 1 : 0)).filter(Boolean);
     endScratch();
     useItem(scratch.position, targets, { source: $("items") });
   }
@@ -2151,6 +2187,7 @@
       const seconds = C.SHOP_TIME_LIMIT * (fresh.size ? 2 : 1);
       state.clock.pause(performance.now()); // the main clock waits while shopping
       state.shop = { offers, fresh, phase: "buy", item: null, selected: null, taps: 0, preview: null, resolve, readyAt: performance.now() + SHOP_GUARD,
+                     markedUp: game.priceExtra > 0 && !state.boss.frenzy, // 中の腕's turn, not the frenzy (欲しい時が買い時)
                      deadline: game.unlimitedTime ? null : performance.now() + seconds * 1000 };
       state.scene = "shop";
       rememberFormula();
@@ -2298,6 +2335,7 @@
   function renderShopDetail() {
     const game = state.game;
     const shop = state.shop;
+    if (!shop) return; // the pointer left an offer after the shop closed (its buttons are still on the page)
     const box = $("shop-detail");
     box.textContent = "";
     const line = (className, text) => box.appendChild(Object.assign(document.createElement("p"), { className, textContent: text }));
@@ -2354,10 +2392,7 @@
     const shop = state.shop;
     if (!shop || shop.phase === "wait" || !shop.offers[index]) return;
     if (shop.phase === "exchange") {
-      if (shop.offers[index] === shop.item) {
-        audio.effect("shop_no.mp3");
-        log(`「${shop.item.name}」を選ぶのをやめました`);
-      }
+      if (shop.offers[index] === shop.item) log(`「${shop.item.name}」を選ぶのをやめました`); // (no sound)
       shop.phase = "buy";
       shop.item = null;
       shop.selected = index;
@@ -2427,6 +2462,8 @@
     const game = state.game;
     const shop = state.shop;
     audio.effect("shop_buy.mp3");
+    if (shop) shop.bought = true; // (しつこい！！ counts the shops left with nothing)
+    if (shop && shop.markedUp) tracker.unlock("buy_when_needed"); // 欲しい時が買い時
     if (game.lastDiscount) {
       const [listed, paid] = game.lastDiscount;
       const left = game.vipUsesLeft();
@@ -2464,6 +2501,7 @@
   function closeShop() {
     const shop = state.shop;
     if (!shop) return;
+    if (state.mode !== "tutorial") tracker.shopClosed(state.game, Boolean(shop.bought));
     state.shop = null;
     state.game.priceExtra = 0;
     state.scene = "play";
@@ -2548,14 +2586,21 @@
     state.danger += (target - state.danger) * Math.min(1, dt * 3);
     state.phase += (dt * Math.PI * 2) / (1.9 - 1.1 * state.danger);
     const breath = 0.5 + 0.5 * Math.sin(state.phase);
-    const background = state.danger > 0.01
-      ? C.mix(COLORS.INK, COLORS.WINE, state.danger * (0.4 + 0.6 * breath)) : COLORS.INK;
+    const night = state.mode === "temple" && !$("play-screen").hidden; // 約束の理: the page at night
+    // A boss fight: a night sky too (stars, the boss's letter drifting), the paper as bright as ever (2026-12-26);
+    // in the frenzy the sky reddens and the stars twinkle fast. Danger still breathes towards wine red, from it.
+    // (its result, won or given up, under the same sky)
+    const bossNight = (Boolean(state.boss) && state.mode === "game" && !$("play-screen").hidden)
+      || (state.lastMode === "boss" && !$("result-screen").hidden);
+    const frenzied = Boolean(state.boss && state.boss.frenzy && !$("play-screen").hidden);
+    const sky = night ? NIGHT.sky : bossNight ? (frenzied ? NIGHT.frenzy : NIGHT.sky) : COLORS.INK;
+    const background = !night && state.danger > 0.01 ? C.mix(sky, COLORS.WINE, state.danger * (0.4 + 0.6 * breath)) : sky;
     document.body.style.backgroundColor = background;
     // Drifting symbols; a made 10 gives them a push and a golden glint.
-    if (FX.backdrop) state.backdrop.step(dt, background, state.kick);
+    if (FX.backdrop) state.backdrop.step(dt, background, state.kick, Math.random, bossNight ? { frenzy: frenzied } : null);
     state.kick = Math.max(0, state.kick - dt * 1.4);
     if (state.flash > 0) state.flash = Math.max(0, state.flash - dt * 2.2);
-    const paper = C.mix(COLORS.PAPER, COLORS.GOLD, state.flash * 0.7);
+    const paper = C.mix(night ? NIGHT.paper : COLORS.PAPER, COLORS.GOLD, state.flash * 0.7);
     $("stage").style.backgroundColor = paper;
     if (state.particles.active) state.particles.step(dt, paper);
     if (state.resultParticles && state.resultParticles.active) state.resultParticles.step(dt, COLORS.PAPER);
@@ -2828,9 +2873,14 @@
   // The practice modes have no clock, shop, items or points; the paper shows what to do.
   function setMode(mode) {
     state.mode = mode;
+    // Achievements stay in their mode (Tracker.scope): a boss fight unlocks only 巡礼モード's, スピードモード only its own.
+    tracker.scope = mode === "speed" ? "speed" : mode === "game" && state.game ? (state.boss ? "pilgrimage" : "make10") : null;
     state.next = null;
-    const practice = mode === "tutorial" || mode === "quiz";
+    const practice = mode === "tutorial" || mode === "quiz" || mode === "temple";
     document.body.classList.toggle("practice", practice);
+    if (mode !== "temple" && $("temple-draws")) $("temple-draws").remove(); // the temple's cards to draw
+    document.body.classList.toggle("temple-mode", mode === "temple"); // 約束の理: dark, as at night
+    if (mode !== "temple") dropTempleDoor();
     document.body.classList.toggle("speed-mode", mode === "speed");
     document.body.classList.toggle("boss-fight", Boolean(state.boss) && mode === "game");
     if (!state.boss && state.arena) closeArena(); // left a fight some other way: nothing of it stays
@@ -2842,7 +2892,7 @@
     $("combo").hidden = mode !== "game";
     $("items").hidden = mode !== "game";
     // Make10 and the boss fights: ポーズ (ギブアップ is in it). The tutorial, 一問一答 and スピード: as before.
-    $("give-up").textContent = mode === "tutorial" || mode === "speed" ? "やめる" : mode === "game" ? "ポーズ" : "ギブアップ";
+    $("give-up").textContent = ["tutorial", "speed", "temple"].includes(mode) ? "やめる" : mode === "game" ? "ポーズ" : "ギブアップ";
   }
 
   // A practice stack: fixed cards, no clock (run_tutorial_step / run_quiz).
@@ -3597,7 +3647,7 @@
       if (box) C.floatLabel(`−${amount}`, box.right + 2, box.top, "#e0a020");
     }
     for (const part of parts.broken) {
-      log(`${part.numeral} ${part.name}を破壊！ 妨害「${part.hindrance}」が消えた。この部位の番は本体を叩け。`, "good", { hold: true });
+      log(`${part.numeral} ${part.name}を破壊！ 妨害「${part.hindrance}」が消えた。この部位の番は本体を叩け！`, "good", { hold: true });
       if (!beaten) partBreakShow(part);
     }
     renderBoss();
@@ -3900,7 +3950,9 @@
     if (outcome.by === "fermata") state.clock.pause(performance.now());
     else if (!state.shop && !state.busy && !state.paused) resumeClock();
     if (boss.def.key === "5" && outcome.chanceRun >= 3) tracker.unlock("my_turn"); // ずっと俺のターン
-    if (outcome.part && outcome.part.key === "pillar" && outcome.hinders && !outcome.guarded) holdInput(1000); // 縦の柱
+    // 縦の柱: a moment with no input as it comes, so a draw pressed in a hurry does not overflow the lowered limit.
+    // Not in the frenzy: the limit is lowered all along there, so turn Ⅰ lowers nothing new.
+    if (outcome.part && outcome.part.key === "pillar" && outcome.hinders && !outcome.guarded && !boss.frenzy) holdInput(1000);
     releaseFrozen();
     renderBoss();
     renderStack(); // 縦の柱: the limit and the frozen cards
@@ -3919,7 +3971,7 @@
       log(`${boss.def.upper} の攻撃：${part ? `${part.numeral} ${part.name}の番` : "怒り狂っている"}`, "bad", { hold: true }); // the hindrances are on the screen
     } else if (!part) {
       [title, text, tone] = [`${by}チャンス！`, "残る部位をまとめて破壊せよ！", "chance"];
-      log(`${by}チャンス！ 作った数が、残るすべての部位に届く。`, "good", { hold: true });
+      log(`${by}すべての部位に攻撃できるチャンス！`, "good", { hold: true });
     } else if (outcome.guarded) {
       [title, text, tone] = [`${by}${part.numeral} ${part.name}`, "妨害をプロテクトプロンプトで防いだ", "guarded"];
       log(`${by}プロテクトプロンプトが ${part.numeral} ${part.name}の妨害を防ぎました`, "good", { hold: true });
@@ -3951,7 +4003,9 @@
   function releaseFrozen() {
     const ids = new Set(state.game.stack.map((card) => card.id));
     for (const id of [...state.picks.keys()]) if (!ids.has(id)) state.picks.delete(id);
-    if (state.scratch) for (const id of [...state.scratch.marks]) if (!ids.has(id)) state.scratch.marks.delete(id);
+    // Marks for スクラッチ stay on the frozen cards (it may remove them); the bag's marks only on the stack.
+    const marked = new Set((state.scratch && !state.scratch.bag ? scratchCards() : state.game.stack).map((card) => card.id));
+    if (state.scratch) for (const id of [...state.scratch.marks]) if (!marked.has(id)) state.scratch.marks.delete(id);
   }
 
   // Ε's items, used from their slots (and プロテクトプロンプト, kept in a slot in this fight).
@@ -3968,6 +4022,7 @@
     game.inventory.splice(position - 1, 1);
     audio.effect("item.mp3");
     log(`アイテム発動: ${held.name}　${text}`, "item-line", { hold: true });
+    if (held.key === "boss_accent" && state.boss.kind.accents.size === C.EPSILON_PARTS.length) tracker.unlock("accent_siege"); // ABCDΕ包囲網
     afterChange($("items"));
   }
 
@@ -4809,7 +4864,9 @@
     if (reason === "give_up") return bossFinish(false, "give_up");
     const game = state.game;
     // For ちなみに…: the stack before the card that sent it over, or the stack the time ran out on.
-    const lost = reason === "stack" ? game.stack.slice(0, game.limit) : reason === "timeout" ? game.stack.slice() : null;
+    // Ε's frozen cards too, outside the frenzy: they would have come back (Game.searchedAside).
+    const lost = reason === "stack" ? [...game.stack.slice(0, game.limit), ...game.searchedAside()]
+      : reason === "timeout" ? [...game.stack, ...game.searchedAside()] : null;
     const lives = boss.loseLife();
     if (lives === 1) lastLife();
     audio.effect("gameover.mp3", { level: audio.bgmLevel("gameover.mp3") });
@@ -5394,7 +5451,7 @@
       audio.effect("Allclear.mp3");
       tile.classList.add("awaken");
       renderTitle();
-      commandStatus("title-command-status", "四つの鍵がそろい、テトラクテュスが完成した。巡礼の道が開かれた。");
+      commandStatus("title-command-status", "四つの鍵が巡礼の道へとあなたを誘う...");
     } else {
       audio.effect("achieve.mp3");
       tile.classList.add("key-in");
@@ -5443,7 +5500,7 @@
 
   function renderPilgrimage() {
     const letters = C.letters(profile);
-    $("pilgrimage-letters").innerHTML = letters.map((letter) => `<b class="${letter ? "got" : ""}">${letter || "·"}</b>`).join("");
+    // (The letters are shown in the sanctuary's name below; no longer beside the heading, 2026-12-26.)
     const primes = $("pilgrimage-primes");
     primes.textContent = "";
     for (const digit of "0123456789") primes.append(primeCard(digit, C.primeCount(profile, digit)));
@@ -5456,13 +5513,15 @@
       for (const index of row) line.append(templeTile(String(index)));
       grid.append(line);
     }
-    // テトラクテュスの神域: opens when every temple's boss has been beaten.
+    // The sanctuary: opens when every temple's boss has been beaten. Its name is learnt a letter at a time, one
+    // for each boss beaten (the letters above): ・・TR・C・・Y・の神域 (2026-12-26; till then its whole name showed).
     const all = letters.every(Boolean);
     const sanctuary = document.createElement("button");
     sanctuary.type = "button";
     sanctuary.className = `button sanctuary-tile${all ? "" : " sealed-tile"}`;
     sanctuary.disabled = true; // its boss is still to come
-    sanctuary.innerHTML = `<span class="sanctuary-name">テトラクテュスの神域</span><small>${all ? "扉は開いている……" : "すべての主を退けたとき、扉が開く"}</small>`;
+    const name = letters.map((letter) => letter || "・").join("");
+    sanctuary.innerHTML = `<span class="sanctuary-name">${name}の神域</span><small>${all ? "扉は開いている……" : "全ての主を退けよ"}</small>`;
     grid.append(sanctuary);
     renderTempleRoom();
   }
@@ -5497,28 +5556,14 @@
     const proving = Boolean(def) && !place.opened;
     $("temple-words").innerHTML = !def ? "この神殿は、まだ静まり返っている"
       : proving ? "愛した数字と<br>集めた演算子を以て<br>約束の理を示せ" : "約束の理は示された";
-    $("temple-cards").hidden = !proving;
-    $("temple-form").hidden = !proving;
-    if (proving) {
-      const cards = $("temple-cards");
-      cards.textContent = "";
-      for (const symbol of [digit, ...C.PRIME_OPERATORS]) {
-        const count = C.primeCount(profile, symbol);
-        const card = primeCard(symbol, count);
-        if (count) {
-          card.classList.add("choosable");
-          card.addEventListener("click", () => {
-            const input = $("temple-input");
-            input.value += symbol === "r" ? "√" : symbol;
-            input.focus();
-          });
-        }
-        cards.append(card);
-      }
-    }
+    // One button: 理を示す (to the play screen, startTempleProof) until a 10 has been made there, then 主に挑む.
     const boss = $("temple-boss");
-    boss.hidden = !(def && place.opened);
+    boss.hidden = !def;
+    $("temple-fight").textContent = proving ? "理を示す" : "主に挑む";
+    for (const id of ["temple-boss-name", "temple-boss-record", "temple-boss-primes"]) $(id).hidden = proving;
+    $("temple-guide").hidden = true;
     if (def && place.opened) {
+      prepareBossMusic(digit);
       $("temple-boss-name").textContent = `${def.title} ${def.upper}（${def.name}）`;
       const best = place.bestSeconds;
       $("temple-boss-record").textContent = place.fights
@@ -5532,36 +5577,278 @@
     }
   }
 
-  function proveAtTemple() {
-    const digit = pilgrimageView.temple;
-    const formula = toHalfWidth($("temple-input").value).replace(/√/g, "r").replace(/\s/g, "");
-    if (!formula) return;
-    try {
-      C.proveAtTemple(profile, digit, formula);
-    } catch (error) {
-      if (!(error instanceof C.ExpressionError)) throw error;
-      audio.effect("error.mp3");
-      // A number that is not 10: the temple stays still (other errors, a card short and such, are told).
-      $("temple-status").textContent = error.value !== undefined ? "何の反応もないようだ..." : error.message;
-      $("temple-status").classList.add("bad");
-      return;
-    }
-    C.saveProfile(storage, profile);
-    audio.effect("Allclear.mp3");
-    $("temple-input").value = "";
-    $("temple-status").classList.remove("bad");
-    const def = C.BOSSES[digit];
-    $("temple-status").textContent = `約束の理が示された。${def.title}が目を覚ます……`;
-    renderPilgrimage();
+  // ----- 約束の理: shown on the play screen (2026-12-26; till then typed in the temple room) -----
+  // The stack starts empty. The temple's digit and the operators are there as prime stacks (as many as are held):
+  // one chosen is drawn onto the stack. A 10 made from them spends the prime stacks it used and wakes the boss;
+  // the ones drawn and not used cost nothing. No clock; やめる goes back to the temple, with nothing spent.
+  // trial (開発用): prime stacks of its own (the digit 4, each operator 2), nothing spent or opened.
+  function startTempleProof(digit, { trial = false } = {}) {
+    const left = {};
+    for (const symbol of [digit, ...C.PRIME_OPERATORS]) left[symbol] = trial ? (symbol === digit ? 4 : 2) : C.primeCount(profile, symbol);
+    state.practice = { temple: digit, left, selected: null, trial };
+    startPractice("temple", [], 10);
+    $("mode-label").textContent = `${C.TEMPLE_NAMES[Number(digit)]}の神殿`;
+    $("draw-info").textContent = "";
+    log("愛した数字と集めた演算子を以て、約束の理を示せ", "heading"); // (how is never told: 2026-12-26)
+    renderTempleDraws();
+    state.templeDoor = makeTempleDoor(digit); // the door behind it all from the start, as the page's background
+    prepareBossMusic(digit); // (its boss may be touched as soon as the door stands open)
   }
 
-  // Prime stacks from this formula's awards (in every mode that plays for real; not with 裏コマンド).
-  function gatherPrimes(game) {
+  // A boss's music read before its fight (its temple chosen, or its door), so the boss comes in on time the
+  // first time too. Only one boss's music is kept ready: another's chosen lets the one before go (they are long).
+  let bossMusicReady = [];
+  function prepareBossMusic(digit) {
+    const def = C.BOSSES[digit];
+    if (!def || !audio.preload) return;
+    const files = [def.intro, def.music, def.clear].filter(Boolean);
+    if (digit in GUIDES && !C.temple(profile, digit).tutorial) files.push("microbot_intro.mp3", "microbot_loop.mp3");
+    if (audio.release) audio.release(bossMusicReady.filter((file) => !files.includes(file)));
+    bossMusicReady = files;
+    audio.preload(files);
+  }
+
+  function makeTempleDoor(digit) {
+    return C.templeDoor({ digit, glyph: C.BOSS_GLYPHS[digit], onSound: templeDoorSound, backdrop: true,
+                          onBoss: () => challengeFromDoor(digit) });
+  }
+
+  // The door and its place go (leaving the temple's proof, whichever way).
+  function dropTempleDoor() {
+    if (state.templeDoor) state.templeDoor.remove();
+    state.templeDoor = null;
+    document.body.classList.remove("temple-scene");
+    for (const ghost of document.querySelectorAll(".temple-ten")) ghost.remove();
+  }
+
+  // The boss inside the open door, touched: the fight at once (Γ's and Η's guide first, the first time).
+  function challengeFromDoor(digit) {
+    if (state.busy) return;
+    state.next = null;
+    state.game = null;
+    state.practice = null;
+    dropTempleDoor();
+    hideStage();
+    challengeTemple(digit);
+  }
+
+  function challengeTemple(digit) {
+    if (digit in GUIDES && !C.temple(profile, digit).tutorial) startGuide(digit);
+    else startBoss(digit);
+  }
+
+  // The prime stacks to draw from: above the stack on a phone, above the messages otherwise (as Η's choices).
+  function renderTempleDraws() {
+    const practice = state.practice;
+    let panel = $("temple-draws");
+    if (!panel) {
+      panel = document.createElement("div");
+      panel.id = "temple-draws";
+      panel.className = "temple-draws";
+      panel.innerHTML = `<div class="eta-head"><span>ドローするプライムスタック</span><small>${itemTaps() === 1 ? "押すとドロー" : `押して選ぶ（${itemTaps()}回押すとすぐドロー）`}</small></div><div class="temple-draw-cards"></div>`;
+      if (narrowScreen()) document.querySelector(".board .stack-info").before(panel);
+      else $("log").before(panel);
+    }
+    const row = panel.querySelector(".temple-draw-cards");
+    row.textContent = "";
+    for (const [symbol, count] of Object.entries(practice.left)) {
+      const card = primeCard(symbol, count);
+      if (count) {
+        card.classList.add("choosable");
+        if (symbol === practice.selected) card.classList.add("aimed");
+        card.addEventListener("pointerdown", (event) => event.preventDefault()); // the field keeps its focus
+        // As many presses as an item takes (設定「アイテムを使うのに押す回数」) draw it at once; fewer choose it,
+        // for 次をドロー (marked in place, not drawn anew, so the presses land on the same card).
+        card.addEventListener("click", () => {
+          practice.taps = practice.selected === symbol ? (practice.taps || 0) + 1 : 1;
+          practice.selected = symbol;
+          for (const each of row.children) each.classList.toggle("aimed", each === card);
+          if (practice.taps >= itemTaps()) {
+            practice.taps = 0;
+            templeDraw();
+          }
+        });
+      }
+      row.append(card);
+    }
+  }
+
+  function templeDraw() {
+    const practice = state.practice;
+    const game = state.game;
+    const symbol = practice.selected;
+    if (!symbol || !practice.left[symbol]) {
+      audio.effect("error.mp3");
+      return log("ドローするプライムスタックを選んでください", "bad");
+    }
+    if (game.stack.length >= game.limit) {
+      audio.effect("error.mp3");
+      return log("スタックがいっぱいです", "bad");
+    }
+    practice.left[symbol] -= 1;
+    if (!practice.left[symbol]) practice.selected = null;
+    const card = game.addStackItem(symbol === "r" ? "√" : symbol);
+    card.prime = true; // (a prime stack: drawn in its own colours, style.css .card.prime)
+    audio.effect("draw.mp3");
+    $("draw-info").textContent = `ドロー：${cardLabel(card.symbol)}`;
+    flyIn(renderStack(), $("draw-button"));
+    renderTempleDraws();
+    updatePreview();
+  }
+
+  async function templeSubmit(formula) {
+    const game = state.game;
+    const digit = state.practice.temple;
+    const before = game.stack.slice();
+    let result;
+    try {
+      result = game.submit(formula, new Set(state.picks.keys()));
+    } catch (error) {
+      if (!(error instanceof C.ExpressionError)) throw error;
+      game.over = null; // 0除算 included: nothing ends here
+      audio.effect("error.mp3");
+      rememberFormula();
+      setFormula("");
+      // A number that is not 10: the temple stays still (other errors, a card short and such, are told).
+      log(error.value !== undefined ? "何の反応もないようだ..." : `入力エラー：${withCardLooks(error.message)}`, "bad");
+      updatePreview();
+      return;
+    }
+    setFormula("");
+    state.recall = null;
+    if (!state.practice.trial) {
+      for (const card of result.used) C.spendPrime(profile, card.symbol === "√" ? "r" : card.symbol);
+      C.temple(profile, digit).opened = true;
+      C.saveProfile(storage, profile);
+    }
+    if ($("temple-draws")) $("temple-draws").remove();
+    setBusy(true);
+    // The formula as with any 10 (its cards one by one, =10, no sparks), over the temple's great door (temple_door.js:
+    // there from the start); then that 10 leaves the formula (5+5= stays) and flies into the seal. A phone: the door
+    // comes over the whole screen after the =10 (a door on its small screen would crowd it).
+    const ten = await celebrate(result.source, flightsOf(result, before), [], 0, 0, 1, { points: false, last: false, splitTen: true });
+    state.stagePhase = "temple"; // (a phone's stage stays up: it steps aside only when "done")
+    renderStack();
+    // Everything of the page fades away but the 10; the door behind it all is the scene now.
+    const door = state.templeDoor || (state.templeDoor = makeTempleDoor(digit));
+    const ghost = detachTen(ten);
+    document.body.classList.add("temple-scene");
+    await sleep(900);
+    if (state.templeDoor !== door) return;
+    const finished = door.run();
+    flyIntoSeal(ghost, door);
+    await finished;
+    if (state.templeDoor !== door) return; // (left meanwhile)
+    setBusy(false);
+    const def = C.BOSSES[digit];
+    $("log").textContent = "";
+    log("約束の理が示された", "heading");
+    log(`${def.title}が目を覚ます……`, "good");
+    // The door stays as it ends: the boss inside to touch, and a way back under it.
+    const trial = state.practice.trial;
+    const bar = document.createElement("div");
+    bar.className = "temple-door-bar";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button mint";
+    button.textContent = trial ? "タイトルへ" : "神殿へ戻る";
+    button.addEventListener("click", () => leaveTemple(digit, trial));
+    bar.append(button);
+    door.element.append(bar);
+  }
+
+  // The formula's 10 flies off into the seal's point (the door draws nothing for it), shrinking as it goes.
+  // The formula's 10, taken out of the page (which fades away) to stay on the screen by itself.
+  function detachTen(span) {
+    if (!span) return null;
+    const from = span.getBoundingClientRect();
+    const ghost = span.cloneNode(true);
+    const look = getComputedStyle(span);
+    ghost.className = "temple-ten";
+    Object.assign(ghost.style, { position: "fixed", left: `${from.left}px`, top: `${from.top}px`, margin: "0", zIndex: 90,
+      font: look.font, color: look.color, pointerEvents: "none", transformOrigin: "50% 50%", whiteSpace: "nowrap",
+      textShadow: "0 0 12px rgba(230,195,106,0.8)" });
+    document.body.append(ghost);
+    span.remove();
+    return ghost;
+  }
+
+  function flyIntoSeal(ghost, door) {
+    if (!ghost) return;
+    const from = ghost.getBoundingClientRect();
+    const to = door.homePoint();
+    const dx = to.x - (from.left + from.width / 2), dy = to.y - (from.top + from.height / 2);
+    const end = Math.max(0.06, (14 * to.scale) / from.height);
+    ghost.animate([
+      { transform: "translate(0, 0) scale(1)", opacity: 1 },
+      { transform: `translate(${dx * 0.2}px, ${dy * 0.1 - 18}px) scale(1.08)`, opacity: 1, offset: 0.25 },
+      { transform: `translate(${dx}px, ${dy}px) scale(${end})`, opacity: 0.9 },
+    ], { duration: door.flightSeconds * 1000, easing: "cubic-bezier(0.55, 0, 0.85, 0.35)", fill: "forwards" })
+      .finished.then(() => ghost.remove(), () => ghost.remove());
+  }
+
+  // The door's sounds (the owner's choice, 2026-12-26; temple_*.mp3 made for it).
+  function templeDoorSound(name) {
+    const file = {
+      absorb: "10kansei_last.mp3", // the 10 goes into the point
+      scatter: "draw.mp3", // nine, quickly one after another
+      wobble: "temple_dotshake.mp3",
+      move: "temple_dotmove.mp3",
+      plot: "temple_dotplot.mp3",
+      link: "boss_guard.mp3", // each step's lines
+      flash: "temple_flash.mp3",
+      rumble: "temple_opening.mp3", // the door opening, to its stop
+      words: C.ACHIEVEMENT_SOUND,
+    }[name];
+    return file ? audio.effect(file) : null;
+  }
+
+  function leaveTemple(digit, trial = false) {
+    dropTempleDoor();
+    state.game = null;
+    state.practice = null;
+    setMode("game"); // (no game: as on the menus)
+    hideStage();
+    if (trial) { // (開発用)
+      renderTitle();
+      show("title-screen");
+    } else {
+      showPilgrimage(digit);
+    }
+  }
+
+  // Prime stacks from this formula's awards (in every mode that plays for real; not with 裏コマンド), counting
+  // only the cards that are not wild (C.gainPrimes).
+  function gatherPrimes(game, used) {
     if (state.mode !== "game" && state.mode !== "speed") return; // not in the tutorial or 一問一答
     if (state.mode === "game" && !state.boss && (state.commands || []).length) return;
-    const gained = C.gainPrimes(profile, game.lastAwards);
+    const gained = C.gainPrimes(profile, game.lastAwards, used);
     if (!gained.length) return;
     C.saveProfile(storage, profile); // said nowhere on the screen (no line in the log for now)
+  }
+
+  // The cards used in 10s this play, by kind (Make10モード for real: not with 裏コマンド), for clearPrime.
+  function countCardUses(game, used) {
+    if (state.mode !== "game" || state.boss || (state.commands || []).length) return;
+    game.cardUses ??= {};
+    for (const card of used) {
+      const symbol = card.symbol === "√" ? "r" : card.symbol; // as the prime stacks write it
+      if (/^[0-9]$/.test(symbol) || C.PRIME_OPERATORS.includes(symbol)) game.cardUses[symbol] = (game.cardUses[symbol] || 0) + 1;
+    }
+  }
+
+  // A Make10モード clear gives one prime stack more: of the card used most that play (one of them at random when
+  // several are tied; an operator too). Said nowhere, as the prime stacks from awards (2026-12-26). Only at a
+  // clear: after every play they would come too easily.
+  function clearPrime(game) {
+    const uses = Object.entries(game.cardUses || {});
+    if (!uses.length) return;
+    const most = Math.max(...uses.map(([, count]) => count));
+    const tied = uses.filter(([, count]) => count === most).map(([symbol]) => symbol);
+    const symbol = tied[Math.floor(Math.random() * tied.length)];
+    const pool = /^[0-9]$/.test(symbol) ? profile.pilgrimage.digits : profile.pilgrimage.operators;
+    pool[symbol] = (pool[symbol] || 0) + 1;
+    C.saveProfile(storage, profile);
   }
 
   // ----- what the boss fight leaves: the record, the letter and the achievements -----
@@ -5772,7 +6059,7 @@
     speed.passedSinceMake = false;
     if (before.length >= 10 && result.used.length === before.length) speed.tenCards = true; // 今から本気出す
     tracker.speedMadeTen(result.source, result); // びっくりするほど5・そうさせてもらってます
-    gatherPrimes(game);
+    gatherPrimes(game, result.used);
     const allClear = game.lastAwards.some(([title]) => title === C.ALL_CLEAR);
     if (allClear) {
       speed.allClears += 1;
@@ -6205,6 +6492,7 @@
   function practiceDraw() {
     const practice = state.practice;
     const game = state.game;
+    if (state.mode === "temple") return templeDraw();
     if (state.mode === "tutorial" && practice.step.shop && !practice.shopDone) {
       tutorialShop();
       return;
@@ -6227,6 +6515,7 @@
   async function practiceSubmit(formula) {
     const game = state.game;
     const practice = state.practice;
+    if (state.mode === "temple") return templeSubmit(formula);
     const before = game.stack.slice();
     // A step learnt by one way of writing (the cards, or the keys): the other way is turned back kindly.
     const via = state.mode === "tutorial" ? practice.step.via : null;
@@ -6434,6 +6723,7 @@
   // ギブアップ / やめる.
   function giveUp() {
     if (state.mode === "game") return endGame("give_up");
+    if (state.mode === "temple") return leaveTemple(state.practice.temple, state.practice.trial);
     if (state.mode === "speed") return quitSpeed();
     if (state.mode === "tutorial") {
       if (tutorial.quit) return tutorial.quit();
@@ -6583,8 +6873,19 @@
         "神託を紡ぎ、命を下すべき場にて詠唱せよ。",
         "その場は、初めより汝の眼前にある。",
       ] },
+      // How prime stacks come and go, told vaguely (a draft of 2026-12-26, to be rewritten by the owner): won by
+      // ●愛好家！ / ○○収集家！ with no wild card among them, one more at a Make10 clear (the card used most), spent
+      // on a temple's 約束の理 and on a continue (the temple's digit).
+      { title: "プライムスタック", link: null, figure: [], lines: [
+        "ひとつの数字を愛し、ひとつの演算子を集めたとき、その証が刻まれる。",
+        "ただし、姿を変える札に頼った愛は、証とならない。",
+        "長き旅を終えたとき、最も多く手にした札もまた、証となる。",
+        "",
+        "証は、神殿にて約束の理を示すために捧げられる。捧げた証は戻らない。",
+        "力尽きたときは、その神殿の数字の証をひとつ捧げれば、再び立ち上がれる。",
+      ] },
     ];
-    return { key: "pilgrimage", title: open ? "巡礼" : "？？？", pages: open ? pages : pages.slice(1) };
+    return { key: "pilgrimage", title: open ? "巡礼" : "？？？", pages: open ? pages : [pages[1]] }; // (closed: the keys only)
   }
   const pilgrimageOpen = () => Boolean(profile.pilgrimage && profile.pilgrimage.open) || DEV_BOSS;
 
@@ -6888,8 +7189,10 @@
     document.addEventListener("visibilitychange", markActive);
     markActive();
     for (const prefix of ["", "pause-"]) {
-      $(`${prefix}bgm-volume`).addEventListener("change", (event) => setVolume("bgm", event.target));
-      $(`${prefix}se-volume`).addEventListener("change", (event) => setVolume("se", event.target));
+      for (const channel of ["bgm", "se"]) {
+        $(`${prefix}${channel}-volume`).addEventListener("input", (event) => setVolume(channel, event.target, false));
+        $(`${prefix}${channel}-volume`).addEventListener("change", (event) => setVolume(channel, event.target));
+      }
       $(`${prefix}shop-taps`).addEventListener("change", (event) => {
         config.shop_taps = Number(event.target.value);
         C.saveConfig(storage, config);
@@ -7124,16 +7427,12 @@
       : startGame(state.lastDifficulty || profile.last_difficulty, state.lastCommands || [])));
     $("open-speed").addEventListener("click", () => startSpeed());
     $("open-pilgrimage").addEventListener("click", () => showPilgrimage());
-    $("temple-form").addEventListener("submit", (event) => {
-      event.preventDefault();
-      proveAtTemple();
-    });
     // 三の神殿: the first 主に挑む plays Γ's guide first (its own button replays it).
     // 三・八の神殿: the first 主に挑む plays the boss's guide first (its own button replays it).
     $("temple-fight").addEventListener("click", () => {
       const digit = pilgrimageView.temple;
-      if (digit in GUIDES && !C.temple(profile, digit).tutorial) startGuide(digit);
-      else startBoss(digit);
+      if (!C.temple(profile, digit).opened) startTempleProof(digit); // 理を示す
+      else challengeTemple(digit);
     });
     $("temple-guide").addEventListener("click", () => startGuide(pilgrimageView.temple));
     // 開発用: with #boss in the address (opened locally only), a button to fight Β at once (the keys and
@@ -7147,6 +7446,9 @@
       $("open-boss-5").addEventListener("click", () => startBoss("5"));
       $("open-boss-8").hidden = false;
       $("open-boss-8").addEventListener("click", () => startBoss("8"));
+      // 約束の理 as a trial (五の神殿): prime stacks of its own, nothing spent or opened, back to the title.
+      $("open-temple-trial").hidden = false;
+      $("open-temple-trial").addEventListener("click", () => startTempleProof("5", { trial: true }));
     }
     $("open-key-map").addEventListener("click", () => showKeyMap());
     $("to-title").addEventListener("click", () => {
@@ -7200,5 +7502,6 @@
     window.CreaTEN.testShop = (offers = null) => runShop(offers);
     window.CreaTEN.testRenderShop = () => renderShop();
     window.CreaTEN.testProfile = () => profile;
+    window.CreaTEN.testPilgrimage = (digit = null) => showPilgrimage(digit);
   }
 })();

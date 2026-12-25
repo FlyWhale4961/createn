@@ -253,6 +253,63 @@ test("Ε: 縦の柱 — the limit 3 lower; cards over it frozen at random till t
   assert.deepEqual(boss.kind.frozen, []);
 });
 
+test("Ε: the frozen cards are still the player's — the hint keeps them; スクラッチ and the breakers remove them too", () => {
+  const { game, boss } = epsilon();
+  const base = game.limit + boss.kind.limitCut;
+  boss.kind.switchTo(1);
+  game.stack = cards(game, "123456789".slice(0, base - 1));
+  game.hintIds = new Set(game.stack.map((card) => card.id)); // カンニングペーパー pointed at all of them
+  boss.kind.switchTo(0);
+  const frozen = [...boss.kind.frozen];
+  assert.equal(frozen.length, 2);
+  assert.equal(game.currentHint().size, base - 1); // the glow stays through 縦の柱
+  // スクラッチ: positions after the stack's are the frozen cards
+  game.scratch([1, game.stack.length + 1]);
+  assert.deepEqual(boss.kind.frozen, [frozen[1]]);
+  assert.equal(game.stack.length, base - 4);
+  // a breaker draws from both
+  const left = [...game.stack, ...boss.kind.frozen];
+  const removed = game.breakStack("breaker");
+  assert.ok(removed.length >= 6 && removed.every((card) => left.includes(card)));
+  assert.equal(game.stack.length + boss.kind.frozen.length, left.length - removed.length);
+  boss.kind.switchTo(1); // what is left of the frozen cards comes back
+  assert.equal(game.stack.length, left.length - removed.length);
+});
+
+test("Ε: カンニングペーパー and ちなみに… count the frozen cards in (they come back), but not in the frenzy", () => {
+  const { game, boss } = epsilon();
+  const base = game.limit + boss.kind.limitCut;
+  boss.kind.switchTo(1);
+  game.stack = cards(game, "123456789".slice(0, base - 1));
+  boss.kind.switchTo(0);
+  const frozen = [...boss.kind.frozen];
+  assert.deepEqual(game.searchedAside(), frozen);
+  assert.deepEqual(game.searchStack(), [...game.stack, ...frozen]);
+  // a way that needs a frozen card: the sheet points at it, and the glow stays on it
+  const [a, b] = [game.stack[0], frozen[0]];
+  const expression = `${a.symbol}${b.symbol}`; // (only the cards matter here)
+  game.inventory = [SHOP_CHEAT];
+  game.activateItem(1, [], { cheatExpression: expression });
+  assert.deepEqual([...game.currentHint()].sort(), [a.id, b.id].sort());
+  boss.frenzy = true; // 縦の柱 never ends now: the frozen cards are left out
+  assert.deepEqual(game.searchedAside(), []);
+  assert.deepEqual(game.searchStack(), game.usableStack());
+});
+
+test("Ε: アクセント is no longer sold once every part's turn has one (counting those held)", () => {
+  const { game, boss } = epsilon();
+  assert.equal(boss.sells("boss_accent"), true);
+  boss.kind.accents = new Set(["pillar", "upper", "middle", "lower"]);
+  assert.equal(boss.sells("boss_accent"), true);
+  game.inventory = [boss.item("boss_accent")]; // the fifth, held
+  assert.equal(boss.sells("boss_accent"), false);
+  game.inventory = [];
+  boss.kind.accents.add("heart");
+  assert.equal(boss.sells("boss_accent"), false);
+  assert.ok(boss.offers([], game.rng).every((entry) => entry.key !== "boss_accent"));
+  assert.equal(boss.sells("boss_unison"), true);
+});
+
 test("Ε: a standing part shields the body; once broken its turn reaches the body; the chance reaches every part", () => {
   const { boss } = epsilon();
   boss.kind.switchTo(1);

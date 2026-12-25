@@ -20,6 +20,21 @@ test("a profile from before: no progress, but the prime stacks its past games ea
   assert.equal(P.primeCount(profile, "2"), 5);
 });
 
+test("prime stacks count only the cards that are not wild (the art points stay as they are)", () => {
+  const { WILD_NUMBER, WILD_OPERATOR } = require("../js/game.js");
+  const profile = emptyProfile();
+  P.ensurePilgrimage(profile);
+  const cards = (...symbols) => symbols.map((symbol, id) => ({ id, symbol }));
+  // (22-2)/2 all from wild cards (after 解き放たれた数字): nothing
+  assert.deepEqual(P.gainPrimes(profile, [["2愛好家！", 2]], cards(WILD_NUMBER, WILD_NUMBER, WILD_OPERATOR, WILD_NUMBER, WILD_OPERATOR, WILD_NUMBER)), []);
+  // three real 2s and one wild: not yet
+  assert.deepEqual(P.gainPrimes(profile, [["2愛好家！", 2]], cards("2", "2", "-", "2", "/", WILD_NUMBER)), []);
+  // four real 2s, with a wild operator: yes; √収集家！ from three real √ cards
+  assert.deepEqual(P.gainPrimes(profile, [["2愛好家！", 2]], cards("2", "2", WILD_OPERATOR, "2", "/", "2")), ["2"]);
+  assert.deepEqual(P.gainPrimes(profile, [["√収集家！", 2]], cards("√", "√", "√", "1", "6")), ["r"]);
+  assert.deepEqual(P.gainPrimes(profile, [["√収集家！", 2]], cards("√", "√", WILD_OPERATOR, "1", "6")), []);
+});
+
 test("each ●愛好家！ and ○○収集家！ gives one prime stack at once", () => {
   const profile = emptyProfile();
   P.ensurePilgrimage(profile);

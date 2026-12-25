@@ -1240,6 +1240,19 @@ class Make10GameTests(unittest.TestCase):
         value, _ = game.submit("2^3+2")
         self.assertEqual(value, 10)
 
+    def test_fraction_exponents_when_the_answer_is_exact(self):
+        def value(source):
+            return createn.format_value(createn.ExpressionParser(source).parse())
+        self.assertEqual(value("4^(3/2)+2"), "10")
+        self.assertEqual(value("log(2^(1/2))_32"), "10")  # 2^(1/2) is √2
+        self.assertEqual(value("(-8)^(1/3)+12"), "10")
+        self.assertEqual(value("27^(-2/3)"), "1/9")
+        for source, message in (("2^(1/3)", createn.ROOT_INEXACT_ERROR), ("(r2)^(r2)", createn.EXPONENT_ERROR),
+                                ("2^(1/200)", createn.ROOT_DEGREE_ERROR), ("(-4)^(1/2)", "負の数の平方根は計算できません")):
+            with self.assertRaises(createn.ExpressionError) as caught:
+                value(source)
+            self.assertEqual(str(caught.exception), message)
+
     def test_factorial_operator(self):
         game = self.game_with("3!+4")
         game.make10_count = 10
@@ -3207,11 +3220,11 @@ class RewardAndNewAchievementTests(unittest.TestCase):
         self.tracker.shop_opened(game, [])
         self.assertIn("forgot_purchase", self.keys())
 
-    def test_zero_division_is_distinct_from_negative_power_of_zero(self):
+    def test_negative_power_of_zero_is_a_division_by_zero_too(self):
         game = self.wired("0^-1")
-        with self.assertRaises(createn.FatalExpressionError):
+        with self.assertRaises(createn.DivisionByZeroError):
             game.submit("0^-1")
-        self.assertNotIn("fatal_error", self.keys())
+        self.assertIn("fatal_error", self.keys())
         game = self.wired("2/3-3", key="easy")
         with self.assertRaises(createn.ExpressionError):
             game.submit("2/(3-3)")
