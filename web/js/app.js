@@ -4,7 +4,7 @@
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.841";
+  const WEB_VERSION = "ブラウザ試作版 0.842";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
@@ -984,6 +984,12 @@
     return String(text).replace(/([*/])収集家！/g, (_, operator) => `${symbolLabel(operator)}収集家！`);
   }
 
+  // + − × ÷ are drawn small in many fonts (on a phone ÷ reads as + from a little way off): their cards show them
+  // bigger (style.css .big-symbol). Only these four, so log and the other symbols still fit.
+  function bigSymbol(symbol) {
+    return symbol.length === 1 && "+-*/".includes(symbol);
+  }
+
   function cardElement(id) {
     return $("rack").querySelector(`.card[data-id="${id}"]`);
   }
@@ -1011,7 +1017,7 @@
         element.className = `card${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}` +
           `${card.symbol.length > 1 ? " wide" : ""}${/^Γ[0-9]$/.test(card.symbol) ? " gamma-number" : ""}` +
           `${/^[0-9]+\.[0-9]+$/.test(card.symbol) ? " half-number" : ""}${card.inserted ? " inserted" : ""}`
-          + `${card.fuse !== undefined ? " fused" : ""}`;
+          + `${card.fuse !== undefined ? " fused" : ""}${bigSymbol(card.symbol) ? " big-symbol" : ""}`;
         element.dataset.id = card.id;
         element.textContent = cardLabel(card.symbol);
         if (card.symbol.length === 1) {
@@ -1050,7 +1056,8 @@
       if (!card) element.className = "card empty locked";
       else {
         const operator = !/^[0-9]$/.test(card.symbol);
-        element.className = `card sealed frozen${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}`;
+        element.className = `card sealed frozen${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}`
+          + `${bigSymbol(card.symbol) ? " big-symbol" : ""}`;
         element.textContent = cardLabel(card.symbol);
         if (card.symbol.length === 1) {
           for (const place of ["top", "bottom"]) {
@@ -4114,7 +4121,7 @@
       const operator = !/^[0-9]$/.test(choice.symbol) && !choice.shop;
       button.className = `eta-card${operator ? " operator" : ""}${isWild(choice.symbol) ? " wild" : ""}${choice.shop ? " shop-call" : ""}`
         + `${index === kind.selected ? " chosen" : ""}${choice.fuse !== undefined ? " fused" : ""}`
-        + `${index === kind.turned ? " turned" : ""}`;
+        + `${index === kind.turned ? " turned" : ""}${bigSymbol(choice.symbol) ? " big-symbol" : ""}`;
       button.innerHTML = `<span class="eta-symbol"></span>`
         + (choice.fuse !== undefined ? `<span class="eta-fuse">${fuseSeconds(choice.fuse).toFixed(1)}秒</span>` : "");
       button.querySelector(".eta-symbol").textContent = cardLabel(choice.symbol);

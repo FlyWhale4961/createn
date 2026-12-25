@@ -156,6 +156,8 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 }
 .card.operator { background: var(--mint); box-shadow: 0 4px 0 color-mix(in srgb, var(--mint), #000 50%); }
 .card.wide { font-size: calc(var(--card-font) * 0.85); }
+/* + − × ÷ are small glyphs: bigger on the card so ÷ and + are told apart at a glance (app.js bigSymbol). */
+.card.big-symbol { font-size: calc(var(--card-font) * 1.9); }
 /* Corner indices, like a playing card, when the card is wide enough (as in the window version). */
 .card .corner { position: absolute; font-size: calc(var(--card-font) * 0.48); opacity: 0.6; display: none; line-height: 1; }
 .card .corner.top { left: 9px; top: 7px; }
@@ -1119,6 +1121,7 @@ body.boss-fight .log { flex: none; max-height: 150px; min-height: 3.2em; }
 .eta-card.wild { background: color-mix(in srgb, var(--gold), #4a4540 18%); font-size: 0.8rem; }
 .eta-card.chosen { opacity: 1; transform: translateY(-3px); outline: 3px solid var(--ink); box-shadow: 0 3px 0 color-mix(in srgb, var(--paper), #000 55%); }
 .eta-card .eta-symbol { line-height: 1; }
+.eta-card.big-symbol .eta-symbol { font-size: 1.46em; } /* 1.9 / 1.3, as on the cards */
 .eta-card .eta-fuse { position: absolute; top: -7px; right: -4px; font: 700 0.62rem var(--mono); color: #fff; background: #b8321c;
   border-radius: 6px; padding: 0 4px; line-height: 1.4; }
 .eta-card.fused { border-color: #e0623a; }
