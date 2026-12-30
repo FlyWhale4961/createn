@@ -241,16 +241,19 @@
 
   class Tracker {
     // profile: the saved profile (save.js). save(): store it. notify(shown achievement): announce.
-    // prover(cards): a promise of true when no 10 can be made (「どうしようもないよね」).
-    constructor({ profile, catalog, difficulties = [], save = () => {}, notify = () => {}, prover = null,
+    constructor({ profile, catalog, difficulties = [], save = () => {}, notify = () => {},
                   now = () => deps.localTime(new Date()) }) {
       this.profile = profile;
       const pageItems = catalog.some((entry) => entry.key === "half_sticker");
       this.achievements = [...buildAchievements(catalog, difficulties), ...(pageItems ? PAGE_ACHIEVEMENTS : []), ...PILGRIMAGE_ACHIEVEMENTS];
+      // The page has two tutorials (2026-12-30): はじめの一歩 asks for both (the window version keeps its one).
+      if (pageItems) {
+        this.achievements = this.achievements.map((entry) => (entry.key === "tutorial"
+          ? Object.freeze({ ...entry, condition: "2つのチュートリアルを最後までクリアする" }) : entry));
+      }
       this.byKey = Object.fromEntries(this.achievements.map((entry) => [entry.key, entry]));
       this.save = save;
       this.notify = notify;
-      this.prover = prover;
       this.now = now;
       this.thisGame = [];
       this.purchased = [];
@@ -262,8 +265,8 @@
       // while this is set nothing is unlocked (counts and records still go on).
       this.suppressed = false;
       this.freePlay = false; // playing on after a clear
-      this.proof = null; // the promise of the full-stack proof, while it runs
-      this.hopelessIds = null;
+      // 「どうしようもないよね」: the full stack a game ended with, to be proven on the result screen (or null).
+      this.hopelessCards = null;
       // The mode being played ("make10", "speed" or "pilgrimage", as ACHIEVEMENT_MODES; the page sets it): only that
       // mode's achievements are unlocked while it is played (none of Make10モード's in a boss fight or スピードモード).
       // null outside a play (menus, results, the tutorial, 一問一答): anything may be unlocked.
@@ -384,26 +387,18 @@
       this.unleashedWait = 0; // いい加減に来てほしい: shops counted (null: one was shown, until one is bought)
       this.suppressed = Boolean(game.unlimitedTime || game.operatorsUnleashed || game.numbersUnleashed);
       this.freePlay = false;
-      this.proof = null;
-      this.hopelessIds = null;
+      this.hopelessCards = null;
       if (game.difficulty.key !== this.profile.last_difficulty) {
         this.profile.last_difficulty = game.difficulty.key;
         this.save();
       }
     }
 
-    // The stack has just become full: prove beside the game that it cannot make a 10 (stack_filled).
-    stackFilled(game, cards) {
-      if (!this.prover || this.isUnlocked("hopeless")) return;
-      if (this.proof && !this.proofDone) return; // one proof at a time (the one running is just as good)
-      const ids = new Set(cards.map((card) => card.id));
-      this.proofDone = false;
-      this.proof = Promise.resolve(this.prover([...cards])).then((hopeless) => {
-        if (hopeless) {
-          this.hopelessIds = ids;
-          this.unlock("hopeless"); // announced the moment it is proven
-        }
-      }, () => {}).finally(() => { this.proofDone = true; });
+    // 「どうしようもないよね」 is judged when the game is over, not while it is played (2026-12-27: told the moment
+    // the stack filled, it gave away that no 10 was there, and its proof made a big stack heavy to play on). The page
+    // proves it on the result screen (C.provesNoTen and the like) and calls this when no 10 could be made.
+    hopelessProven() {
+      this.unlock("hopeless");
     }
 
     hourglassObtained() {
@@ -568,12 +563,14 @@
       }
     }
 
-    // The end of a game. Waits for the first-ten proof (it stops itself at its time limit).
+    // The end of a game.
     async gameEnded(game, reason) {
-      if (this.proof) {
-        await this.proof;
-        this.proof = null;
-      }
+      // Ended with the stack full (the card one too many left out): 「どうしようもないよね」 if no 10 can be made
+      // from it — proven by the page on the result screen (hopelessProven). Not where it would not be unlocked.
+      const full = game.stack.filter((card) => card.id !== game.gameOverDrawnId);
+      const hopeless = this.byKey.hopeless;
+      this.hopelessCards = reason !== "clear" && full.length && full.length >= game.limit && !this.suppressed
+        && hopeless && !this.isUnlocked("hopeless") && (!this.scope || modeOf(hopeless) === this.scope) ? full : null;
       if (reason === "stack") {
         const overflow = game.gameOverDrawnId;
         const kept = game.stack.filter((card) => card.id !== overflow).map((card) => card.symbol);
@@ -599,7 +596,7 @@
   const EVENTS = {
     item_used: "itemUsed", purchased_item: "purchasedItem", discarded_for_purchase: "discardedForPurchase",
     hourglass_obtained: "hourglassObtained", amplifier_overdose: "amplifierOverdose", surprise_chain: "surpriseChain",
-    only_operator_drawn: "onlyOperatorDrawn", stack_filled: "stackFilled", cheat_sheet_missed: "cheatSheetMissed", made_ten: "madeTen",
+    only_operator_drawn: "onlyOperatorDrawn", cheat_sheet_missed: "cheatSheetMissed", made_ten: "madeTen",
     divided_by_zero: "dividedByZero", item_overflow: "itemOverflow", mallet_full: "malletFull",
     mallet_spent: "malletSpent", // this version's own
   };

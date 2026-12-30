@@ -468,8 +468,23 @@ h2 { font-size: 1.1rem; margin-bottom: 10px; }
 
 /* ---------- 0.5: menus, 説明書, 一問一答, チュートリアル ---------- */
 .menu-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+#difficulty-buttons .button span.cleared { white-space: nowrap; }
+/* log's card: logₙ, the n small and low (where the base goes). */
+.log-face { display: inline-block; white-space: nowrap; }
+.log-base { font-size: 0.55em; vertical-align: -0.35em; margin-left: 0.06em; line-height: 0; }
 .welcome { margin-bottom: 16px; border: 2px solid var(--gold); }
 .welcome h2 { color: var(--gold); }
+/* The first play's popup (チュートリアル or スキップ), over the title as the pause is over a game. */
+.first-play-card { border: 3px solid var(--gold); }
+.first-play-card p { margin: 8px 0; line-height: 1.6; }
+.first-play-buttons { justify-content: center; gap: 12px; margin-top: 14px; flex-wrap: wrap; }
+/* スピードモード open but never played: a slow glow, now and then. */
+.button.beckon { animation: beckon 2.6s ease-in-out infinite; }
+@keyframes beckon {
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--gold), transparent 100%); filter: none; }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--gold), transparent 35%); filter: brightness(1.12); }
+}
+@media (prefers-reduced-motion: reduce) { .button.beckon { animation: none; outline: 3px solid var(--gold); } }
 /* The tutorial is not a difficulty: its own calm blue, cleared or not. */
 .button.tutorial-button { background: #a6d6f2; }
 .mode-label { font-weight: 700; font-size: 1.15rem; color: var(--ink); padding: 6px 0; }

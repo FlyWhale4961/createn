@@ -248,7 +248,81 @@
   });
 
   const worded = (line) => (Object.prototype.hasOwnProperty.call(WEB_WORDING, line) ? WEB_WORDING[line] : line);
-  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, webTutorialSummary, GAMMA_GUIDE, ETA_GUIDE, worded };
+  // チュートリアル2: the special operators, one step each (2026-12-30: a tester took log for the common or natural
+  // logarithm alone, the rules unread). Played straight after チュートリアル1 on a first visit, or on its own.
+  // Each step's stack makes a 10 only with its operator (checked: without it none can be made); the prime's step
+  // asks for all the cards (requireAll), as its use is to put away a card that is in the way.
+  const SPECIAL_TUTORIAL = Object.freeze({
+    steps: [
+      {
+        title: "累乗 ^",
+        symbols: ["3", "^", "2", "+", "1"],
+        lines: [
+          "ここからは、特殊演算子の使い方です。特殊演算子はショップで手に入るほか、難易度マスマティクスではドローでも出てきます。",
+          "^ は累乗です。2^3 は2を3回掛けた数で、2×2×2 = 8 です。",
+          "3^2+1 を作ってみましょう。",
+        ],
+        after: ["^ の右側が指数です。分数の指数も使えます（4^(3/2) = 8）。",
+                "-2^2 は -(2^2) = −4 になります。負の数を累乗するときは (-2)^2 のように括弧で囲みましょう。"],
+      },
+      {
+        title: "階乗 !",
+        symbols: ["3", "!", "+", "4"],
+        lines: [
+          "! は階乗です。数のあとにつけると、1からその数までを掛け合わせた数になります。3! = 3×2×1 = 6 です。",
+          "3!+4 を作ってみましょう。",
+        ],
+        after: ["階乗をうまく使えば、+-×÷なしで10を作れるかもしれません。"],
+      },
+      {
+        title: "平方根 √",
+        symbols: ["√", "4", "9", "+", "3"],
+        lines: [
+          "√ は平方根です。2回掛けるとその数になる数のことで、√49 = 7 です。",
+          "√ は数の前につけます。左下のキーの √ で入力できます（キーボードでは r）。",
+          "√49+3 を作ってみましょう。",
+        ],
+        after: ["√ のあとに括弧をつけると、式全体の平方根になります。√(4+5) = 3 です。"],
+      },
+      {
+        title: "対数 log",
+        symbols: ["5", "*", "log", "4", "1", "6"],
+        lines: [
+          "log は対数です。「底を何乗すると真数になるか」を表します。",
+          "log底_真数 の形で入力します。2を3乗すると8なので、log2_8 = 3 です。log と _ は左下のキーにあります（キーボードでは log は l）。",
+          "5*log4_16 を作ってみましょう。",
+        ],
+        after: ["このゲームの log には、底を省いた書き方（常用対数・自然対数）はありません。底は必ず書きます。",
+                "底や真数は、log(2+2)_16 のように括弧で囲めば式にもできます。"],
+      },
+      {
+        title: "プライム '",
+        symbols: ["5", "*", "2", "+", "7", "'"],
+        requireAll: true,
+        lines: [
+          "' はプライム（微分）です。数のあとにつけると、その数が0になります。7' = 0 です。",
+          "使い道のないカードを片付けたいときに便利です。",
+          "このステップでは、スタックのカードをすべて使って10を作ってみましょう。",
+        ],
+        after: ["0が欲しい時に使いやすい演算子です。他の特殊演算子と組み合わせると、より高いポテンシャルを発揮するでしょう。"],
+      },
+    ],
+    summary: [
+      "特殊演算子の使い方はばっちりです。",
+      "",
+      "・^ 累乗：2^3 = 8",
+      "・! 階乗：3! = 6",
+      "・√ 平方根：√49 = 7（キーボードでは r）",
+      "・log 対数：log底_真数 と入力。log2_8 = 3（キーボードでは log は l）",
+      "・' プライム（微分）：数のあとにつけると0。7' = 0",
+      "",
+      "特殊演算子を使った式には「算数ではなく数学！」のボーナスがつきます。",
+      "くわしいルールは、タイトル画面の「ルール説明」でいつでも読めます。早速ゲームを始めましょう！",
+    ],
+  });
+
+  const api = { WEB_WORDING, WEB_ITEM_TEXT, WEB_ITEM_NOTES, webTutorialSteps, webTutorialSummary, GAMMA_GUIDE, ETA_GUIDE,
+                SPECIAL_TUTORIAL, worded };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CreaTEN = Object.assign(root.CreaTEN || {}, api);
 })(typeof self !== "undefined" ? self : this);

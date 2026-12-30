@@ -3,8 +3,12 @@
   "use strict";
   const C = window.CreaTEN;
   const $ = (id) => document.getElementById(id);
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const WEB_VERSION = "ブラウザ試作版 0.85";
+  // How long input has been held off with no step of a show coming (watchStuck); every wait of a show that ends —
+  // a pause (sleep), a sound played to its end, a cue of the temple's door — is a step: alive().
+  let busyFor = 0;
+  const alive = () => { busyFor = 0; };
+  const sleep = (ms) => new Promise((resolve) => setTimeout(() => { alive(); resolve(); }, ms));
+  const WEB_VERSION = "ブラウザ試作版 0.851";
   // Opened from a folder or this computer (not the published site): only then the 開発用 #boss and #test work.
   const LOCAL = location.protocol === "file:" || ["localhost", "127.0.0.1"].includes(location.hostname);
   const DEV_BOSS = LOCAL && /boss/.test(location.hash);
@@ -21,7 +25,8 @@
     }
   })();
 
-  let profile = C.loadProfile(storage);
+  let settledUnfinished = false; // a cleared game cut off in free play, recorded as this page was opened
+  let profile = C.loadProfile(storage, () => { settledUnfinished = true; });
   C.ensurePilgrimage(profile); // 巡礼モード's progress (a profile from before gets its prime stacks from its past games)
   const config = C.loadConfig(storage);
   // Where the mp3 files are: next to the game files' folder when opened from this folder,
@@ -95,16 +100,10 @@
   const COLORS_PAPER = "#f6f3e8";
 
   // 「どうしようもないよね」's proof runs a little at a time beside the game; at the end it hurries.
-  let proofOptions = null;
   const tracker = new C.Tracker({
     profile, catalog: C.PAGE_CATALOG, difficulties: C.DIFFICULTIES, // this version's own items too (半額シール)
     save: () => C.saveProfile(storage, tracker.profile),
     notify: (achievement) => announcer.announce(achievement),
-    prover: (cards) => {
-      proofOptions = { timeLimit: 20, slice: 4, freeRootPi: freeRootPi(), wildGamma: wildGamma(), // the deep search: only
-                       target: state.game ? state.game.target : 10 }; // a search through everything proves it
-      return C.provesNoTen(cards, proofOptions);
-    },
   });
 
   // ---------- screens ----------
@@ -141,19 +140,18 @@
     const buttons = $("difficulty-buttons");
     buttons.textContent = "";
     // The tutorial sits above the difficulties, as 0, for whoever has never played (difficulty_menu).
-    const done = tracker.isUnlocked("tutorial");
+    // ✓ once both tutorials are cleared (as はじめの一歩, 2026-12-30), as each difficulty once cleared.
+    const done = tutorial1Done(), both = done && Boolean(profile.special_tutorial);
     const tutorialButton = document.createElement("button");
     tutorialButton.type = "button";
     tutorialButton.className = "button tutorial-button";
     const tutorialName = document.createElement("span");
-    tutorialName.textContent = "0　チュートリアル" + (done ? "　✓" : "");
+    tutorialName.textContent = "0　チュートリアル" + (both ? "　✓" : "");
     const tutorialNote = document.createElement("small");
-    tutorialNote.textContent = done ? "クリア済み" : "はじめての方におすすめ";
+    tutorialNote.textContent = both ? "1・2 クリア済み" : done ? "1 クリア済み" : "はじめての方におすすめ";
     tutorialButton.append(tutorialName, tutorialNote);
-    tutorialButton.addEventListener("click", () => startTutorial());
+    tutorialButton.addEventListener("click", () => chooseTutorial());
     buttons.append(tutorialButton);
-    // On the first visit (no game played, tutorial not done) the tutorial is offered (offer_tutorial).
-    $("welcome").hidden = !(profile.plays === 0 && !done && !welcomeDismissed);
     for (const difficulty of C.DIFFICULTIES) {
       const locked = difficulty.key === "mathematics" && !profile.unlocked.game_clear_hard;
       const button = document.createElement("button");
@@ -161,13 +159,16 @@
       button.className = `button ${difficulty.key === profile.last_difficulty && !locked ? "gold" : "mint"}`;
       button.disabled = locked;
       const name = document.createElement("span");
-      name.textContent = locked ? `🔒 ${difficulty.name}` : difficulty.name;
+      const cleared = !locked && tracker.isUnlocked(`game_clear_${difficulty.key}`);
+      name.textContent = locked ? `🔒 ${difficulty.name}` : difficulty.name + (cleared ? " ✓" : "");
+      name.classList.toggle("cleared", cleared); // (the ✓ kept beside the name)
       const detail = document.createElement("small");
       detail.textContent = locked
         ? "ハードをクリアすると解禁"
         : `スタック${difficulty.stackLimit}枚・開始${difficulty.thinkingTime}秒・ドローで+${difficulty.drawBonus}秒`;
       button.append(name, detail);
-      button.addEventListener("click", () => startGame(difficulty.key, state.titleCommands || []));
+      button.addEventListener("click", () => offerTutorialFirst(difficulty.key,
+                                                                  () => startGame(difficulty.key, state.titleCommands || [])));
       buttons.append(button);
     }
     // 一問一答 is gold while an open problem waits to be solved, otherwise like the other buttons.
@@ -179,11 +180,14 @@
     const speedButton = $("open-speed");
     speedButton.disabled = !speedOpen;
     speedButton.replaceChildren(speedOpen ? "スピードモード" : "🔒 スピードモード");
+    // Open but never played: it beckons, slowly (2026-12-30: some never noticed it had opened).
+    speedButton.classList.toggle("beckon", speedOpen && !(profile.speed && profile.speed.plays));
     if (!speedOpen) {
       const note = document.createElement("small");
       note.textContent = "Make10モードをクリアすると解禁";
       speedButton.append(note);
     }
+    renderWelcome();
     renderRecords();
     renderKeys();
     renderPilgrimageTile();
@@ -794,7 +798,8 @@
     const enter = keyLabel("Enter");
     return C.worded(text).replace(/何も入力せずに( ?)Enter/g, `何も入力せずに$1${enter}`)
       .replace(/「決定」かEnter/g, `「決定」か${enter}`).replace(/「決定」ボタンかEnterキー/g, `「決定」ボタンか${enter}キー`)
-      .replace(/（または q）/g, `（または ${keyLabel("q")}）`);
+      .replace(/（または q）/g, `（または ${keyLabel("q")}）`).replace(/キーボードでは r）/g, `キーボードでは ${keyLabel("r")}）`)
+      .replace(/キーボードでは log は l）/g, `キーボードでは log は ${keyLabel("log")}）`);
   }
 
   // ---------- キー割り当て: the key of each symbol, 決定, ギブアップ and やり直し ----------
@@ -993,6 +998,21 @@
     if (symbol === C.WILD_OPERATOR) return "式 ✦";
     return symbolLabel(symbol);
   }
+  // A card's face: as cardLabel, but log shows logₙ — a small n below, where its base goes (持ち主, 2026-12-30: the
+  // card alone tells that log takes a base, and is not taken for the common logarithm). Text elsewhere keeps "log".
+  function setCardFace(element, symbol) {
+    element.textContent = cardLabel(symbol);
+    if (symbol === "log") {
+      const face = document.createElement("span"); // (one piece: a card lays out its children apart)
+      face.className = "log-face";
+      const base = document.createElement("sub");
+      base.className = "log-base";
+      base.textContent = "n";
+      face.append("log", base);
+      element.replaceChildren(face);
+      if (!element.hasAttribute("aria-label")) element.setAttribute("aria-label", "log");
+    }
+  }
   // A message naming a card in 「」 (「*」が足りません): the card as it looks.
   const withCardLooks = (text) => String(text).replace(/「([*/])」/g, (_, symbol) => `「${symbolLabel(symbol)}」`);
   // An award's name as shown: 「*収集家！」 is 「×収集家！」 on the screen (and / is ÷); kept as it was in the save data.
@@ -1035,7 +1055,7 @@
           `${/^[0-9]+\.[0-9]+$/.test(card.symbol) ? " half-number" : ""}${card.inserted ? " inserted" : ""}`
           + `${card.fuse !== undefined ? " fused" : ""}${bigSymbol(card.symbol) ? " big-symbol" : ""}${card.prime ? " prime" : ""}`;
         element.dataset.id = card.id;
-        element.textContent = cardLabel(card.symbol);
+        setCardFace(element, card.symbol);
         if (card.symbol.length === 1) {
           for (const place of ["top", "bottom"]) {
             const corner = document.createElement("span");
@@ -1074,7 +1094,7 @@
         const operator = !/^[0-9]$/.test(card.symbol);
         element.className = `card sealed frozen${operator ? " operator" : ""}${isWild(card.symbol) ? " wild" : ""}`
           + `${bigSymbol(card.symbol) ? " big-symbol" : ""}`;
-        element.textContent = cardLabel(card.symbol);
+        setCardFace(element, card.symbol);
         if (card.symbol.length === 1) {
           for (const place of ["top", "bottom"]) {
             const corner = document.createElement("span");
@@ -1239,6 +1259,99 @@
 
   // The time stands still: 近未来の懐中時計, or Ε's turn held by フェルマータ.
   const timeHeld = () => Boolean(state.game && (state.game.timeFrozen || (state.boss && state.boss.kind.held)));
+
+  // ---------- unexpected errors (2026-12-28) ----------
+  // A tester's iPhone stopped taking any input in free play, out of the blue, and stayed so. Two things now:
+  // an unexpected error is written into the save (profile.errors, the newest 20: what it was, where, and the game
+  // around it), so that it can be read from an exported save file; and the game is not left unable to be played —
+  // an error (or input held off for two minutes on end) gives the controls and the clock back.
+  // (A calculation that never ends stops the page itself: nothing can be written then.)
+  function visibleScreen() {
+    const screen = [...document.querySelectorAll(".screen")].find((element) => !element.hidden);
+    return screen ? screen.id : "";
+  }
+  function gameAround() {
+    const game = state.game;
+    if (!game) return null;
+    const trim = (list, most) => (list.length > most ? [...list.slice(0, most), `…(+${list.length - most})`] : list);
+    return {
+      mode: state.boss ? `boss ${state.lastBoss || ""}`.trim() : String(state.mode || ""),
+      difficulty: game.difficulty && game.difficulty.key,
+      free_play: Boolean(game.clearResult), score: game.score, makes: game.makes,
+      stack: trim(game.stack.map((card) => card.symbol), 80).join(" "), limit: game.limit,
+      items: trim(game.inventory.map((item) => item.key), 30).join(" "),
+      formula: String($("formula").value || "").slice(0, 300),
+      busy: state.busy, shop: Boolean(state.shop), paused: Boolean(state.paused), stage: state.stagePhase || null,
+    };
+  }
+  let recordingError = false;
+  function recordError(error, kind, notice = "予期しないエラーが起きました。内容はセーブデータに記録しています。") {
+    if (recordingError) return; // (not again from within)
+    recordingError = true;
+    try {
+      const message = String(error && error.message !== undefined ? error.message : error).slice(0, 500);
+      if (/ResizeObserver loop/.test(message)) return; // (a harmless notice of the browser's)
+      const stack = error && error.stack ? String(error.stack).split("\n").slice(0, 10).join("\n").slice(0, 2000) : "";
+      let around = null;
+      try { around = gameAround(); } catch (failure) { around = { unreadable: String(failure && failure.message) }; }
+      const entry = { time: C.localTime(new Date()), version: WEB_VERSION, kind, message, stack,
+                      screen: visibleScreen(), game: around, agent: String(navigator.userAgent || "").slice(0, 200) };
+      profile.errors = [...(Array.isArray(profile.errors) ? profile.errors : []), entry].slice(-C.ERROR_LIMIT);
+      C.saveProfile(storage, profile);
+      if (state.game) log(notice, "bad");
+    } catch {
+      // (nothing more can be done)
+    } finally {
+      recordingError = false;
+    }
+  }
+  // The controls and the clock given back after an error or a long hold (as a 10's end gives them back).
+  function recoverControls() {
+    try {
+      if (!state.game || state.ending || !state.busy) return false;
+      hideStage();
+      setBusy(false);
+      if (!state.shop && !state.paused) resumeClock();
+      afterChange();
+      return true;
+    } catch {
+      state.busy = false;
+      return false;
+    }
+  }
+  function onUnexpected(error, kind) {
+    recordError(error, kind);
+    recoverControls();
+  }
+  // Input held off with no step of the show coming for this long is taken as stuck (持ち主: a player would close the
+  // page well before two minutes; a show's own time is not counted — each of its steps starts the count again, so
+  // even a 60-card 10 (some 19 s in all, its steps 0.2–0.5 s apart) is far from it). Counted in steps of at most
+  // 1.5 s, so the time a phone spent asleep or in another app is not counted. Not counted where the player is
+  // waited for (the shop, the pause, a boss's continue prompt), nor at the end of a game, nor in the practices
+  // with their own pace (tutorials, 一問一答).
+  const STUCK_SECONDS = 20;
+  const STUCK_MODES = new Set(["game", "speed", "temple"]);
+  let busyCheckedAt = performance.now();
+  function watchStuck() {
+    const now = performance.now();
+    const step = Math.min((now - busyCheckedAt) / 1000, 1.5);
+    busyCheckedAt = now;
+    const held = state.busy && state.game && STUCK_MODES.has(state.mode) && !state.ending && !state.shop && !state.paused
+      && !state.bossContinue;
+    busyFor = held ? busyFor + step : 0;
+    if (busyFor < STUCK_SECONDS) return;
+    busyFor = 0;
+    recordError(new Error(`演出が進まないまま操作できない状態が${STUCK_SECONDS}秒続いたので解除しました`), "stuck",
+                "操作できない状態が続いたので解除しました。内容はセーブデータに記録しています。");
+    recoverControls();
+  }
+  { // a sound played to its end is a step of the show too
+    const effect = audio.effect.bind(audio);
+    audio.effect = (...args) => Promise.resolve(effect(...args)).then((value) => { alive(); return value; });
+  }
+  window.addEventListener("error", (event) => onUnexpected(event.error || event.message, "error"));
+  window.addEventListener("unhandledrejection", (event) => onUnexpected(event.reason, "promise"));
+  setInterval(watchStuck, 1000);
 
   // The main clock goes on again after a pause (shop, search, clear), unless the time is held.
   function resumeClock() {
@@ -1509,7 +1622,6 @@
     state.holdClear = false;
     state.freePlay = false;
     state.ending = false;
-    proofOptions = null;
     state.boss = boss ? new C.BossFight(boss, game) : null;
     if (state.boss) state.boss.deferFrenzy = true; // the frenzy begins with the third beat (frenzyBeats)
     // A boss's items from 打ち出の小槌 act through the page too (its effects and achievements).
@@ -1617,11 +1729,37 @@
     return state.clearOffer || Promise.resolve(true);
   }
 
+  // From the clear on, the record this game would make if it ended now is kept in the save (profile.unfinished),
+  // so that a free play cut off (the page closed, reloaded or froze) still leaves the clear and what came after
+  // (recorded when the page is next opened: C.settleUnfinished). Kept again after changes, at most every few
+  // seconds (one save is well under a millisecond); endGame records the game itself and drops it. (2026-12-27)
+  const UNFINISHED_EVERY_MS = 3000;
+  let unfinishedTimer = null;
+  function keepUnfinished(now = false) {
+    const game = state.game;
+    if (!game || !game.clearResult || state.mode !== "game" || state.boss || state.ending) return;
+    if (!now) {
+      unfinishedTimer ??= setTimeout(() => { unfinishedTimer = null; keepUnfinished(true); }, UNFINISHED_EVERY_MS);
+      return;
+    }
+    clearTimeout(unfinishedTimer);
+    unfinishedTimer = null;
+    profile.unfinished = C.makeRecord(game, "clear", playSeconds(), new Date(), tracker.thisGame.map((entry) => entry.name),
+                                      state.commands);
+    C.saveProfile(storage, profile);
+  }
+  function dropUnfinished() {
+    clearTimeout(unfinishedTimer);
+    unfinishedTimer = null;
+    delete profile.unfinished;
+  }
+
   // The clear comes first with its result and jingle; then 自由プレイ or back to the title.
   function offerClear(game) {
     state.clock.pause(performance.now());
     tracker.cleared(game);
     clearPrime(game);
+    keepUnfinished(true); // the clear's results are kept from now on, whatever becomes of the free play
     endScratch();
     closeWildMenu();
     hideStage();
@@ -1655,6 +1793,7 @@
   function afterChange(source = null) {
     const game = state.game;
     if (!game) return;
+    keepUnfinished(); // (in free play after a clear)
     if (game.safetyNetFired) {
       game.safetyNetFired = false;
       log("セーフティーネットが発動！ スタックをすべて消去しました。", "good", { hold: true });
@@ -1742,6 +1881,7 @@
     if (state.boss) await bossStrike(result.source, positions, game.lastAwards, pointsBefore, result.multiplier, result.target, at);
     else await celebrate(result.source, positions, game.lastAwards, pointsBefore, game.comboCount, result.multiplier);
     setPoints(game.points);
+    keepUnfinished(); // (in free play after a clear)
     if (state.boss && bossAfterMake(result, at)) return; // beaten
     if (state.frenzyShowing) await state.frenzyShowing; // 発狂 shows with the board and the clock still held
     if (state.game !== game || state.ending) return;
@@ -2660,7 +2800,7 @@
     if (toTitle || restart) audio.stopMusic();
     else jingle("gameover.mp3"); // the clear had its jingle at the moment of clearing
     const seconds = playSeconds();
-    if (proofOptions) proofOptions.slice = 40; // finish the first-ten proof at full speed
+    dropUnfinished(); // (recorded here instead)
     await tracker.gameEnded(game, reason);
     const record = C.makeRecord(game, reason, seconds, new Date(), tracker.thisGame.map((entry) => entry.name),
                                 state.commands);
@@ -2741,35 +2881,43 @@
     $("result-achievements").textContent = unlocked.length
       ? "解除した実績　" + unlocked.map((entry) => "★ " + entry.name).join("　") : "";
     setResultMode("result");
-    showTrivia(game, game.clearResult ? "clear" : reason);
     show("result-screen");
+    showTrivia(game, game.clearResult ? "clear" : reason); // (after the screen: its search stops once the play screen shows)
   }
 
   // 「ちなみに…」 (result_trivia): very lucky or unlucky first draws, or else a 10 that was still
   // in the stack. The search takes up to five seconds, a little at a time, while the result shows.
+  // 「どうしようもないよね」 is proven here too (tracker.hopelessCards: the game ended with the stack full, the achievement
+  // still to get): the same search, given longer (it no longer runs while playing), whatever the trivia shows.
+  const HOPELESS_SECONDS = 20;
+  const HOPELESS_LIMITS = { values: 300000, perSet: 150000, bits: 65536 }; // (less memory than DEEP_LIMITS: a phone too)
   async function showTrivia(game, reason) {
     const box = $("result-trivia");
     box.hidden = reason === "clear";
+    const hopeless = tracker.hopelessCards;
+    tracker.hopelessCards = null;
     if (reason === "clear") return;
     const text = $("result-trivia-text");
     const odds = C.drawTrivia(game.firstTenDraws, game.difficulty);
-    if (odds) {
-      text.textContent = odds;
-      return;
-    }
-    // Over the limit, the card that was one too many is left out of the search.
-    const cards = game.stack.filter((card) => card.id !== game.gameOverDrawnId);
-    const ids = new Set(cards.map((card) => card.id));
-    const proven = tracker.hopelessIds;
     const run = (state.triviaRun = (state.triviaRun || 0) + 1);
-    let found = { expression: null, proven: true }; // no cards, or already proven while playing
-    if (!(proven && proven.size === ids.size && [...proven].every((id) => ids.has(id))) && cards.length) {
-      text.textContent = `残ったスタックで${game.target}を作れたか調べています…`;
-      found = await searchTen(cards, { timeLimit: 5, target: game.target }, () => {
-        if (state.triviaRun === run) text.textContent = `残ったスタックで${game.target}を作れたか、さらに調べています…`;
+    // (Stops when another game starts: it must not make that one heavy. The menus may still be looked at meanwhile.)
+    const current = () => state.triviaRun === run && $("play-screen").hidden;
+    if (odds) text.textContent = odds;
+    if (odds && !hopeless) return;
+    // Over the limit, the card that was one too many is left out of the search.
+    const cards = hopeless || game.stack.filter((card) => card.id !== game.gameOverDrawnId);
+    let found = { expression: null, proven: true }; // no cards
+    if (cards.length) {
+      if (!odds) text.textContent = `残ったスタックで${game.target}を作れたか調べています…`;
+      const options = hopeless ? { timeLimit: 5, deepLimit: HOPELESS_SECONDS, limits: HOPELESS_LIMITS, target: game.target, cancelled: () => !current() }
+        : { timeLimit: 5, target: game.target, cancelled: () => !current() };
+      found = await searchTen(cards, options, () => {
+        if (current() && !odds) text.textContent = `残ったスタックで${game.target}を作れたか、さらに調べています…`;
       });
     }
-    if (state.triviaRun !== run) return;
+    if (!current()) return;
+    if (hopeless && !found.expression && found.proven) tracker.hopelessProven(); // やっぱりどうしようもなかった
+    if (odds) return;
     text.textContent = found.expression
       ? (game.target === 10 ? C.hintTrivia(pretty(found.expression)) : `スタックには${game.target}を作れる式が残っていました: ${pretty(found.expression)}`)
       : noTenText(found.proven, String(game.target));
@@ -4179,7 +4327,7 @@
         + `${index === kind.turned ? " turned" : ""}${bigSymbol(choice.symbol) ? " big-symbol" : ""}`;
       button.innerHTML = `<span class="eta-symbol"></span>`
         + (choice.fuse !== undefined ? `<span class="eta-fuse">${fuseSeconds(choice.fuse).toFixed(1)}秒</span>` : "");
-      button.querySelector(".eta-symbol").textContent = cardLabel(choice.symbol);
+      setCardFace(button.querySelector(".eta-symbol"), choice.symbol);
       button.title = choice.shop ? "S：挿入させると、カードの代わりにショップが開く"
         : choice.fuse !== undefined ? `時限札：挿入されてから ${fuseSeconds(choice.fuse).toFixed(1)} 秒で爆発する` : "これを挿入させる";
       button.addEventListener("pointerdown", (event) => event.preventDefault()); // the field keeps its focus
@@ -4464,7 +4612,7 @@
       } else {
         chip.className = `bag-card${/^[0-9]$/.test(card.symbol) ? "" : isWild(card.symbol) ? " wild" : " operator"}`
           + `${choosing && state.scratch.outs.has(card.id) ? " out" : ""}`;
-        chip.textContent = cardLabel(card.symbol);
+        setCardFace(chip, card.symbol);
         // Dim if it would still be unusable when taken out now (it went in in this very mode).
         if (boss.kind.stillSealedOut(card)) chip.classList.add("sealed");
         if (choosing) {
@@ -4513,7 +4661,7 @@
     for (const card of waiting) {
       const chip = document.createElement("i");
       chip.className = isWild(card.symbol) ? "wild" : /^[0-9]$/.test(card.symbol) ? "" : "operator";
-      chip.textContent = cardLabel(card.symbol);
+      setCardFace(chip, card.symbol);
       chips.append(chip);
     }
     box.append(label, chips);
@@ -5470,7 +5618,7 @@
     const name = `${cardLabel(symbol)}のプライムスタック`;
     card.title = count === null ? name : `${name}：${count}個`;
     card.setAttribute("aria-label", card.title);
-    card.textContent = cardLabel(symbol);
+    setCardFace(card, symbol);
     if (symbol.length === 1) {
       for (const place of ["top", "bottom"]) {
         const corner = document.createElement("span");
@@ -5789,6 +5937,7 @@
 
   // The door's sounds (the owner's choice, 2026-12-26; temple_*.mp3 made for it).
   function templeDoorSound(name) {
+    alive(); // (each cue of the door is a step of its show: its longest gap is some 10 s)
     const file = {
       absorb: "10kansei_last.mp3", // the 10 goes into the point
       scatter: "draw.mp3", // nine, quickly one after another
@@ -6214,7 +6363,7 @@
   // ----- the tutorial (run_tutorial), and a boss's guide (Γ's), played the same way -----
   const TUTORIAL = C.CONTENT.tutorial;
   // The page's own: the first step split in two (clicking the cards / the keys; wording.js).
-  const MAKE10_TUTORIAL = { name: "チュートリアル", steps: C.webTutorialSteps(TUTORIAL.steps), target: 10 };
+  const MAKE10_TUTORIAL = { name: "チュートリアル1", steps: C.webTutorialSteps(TUTORIAL.steps), target: 10 };
   // 三の神殿's guide: Γ's cards, its chart and ÷√π, with Γ's keys under the board; 一問一答's music.
   const GAMMA_TUTORIAL = {
     name: "Γ 戦の手引き", steps: C.GAMMA_GUIDE.steps, target: 30,
@@ -6268,12 +6417,123 @@
       $("temple-status").textContent = "手引きを中断しました。「手引きを見る」からいつでも見直せます。";
     },
   };
+  // チュートリアル2 (wording.js): the special operators, straight after チュートリアル1 or on its own.
+  const SPECIAL_TUTORIAL = {
+    name: "チュートリアル2", steps: C.SPECIAL_TUTORIAL.steps, target: 10,
+    finish() {
+      jingle("quiz_clear.mp3");
+      profile.special_tutorial = C.localTime(new Date()); // (the title's 「1・2 クリア済み」)
+      C.saveProfile(storage, profile);
+      if (tutorial1Done()) tracker.tutorialCleared(); // はじめの一歩: both tutorials
+      state.game = null;
+      tutorial = MAKE10_TUTORIAL;
+      // Not sent back to the title: on into the game (持ち主).
+      showInfo("チュートリアル2 完了！", C.SPECIAL_TUTORIAL.summary.map((line) => ["p", withKeys(line)]),
+               [["ゲームスタート！", "gold", startAfterTutorial], ["タイトルへ", "mint", toTitleScreen]]);
+    },
+  };
+  // チュートリアル1 cleared: its own mark (はじめの一歩 now asks for both; whoever got it before, with the one
+  // tutorial there was, has cleared チュートリアル1).
+  const tutorial1Done = () => Boolean(profile.tutorial1 || profile.unlocked.tutorial);
+  // After a tutorial, the game: on the difficulty chosen when the first play asked for the tutorial, else Easy.
+  let tutorialThen = "easy";
+  function startAfterTutorial() {
+    const key = tutorialThen;
+    tutorialThen = "easy";
+    startGame(key, []);
+  }
   let tutorial = MAKE10_TUTORIAL; // the one being played
+  function toTitleScreen() {
+    renderTitle();
+    show("title-screen");
+  }
 
-  function startTutorial() {
+  // 「0 チュートリアル」: which one (チュートリアル1 goes on to 2 at its end, and may be left there).
+  function chooseTutorial() {
+    const done = tutorial1Done(), special = Boolean(profile.special_tutorial);
+    showInfo("チュートリアル", [
+      ["p", "チュートリアル1では基本の遊び方を、チュートリアル2では特殊演算子（^ ! √ log '）の使い方を、実際に10を作りながら覚えられます。"],
+      ["p", "チュートリアル1を終えると、そのまま続けてチュートリアル2に進めます。"],
+    ], [[`1　基本の遊び方${tutorial1Done() ? "　✓" : ""}`, "gold", () => startTutorial()],
+        [`2　特殊演算子${special ? "　✓" : ""}`, done ? "gold" : "mint", () => startSpecialTutorial("easy")],
+        ["戻る", "mint", toTitleScreen]]);
+  }
+
+  // The first play (no game played, the tutorial not done, not asked before): before the game starts, a popup
+  // asks whether to play the tutorial first or skip it (持ち主, 2026-12-30: asked here, not in the middle of a game,
+  // which would spoil its pace). Asked once.
+  let afterWelcome = null;
+  function offerTutorialFirst(key, start) {
+    if (profile.plays > 0 || tutorial1Done() || profile.tutorial_offered) return start();
+    afterWelcome = start;
+    tutorialThen = key;
+    $("first-play").hidden = false;
+    $("first-play-start").focus();
+  }
+  function closeFirstPlay() {
+    const start = afterWelcome;
+    afterWelcome = null;
     welcomeDismissed = true;
+    $("first-play").hidden = true;
+    profile.tutorial_offered = true;
+    C.saveProfile(storage, profile);
+    return start;
+  }
+
+  // The title's 「CreaTENへようこそ！」: for whoever has neither played nor done the tutorial, as before; and for
+  // whoever played with the one tutorial there was, once, the news of チュートリアル2 (持ち主, 2026-12-30).
+  const WELCOME_NEW = {
+    lines: ["はじめてのプレイですね。実際に10を作りながら、最低限の遊び方を覚えられるチュートリアルがあります。"],
+    note: "チュートリアルは、あとから難易度の一覧の「0 チュートリアル」でもいつでも遊べます",
+    start: "チュートリアルをはじめる", skip: "スキップ",
+  };
+  const WELCOME_SPECIAL = {
+    lines: ["特殊演算子に関するチュートリアルを作りました。もう分かってるよという人もぜひ、復習と思って見てみてください。新たな使い方が見つかるかもしれません。"],
+    note: "", start: "チュートリアル2をはじめる", skip: "閉じる",
+  };
+  // The news is for whoever played before チュートリアル2 came (decided once, the first time this version reads
+  // the save: "due", then "seen" once closed; "none" for a newcomer, who meets both tutorials in their turn).
+  function welcomeKind() {
+    if (profile.special_tutorial_notice === undefined) {
+      profile.special_tutorial_notice = profile.plays > 0 || profile.unlocked.tutorial ? "due" : "none";
+      C.saveProfile(storage, profile);
+    }
+    if (profile.plays === 0 && !tutorial1Done() && !profile.tutorial_offered && !welcomeDismissed) return WELCOME_NEW;
+    if (profile.special_tutorial_notice === "due" && !profile.special_tutorial) return WELCOME_SPECIAL;
+    return null;
+  }
+  function renderWelcome() {
+    const kind = welcomeKind();
+    $("welcome").hidden = !kind;
+    if (!kind) return;
+    $("welcome-text").replaceChildren(...kind.lines.map((line) => Object.assign(document.createElement("p"), { textContent: line })));
+    $("welcome-note").textContent = kind.note;
+    $("welcome-note").hidden = !kind.note;
+    $("welcome-start").textContent = kind.start;
+    $("welcome-skip").textContent = kind.skip;
+  }
+  function closeWelcome() {
+    const kind = welcomeKind();
+    if (kind === WELCOME_SPECIAL) profile.special_tutorial_notice = "seen"; // (not shown again)
+    else profile.tutorial_offered = true; // (the first play does not ask again)
+    welcomeDismissed = true;
+    C.saveProfile(storage, profile);
+    $("welcome").hidden = true;
+    return kind;
+  }
+
+  function startTutorial(then = "easy") {
+    welcomeDismissed = true;
+    tutorialThen = then;
     tutorial = MAKE10_TUTORIAL;
     audio.musicWithIntro("microbot_intro.mp3", "microbot_loop.mp3"); // 一問一答's music (Γ's guide's too)
+    tutorialStep(0);
+  }
+  function startSpecialTutorial(then = null) { // then: the difficulty to play after (null: as chosen before)
+    welcomeDismissed = true;
+    if (then) tutorialThen = then;
+    tutorial = SPECIAL_TUTORIAL;
+    audio.musicWithIntro("microbot_intro.mp3", "microbot_loop.mp3");
     tutorialStep(0);
   }
 
@@ -6540,7 +6800,8 @@
     }
     let result;
     try {
-      result = game.submit(formula, new Set(state.picks.keys()), { requireAll: state.mode === "quiz" });
+      result = game.submit(formula, new Set(state.picks.keys()),
+                           { requireAll: state.mode === "quiz" || (state.mode === "tutorial" && Boolean(practice.step.requireAll)) });
     } catch (error) {
       if (!(error instanceof C.ExpressionError)) throw error;
       game.over = null; // 0除算 included: practice never ends by mistake
@@ -6656,10 +6917,15 @@
   function finishTutorial() {
     if (tutorial.finish) return tutorial.finish();
     jingle("quiz_clear.mp3"); // 一問一答's jingle
-    tracker.tutorialCleared();
+    profile.tutorial1 = C.localTime(new Date());
+    C.saveProfile(storage, profile);
+    if (profile.special_tutorial) tracker.tutorialCleared(); // はじめの一歩: both tutorials
     state.game = null;
-    showInfo("チュートリアル完了！", C.webTutorialSummary(TUTORIAL.summary).map((line) => ["p", withKeys(line)]),
-             [["タイトルへ", "gold", () => { renderTitle(); show("title-screen"); }]]);
+    // Straight on to チュートリアル2 (the special operators), or into the game, or the title.
+    showInfo("チュートリアル1 完了！", [...C.webTutorialSummary(TUTORIAL.summary).map((line) => ["p", withKeys(line)]),
+      ["p", "続けてチュートリアル2で、特殊演算子の使い方も覚えられます。"]],
+    [["チュートリアル2へ", "gold", () => startSpecialTutorial()], ["ゲームスタート！", "mint", startAfterTutorial],
+     ["タイトルへ", "mint", toTitleScreen]]);
   }
 
   // ---------- ポーズ: the board hidden (no thinking over the stack), the clock and the music stopped ----------
@@ -6731,6 +6997,7 @@
       state.game = null;
       renderTitle();
       show("title-screen");
+      tutorial = MAKE10_TUTORIAL;
       $("save-status").textContent = "チュートリアルを中断しました。難易度の一覧の「0 チュートリアル」からいつでも再開できます。";
       return;
     }
@@ -6980,7 +7247,7 @@
           } else {
             card.className = `fig-card${/^[0-9]$/.test(symbol) ? "" : isWild(symbol) ? " wild" : " operator"}`
               + `${picked.includes(i) ? " picked" : ""}`;
-            card.textContent = cardLabel(symbol);
+            setCardFace(card, symbol);
           }
           element.append(card);
         }
@@ -7308,11 +7575,21 @@
         $("info-buttons").querySelector("button")?.click();
       }
     });
-    $("welcome-start").addEventListener("click", () => startTutorial());
-    $("welcome-skip").addEventListener("click", () => {
-      welcomeDismissed = true;
-      $("welcome").hidden = true;
+    $("first-play-start").addEventListener("click", () => {
+      const then = tutorialThen;
+      closeFirstPlay();
+      startTutorial(then);
     });
+    $("first-play-skip").addEventListener("click", () => {
+      const start = closeFirstPlay();
+      if (start) start();
+    });
+    $("welcome-start").addEventListener("click", () => {
+      const kind = closeWelcome();
+      if (kind === WELCOME_SPECIAL) startSpecialTutorial("easy");
+      else startTutorial();
+    });
+    $("welcome-skip").addEventListener("click", () => closeWelcome());
     $("open-quiz").addEventListener("click", showQuizMenu);
     $("open-manual").addEventListener("click", () => showManual());
     $("open-items").addEventListener("click", showItemList);
@@ -7488,6 +7765,7 @@
     requestAnimationFrame(tick);
     renderTitle();
     show("title-screen");
+    if (settledUnfinished) $("save-status").textContent = "前回のクリア後の自由プレイが途中で終わっていたので、そこまでの記録を保存しました";
   }
 
   setUp();
@@ -7499,6 +7777,11 @@
     window.CreaTEN.testAudio = audio;
     window.CreaTEN.testGammaGuide = () => startGammaGuide();
     window.CreaTEN.testEtaGuide = () => startEtaGuide();
+    window.CreaTEN.testTutorial = (which, step, then = "easy") => { // a tutorial from a step (1: Make10, 2: special)
+      tutorial = which === 2 ? SPECIAL_TUTORIAL : MAKE10_TUTORIAL;
+      tutorialThen = then;
+      tutorialStep(step);
+    };
     window.CreaTEN.testShop = (offers = null) => runShop(offers);
     window.CreaTEN.testRenderShop = () => renderShop();
     window.CreaTEN.testProfile = () => profile;

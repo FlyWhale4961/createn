@@ -1,4 +1,4 @@
-// The tracker's own behaviour around the page: the first-ten proof, announcing, the play count.
+// The tracker's own behaviour around the page: 「どうしようもないよね」 at the end, announcing, the play count.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -7,11 +7,11 @@ const { Tracker, achievementView } = require("../js/achievements.js");
 const { provesNoTen } = require("../js/solver.js");
 const save = require("../js/save.js");
 
-function setUp(prover = null) {
+function setUp() {
   const profile = save.emptyProfile();
   const shown = [];
   let saves = 0;
-  const tracker = new Tracker({ profile, catalog: SHOP_CATALOG, difficulties: DIFFICULTIES, prover,
+  const tracker = new Tracker({ profile, catalog: SHOP_CATALOG, difficulties: DIFFICULTIES,
     save: () => { saves += 1; }, notify: (entry) => shown.push(entry.name) });
   const game = new Game({ difficulty: "hard" });
   tracker.gameStarted(game);
@@ -19,17 +19,54 @@ function setUp(prover = null) {
   return { profile, tracker, game, shown, saves: () => saves };
 }
 
-test("「どうしようもないよね」 is proven beside the game and counted by the end", async () => {
-  const { tracker, game, shown } = setUp((cards) => provesNoTen(cards, { timeLimit: 20 }));
+// 「どうしようもないよね」 is judged at the end (2026-12-27): nothing is proven or told while playing; a game that ends
+// with the stack full hands that stack over (the card one too many left out), and the page proves it.
+function fillStack(game, symbols) {
   let n = 0;
-  const symbols = ["1", "1", "1", "1", "1", "1", "1", "1", "+", "1"]; // 1+1+1... never reaches 10 with one +
   game.rng.choice = () => symbols[n++];
   game.rng.random = () => 0.9;
   game.difficulty = { ...game.difficulty, operatorShare: null };
-  for (let i = 0; i < 10; i++) game.draw();
-  assert.ok(tracker.proof, "the proof starts with the tenth card");
-  await tracker.gameEnded(game, "give_up");
+  for (let i = 0; i < symbols.length; i++) game.draw();
+}
+
+test("「どうしようもないよね」 is told only after the game, once its full stack is proven", async () => {
+  const { tracker, game, shown } = setUp();
+  fillStack(game, ["1", "1", "1", "1", "1", "1", "1", "1", "+", "1", "1"]); // 1+1+1... never reaches 10 with one +
+  assert.ok(game.stackOver, "the eleventh card is one too many");
+  assert.equal(shown.includes("どうしようもないよね"), false, "nothing is told while playing");
+  await tracker.gameEnded(game, "stack");
+  assert.equal(tracker.hopelessCards.length, 10, "the full stack, without the card one too many");
+  assert.ok(!tracker.hopelessCards.some((card) => card.id === game.gameOverDrawnId));
+  assert.equal(await provesNoTen(tracker.hopelessCards, { timeLimit: 20 }), true);
+  tracker.hopelessProven();
   assert.ok(shown.includes("どうしようもないよね"));
+});
+
+test("「どうしようもないよね」 is not looked for where it would not be unlocked", async () => {
+  const notFull = setUp();
+  fillStack(notFull.game, ["1", "1", "+"]);
+  await notFull.tracker.gameEnded(notFull.game, "give_up");
+  assert.equal(notFull.tracker.hopelessCards, null, "the stack was not full");
+  const got = setUp();
+  got.profile.unlocked.hopeless = "2026-12-27T00:00:00";
+  fillStack(got.game, [..."1111111111"]);
+  await got.tracker.gameEnded(got.game, "give_up");
+  assert.equal(got.tracker.hopelessCards, null, "already unlocked");
+  const free = setUp();
+  fillStack(free.game, [..."1111111111"]);
+  free.tracker.suppressed = true; // free play after a clear, hidden commands
+  await free.tracker.gameEnded(free.game, "give_up");
+  assert.equal(free.tracker.hopelessCards, null, "nothing is unlocked there");
+  const boss = setUp();
+  fillStack(boss.game, [..."1111111111"]);
+  boss.tracker.scope = "pilgrimage"; // a boss fight: only 巡礼モード's achievements
+  await boss.tracker.gameEnded(boss.game, "give_up");
+  assert.equal(boss.tracker.hopelessCards, null, "not Make10モード");
+  const make10 = setUp();
+  fillStack(make10.game, [..."1111111111"]);
+  make10.tracker.scope = "make10";
+  await make10.tracker.gameEnded(make10.game, "give_up");
+  assert.equal(make10.tracker.hopelessCards.length, 10, "a full stack given up on: proven on the result screen too");
 });
 
 test("the play count and its milestones come with the end of a game", async () => {
@@ -141,19 +178,18 @@ test("そこに無ければ無いですね: the same cheat sheet, ten times in a
   assert.equal(game.inventory.length, 2);
 });
 
-test("どうしようもないよね waits for the stack to be full (Easy holds 14)", async () => {
-  const { tracker, game, shown } = setUp((cards) => provesNoTen(cards, { timeLimit: 20 }));
+test("どうしようもないよね needs the stack full (Easy holds 14)", async () => {
+  const short = setUp();
+  short.game.limit = 14;
+  fillStack(short.game, [..."2345678992"]);
+  await short.tracker.gameEnded(short.game, "give_up");
+  assert.equal(short.tracker.hopelessCards, null, "ten cards: room for four more");
+  const { tracker, game, shown } = setUp();
   game.limit = 14;
-  const symbols = [..."23456789922299"];
-  let n = 0;
-  game.rng.choice = () => symbols[n++];
-  game.rng.random = () => 0.9;
-  game.difficulty = { ...game.difficulty, operatorShare: null };
-  for (let i = 0; i < 10; i++) game.draw();
-  assert.equal(tracker.proof, null, "ten cards: room for four more");
-  for (let i = 0; i < 4; i++) game.draw();
-  assert.ok(tracker.proof, "the proof starts when the stack is full");
+  fillStack(game, [..."23456789922299"]);
   await tracker.gameEnded(game, "give_up");
+  assert.equal(await provesNoTen(tracker.hopelessCards, { timeLimit: 20 }), true);
+  tracker.hopelessProven();
   assert.ok(shown.includes("どうしようもないよね"));
 });
 

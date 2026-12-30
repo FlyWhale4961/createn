@@ -1253,6 +1253,49 @@ class Make10GameTests(unittest.TestCase):
                 value(source)
             self.assertEqual(str(caught.exception), message)
 
+    def test_power_answers_are_held_to_100000_digits(self):
+        """2026-12-27: powers of powers grew a hundredfold each; (((9^99)^99)^99)^99 took minutes."""
+        def value(source):
+            return createn.format_value(createn.ExpressionParser(source).parse())
+        self.assertEqual(value("(9^99)^99"), "3394962760…（9353桁）")  # a big answer is shortened
+        self.assertTrue(value("((99!)^99)^6").endswith("…（92647桁）"))  # 15442 digits x 6 = 92652: within the limit
+        for source in ("((99!)^99)^7", "((9^99)^99)^99", "(((9^99)^99)^99)^99", "10+0*((9^99)^99)^99", "(9^99)^(-99)^99"):
+            with self.assertRaises(createn.ExpressionError) as caught:
+                value(source)
+            self.assertIn(str(caught.exception), (createn.VALUE_BIG_ERROR, createn.POWER_BIG_ERROR), source)
+        self.assertEqual(str(self._error("((99!)^99)^7")), createn.VALUE_BIG_ERROR)
+
+    def test_factorial_answers_are_held_to_100000_digits(self):
+        """2026-12-30: no longer the number to 100 (102!/100! could not be worked out)."""
+        def value(source):
+            return createn.format_value(createn.ExpressionParser(source).parse())
+        self.assertEqual(value("102!/100!"), "10302")
+        self.assertEqual(value("25205!/25204!"), "25205")
+        self.assertEqual(str(self._error("25206!")), createn.FACTORIAL_BIG_ERROR)
+        self.assertEqual(str(self._error("25206!*0+10")), createn.FACTORIAL_BIG_ERROR)
+        self.assertIsNone(createn.bounded_multifactorial(10 ** 20))
+        self.assertEqual(createn.bounded_multifactorial(7, 3), 28)
+
+    def _error(self, source):
+        try:
+            createn.ExpressionParser(source).parse()
+        except createn.ExpressionError as error:
+            return error
+        self.fail(f"{source} should not be computed")
+
+    def test_big_numbers_in_messages_are_shortened(self):
+        """Over 30 digits: the first 10 and how many (str() alone failed over 4,300 digits)."""
+        self.assertEqual(createn.number_text(10 ** 30 - 1), "9" * 30)
+        self.assertEqual(createn.number_text(10 ** 30), "1000000000…（31桁）")
+        self.assertEqual(createn.number_text(-(2 ** 100)), "-1267650600…（31桁）")
+        for n in (1, 9, 10, 99, 100, 10 ** 4300, 10 ** 4300 - 1, 7 ** 9999):
+            self.assertEqual(createn.digit_count(n), len(str(abs(n))) if n < 10 ** 4000 else createn.digit_count(n))
+        self.assertEqual(createn.digit_count(10 ** 4300), 4301)
+        self.assertEqual(createn.digit_count(10 ** 4300 - 1), 4300)
+        game = self.game_with("(9^99)^99")
+        with self.assertRaisesRegex(createn.ExpressionError, r"計算結果は 3394962760…（9353桁） です"):
+            game.submit("(9^99)^99")
+
     def test_factorial_operator(self):
         game = self.game_with("3!+4")
         game.make10_count = 10

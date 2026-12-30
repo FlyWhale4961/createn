@@ -1304,6 +1304,15 @@ SURD_ROOT_ERROR = "√を含む足し算・引き算の結果の平方根は計�
 SURD_LOG_ERROR = "logの底と真数には、√を含む足し算・引き算の結果は使えません"
 SURD_BIG_ERROR = "平方根の中の数が大きすぎて計算できません。1億以下の整数か、分子と分母が1万以下の分数にしてください。"
 POWER_BIG_ERROR = "累乗の指数が大きすぎます。指数は−100以上100以下にしてください。"
+# The answer of a power, held to 100,000 digits (2026-12-27): with an exponent up to 100 each time, powers of powers
+# grew a hundredfold each ((((9^99)^99)^99)^99 is 92 million digits: minutes to work out). Counted without working
+# it out: the base's longest numerator or denominator in digits, times the exponent (the browser version to the digit).
+POWER_DIGIT_LIMIT = 100_000
+VALUE_BIG_ERROR = "累乗の答えが大きすぎます。累乗の答えは10万桁以下にしてください。"
+# A factorial's answer held to 100,000 digits (2026-12-30; till then the number itself to 100, so 102!/100! could
+# not be worked out): under 2^332192 (bounded_multifactorial; the browser version to the bit).
+FACTORIAL_BIG_ERROR = "階乗の値が大きすぎます。階乗の答えは10万桁以下にしてください。"
+FACTORIAL_BIT_LIMIT = 332_192
 # A fraction as the exponent (4^(3/2) = 8, 2^(1/2) = √2): computed when the answer is a whole number, a fraction
 # or one with √ (what the game can write exactly). The same in the browser version.
 EXPONENT_ERROR = "累乗の指数は整数か分数にしてください"
@@ -1505,10 +1514,34 @@ def surd_key_text(key: tuple) -> str:
     return "*".join(f"{p}^{e.numerator}/{e.denominator}" for p, e in key)
 
 
+def digit_count(n: int) -> int:
+    """The digits of a whole number, its sign left out (without str(): Python refuses over 4,300 digits)."""
+    n = abs(n)
+    if n < 10:
+        return 1
+    k = int(n.bit_length() * 0.30102999566398120)  # about log10(n): k or k + 1 digits... checked
+    while 10 ** k <= n:
+        k += 1
+    while k > 1 and 10 ** (k - 1) > n:
+        k -= 1
+    return k
+
+
+def number_text(n: int) -> str:
+    """A whole number as written in a message: over 30 digits, its first 10 digits and how many there are
+    (2026-12-27; the browser version's shortNumbers. str() alone failed over 4,300 digits)."""
+    digits = digit_count(n)
+    if digits <= 30:
+        return str(n)
+    return f"{'-' if n < 0 else ''}{abs(n) // 10 ** (digits - 10)}…（{digits}桁）"
+
+
 def format_value(value: Surd) -> str:
     """The result shown for a formula that is not 10: exact, or about so much with roots in it."""
     if value.is_rational():
-        return format_fraction(value.rational())
+        fraction = value.rational()
+        return number_text(fraction.numerator) if fraction.denominator == 1 \
+            else f"{number_text(fraction.numerator)}/{number_text(fraction.denominator)}"
     try:
         approximate = value.approximate()
     except OverflowError:
@@ -1576,6 +1609,32 @@ def multifactorial(n: int, order: int = 1) -> int:
     return result
 
 
+def bounded_multifactorial(n: int, order: int = 1) -> "int | None":
+    """n(n-k)(n-2k)..., or None when it is 2**FACTORIAL_BIT_LIMIT or more. Its size is reckoned first by a sum of
+    logarithms (no work for what is far too big); only within a bit of the bound is it worked out and measured."""
+    if n > 2 ** 53:
+        return None
+    bits = 0.0
+    i = n
+    while i > 1:
+        bits += math.log2(i)
+        if bits > FACTORIAL_BIT_LIMIT + 1:
+            return None
+        i -= order
+    value = multifactorial(n, order)
+    if bits > FACTORIAL_BIT_LIMIT - 1 and value.bit_length() > FACTORIAL_BIT_LIMIT:
+        return None
+    return value
+
+
+def checked_power(value: Surd, exponent: int) -> Surd:
+    """value ** exponent, unless the answer would be over POWER_DIGIT_LIMIT digits (VALUE_BIG_ERROR)."""
+    longest = max([1] + [digit_count(part) for c in value.terms.values() for part in (c.numerator, c.denominator)])
+    if longest * abs(exponent) > POWER_DIGIT_LIMIT:
+        raise ExpressionError(VALUE_BIG_ERROR)
+    return value ** exponent
+
+
 class ExpressionParser:
     """Safe recursive-descent parser for the game's arithmetic symbols."""
 
@@ -1633,7 +1692,7 @@ class ExpressionParser:
             if value == 0 and exponent < 0:
                 raise DivisionByZeroError("0を負の数で累乗しようとしました")  # 1/0^n: a division by zero (fatal error)
             if exponent.denominator == 1:
-                value = value ** exponent.numerator
+                value = checked_power(value, exponent.numerator)
             elif value != 0:
                 value = self.fraction_power(value, exponent)
         return value
@@ -1658,8 +1717,8 @@ class ExpressionParser:
             return number
 
         if value.is_rational():
-            return root(value) ** exponent.numerator
-        return root(value ** exponent.numerator)
+            return checked_power(root(value), exponent.numerator)
+        return root(checked_power(value, exponent.numerator))
 
     def prefix(self) -> Surd:
         if self.peek() == "-":
@@ -1702,9 +1761,10 @@ class ExpressionParser:
             whole = value.rational()
             if not value.is_rational() or whole.denominator != 1 or whole < 0:
                 raise ExpressionError("階乗には0以上の整数を使ってください")
-            if whole > 100:
-                raise ExpressionError("階乗の値が大きすぎます。階乗は100以下の数にしてください。")
-            value = Surd.of(multifactorial(whole.numerator, order))
+            answer = bounded_multifactorial(whole.numerator, order)
+            if answer is None:
+                raise ExpressionError(FACTORIAL_BIG_ERROR)
+            value = Surd.of(answer)
         return value
 
     def primary(self) -> Surd:

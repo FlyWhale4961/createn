@@ -31,12 +31,36 @@
   const MINUS_RUN_ERROR = "-は3個以上続けて書けません。4--6（4-(-6)）のように2個までです。";
   // The limits, said with what is allowed (the same texts as createn.py).
   const POWER_BIG_ERROR = "累乗の指数が大きすぎます。指数は−100以上100以下にしてください。";
+  // The digits of a whole number (its sign left out).
+  const digitCount = (n) => (n < 0n ? -n : n).toString().length;
+  // The base's longest number in digits: of a rational, its numerator or denominator; of one with √ or π in it,
+  // the longest numerator or denominator of its parts.
+  function baseDigits(value) {
+    if (value instanceof PiRatio) return Math.max(baseDigits(value.num), baseDigits(value.den));
+    if (value instanceof Fraction) return Math.max(digitCount(value.n), digitCount(value.d));
+    let most = 1;
+    for (const { c } of value.list()) most = Math.max(most, digitCount(c.n), digitCount(c.d));
+    return most;
+  }
+  const powerTooBig = (value, exponent) => baseDigits(value) * Number(exponent < 0n ? -exponent : exponent) > POWER_DIGIT_LIMIT;
+
   // A fraction as the exponent (4^(3/2) = 8, 2^(1/2) = √2): computed when the answer is a whole number, a fraction
   // or one with √ (what the game can write exactly), as in the Python version.
   const EXPONENT_ERROR = "累乗の指数は整数か分数にしてください";
   const ROOT_DEGREE_ERROR = "分数の指数の分母が大きすぎます。分母は100以下にしてください。";
   const ROOT_INEXACT_ERROR = "分数の指数での累乗は、答えが整数・分数・√で表せるときだけ計算できます";
-  const FACTORIAL_BIG_ERROR = "階乗の値が大きすぎます。階乗は100以下の数にしてください。";
+  // A factorial's answer held to 100,000 digits (2026-12-30; till then the number itself to 100, so 102!/100! could
+  // not be worked out): under 2^332192, worked out with createn.py's bounded_multifactorial to the bit. The page's
+  // half-integer factorials (Γ) keep their own bound.
+  const FACTORIAL_BIG_ERROR = "階乗の値が大きすぎます。階乗の答えは10万桁以下にしてください。";
+  const HALF_FACTORIAL_BIG_ERROR = "階乗の値が大きすぎます。階乗は100以下の数にしてください。";
+  const FACTORIAL_BIT_LIMIT = 332192;
+  // The answer of a power, held to 100,000 digits (2026-12-27): an exponent up to 100 each time, powers of powers
+  // grew a hundredfold each, (((9^99)^99)^99)^99 being 92 million digits — minutes to work out, and the page froze
+  // (a tester's iPhone). Counted without working it out: the base's longest number (numerator or denominator,
+  // of each part with √ in it) in digits, times the exponent, over 100,000 (as createn.py does, to the digit).
+  const POWER_DIGIT_LIMIT = 100000;
+  const VALUE_BIG_ERROR = "累乗の答えが大きすぎます。累乗の答えは10万桁以下にしてください。";
   const LOG_RANGE_ERROR = "logの結果が対応範囲の有理数になりません。結果が分母12以下、−100以上100以下の分数になる式にしてください。";
 
   // How the page computes (the window version keeps the first way; tests compare the two in that way):
@@ -64,6 +88,21 @@
       n -= order;
     }
     return result;
+  }
+
+  // n(n−k)(n−2k)…, or null when it is 2^FACTORIAL_BIT_LIMIT or more. Its size is reckoned first by a sum of
+  // logarithms (no work for what is far too big); only within a bit of the bound is it worked out and measured.
+  function boundedMultifactorial(n, order = 1n) {
+    if (n > 2n ** 53n) return null; // (some 9×10^15 or more: far over, whatever the order)
+    const step = Number(order);
+    let bits = 0;
+    for (let i = Number(n); i > 1; i -= step) {
+      bits += Math.log2(i);
+      if (bits > FACTORIAL_BIT_LIMIT + 1) return null;
+    }
+    const value = multifactorial(n, order);
+    if (bits > FACTORIAL_BIT_LIMIT - 1 && value.toString(2).length > FACTORIAL_BIT_LIMIT) return null;
+    return value;
   }
 
   // Python's round(): halves go to the even neighbour.
@@ -572,6 +611,10 @@
       if (value.isZero() && exponent.n < 0n) {
         throw new ExpressionError("0を負の数で累乗しようとしました", "zero");
       }
+      if (powerTooBig(value, exponent.n)) { // (kept uncomputed on the page: fine as long as it disappears)
+        if (lazy) return lazyPower(value, power, VALUE_BIG_ERROR);
+        throw new ExpressionError(VALUE_BIG_ERROR);
+      }
       if (isRatio(value) || (exponent.n < 0n && piSum(value))) return ratioOps.power(value, exponent.n);
       return value.pow(exponent.n);
     },
@@ -624,7 +667,7 @@
         if (order !== 1n) throw new ExpressionError(MULTIFACTORIAL_HALF_ERROR);
         const x = value.rational();
         if (x.cmp(-100) < 0) throw new ExpressionError(HALF_SMALL_ERROR);
-        if (x.cmp(100) > 0) return new Unevaluated(FACTORIAL_BIG_ERROR, { sign: 1, integer: false, form: `${x}!` });
+        if (x.cmp(100) > 0) return new Unevaluated(HALF_FACTORIAL_BIG_ERROR, { sign: 1, integer: false, form: `${x}!` });
         return gammaOfHalf(x.add(1));
       }
       if (isUnevaluated(value)) {
@@ -637,12 +680,13 @@
       if (!value.isRational() || !whole.isInteger() || whole.n < 0n) {
         throw new ExpressionError(lazy && order === 1n ? FACTORIAL_HALF_ERROR : "階乗には0以上の整数を使ってください");
       }
-      if (whole.cmp(100) > 0) {
+      const answer = boundedMultifactorial(whole.n, order);
+      if (answer === null) {
         if (!lazy) throw new ExpressionError(FACTORIAL_BIG_ERROR);
         return new Unevaluated(FACTORIAL_BIG_ERROR, { sign: 1, integer: true, even: order === 1n ? true : null,
                                                      form: `${whole}${"!".repeat(Number(order))}` });
       }
-      return Surd.of(new Fraction(multifactorial(whole.n, order)));
+      return Surd.of(new Fraction(answer));
     },
     prime() {
       return Surd.of(0); // whatever it was (even too big to compute)
@@ -705,7 +749,7 @@
   }
 
   // value^power when one of them is too big to compute (or the exponent is over ±100): what is left.
-  function lazyPower(value, power) {
+  function lazyPower(value, power, tooBig = POWER_BIG_ERROR) {
     if (!integerOf(power)) {
       if (isUnevaluated(power)) power.fail(); // too big to tell
       if (power.isRational() && isUnevaluated(value)) value.fail(); // a fraction of something too big
@@ -726,7 +770,7 @@
     }
     const baseSign = signOf(value);
     const even = evenOf(power);
-    const reason = isUnevaluated(value) ? value.reason : POWER_BIG_ERROR;
+    const reason = isUnevaluated(value) ? value.reason : tooBig;
     return new Unevaluated(reason, {
       sign: baseSign > 0 ? 1 : baseSign < 0 && even !== null ? (even ? 1 : -1) : 0,
       integer: exponentSign > 0 && integerOf(value) === true ? true : exponentSign < 0 ? false : null,
@@ -1058,6 +1102,12 @@
     return used;
   }
 
+  // A number over 30 digits in a message: its first 10 digits and how many there are (2026-12-27: the whole of a
+  // 100,000-digit answer made a line the page took long to lay out). As createn.py's shorten_numbers.
+  function shortNumbers(text) {
+    return text.replace(/[0-9]{31,}/g, (digits) => `${digits.slice(0, 10)}…（${digits.length}桁）`);
+  }
+
   // ( left open at the end are closed there: 7-(1-4 is 7-(1-4). A ) too many is left to the parser.
   function closeParentheses(source) {
     let depth = 0;
@@ -1093,7 +1143,7 @@
     const targets = Array.isArray(target) ? target : [target];
     const made = targets.find((each) => value.equals(each));
     if (made === undefined) {
-      const error = new ExpressionError(`計算結果は ${value} です。${targets.join("・")}ではありません。`);
+      const error = new ExpressionError(`計算結果は ${shortNumbers(String(value))} です。${targets.join("・")}ではありません。`);
       error.value = value; // what it came to (the page: Happy New Year！ is this year's number)
       throw error;
     }
@@ -1110,7 +1160,9 @@
     ExpressionParser,
     MINUS_RUN_ERROR,
     POWER_BIG_ERROR,
+    VALUE_BIG_ERROR,
     FACTORIAL_BIG_ERROR,
+    shortNumbers,
     configureMath,
     Unevaluated,
     PiRatio,

@@ -21,11 +21,11 @@
         <p class="tagline">数字と演算子のカードを組み合わせて、10を作ろう</p>
       </header>
 
-      <!-- はじめてのとき：チュートリアルのお誘い -->
+      <!-- 「CreaTENへようこそ！」：はじめての人へのチュートリアルのお誘い、またはチュートリアル2のお知らせ（renderWelcome） -->
       <div id="welcome" class="panel welcome" hidden>
         <h2>CreaTEN（クリエイテン）へようこそ！</h2>
-        <p>はじめてのプレイですね。実際に10を作りながら、最低限の遊び方を覚えられるチュートリアルがあります。</p>
-        <p class="note">チュートリアルは、あとから難易度の一覧の「0 チュートリアル」でもいつでも遊べます</p>
+        <div id="welcome-text"></div>
+        <p id="welcome-note" class="note"></p>
         <div class="row">
           <button id="welcome-start" class="button gold" type="button">チュートリアルをはじめる</button>
           <button id="welcome-skip" class="button mint" type="button">スキップ</button>
@@ -97,6 +97,18 @@
 
     <!-- プレイ（並びはデスクトップ版と同じ：左に時計とスタック、右の紙にポイントと記録） -->
     <!-- ポーズ：盤面を隠して時計と曲を止める。ここからギブアップもできる -->
+    <!-- はじめてのプレイ：ゲームを始める前に、チュートリアルをするかスキップするかを聞く -->
+    <div id="first-play" class="pause-screen" hidden>
+      <div class="pause-card first-play-card">
+        <h2>はじめてのプレイですね！</h2>
+        <p>実際に10を作りながら、遊び方を覚えられるチュートリアルがあります。</p>
+        <p class="note">あとからでも、難易度の一覧の「0 チュートリアル」からいつでも遊べます</p>
+        <div class="row first-play-buttons">
+          <button id="first-play-start" class="button gold" type="button">チュートリアルをはじめる</button>
+          <button id="first-play-skip" class="button mint" type="button">スキップして遊ぶ</button>
+        </div>
+      </div>
+    </div>
     <div id="pause-screen" class="pause-screen" hidden>
       <div class="pause-card">
         <h2>ポーズ中</h2>

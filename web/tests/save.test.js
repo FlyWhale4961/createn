@@ -184,3 +184,51 @@ test("presses to use an item: 1–3 kept, anything else back to 2", () => {
   assert.equal(load(4), 2);
   assert.equal(load("1"), 2);
 });
+
+// 2026-12-27: a cleared game whose free play is cut off (the page froze or was reloaded) is not lost. The page keeps
+// the record it would make (profile.unfinished); read again, it is recorded as the game, once, with the play counted.
+test("a cleared game cut off in free play is recorded when the save is read again", () => {
+  const storage = new MemoryStorage();
+  const profile = save.loadProfile(storage);
+  profile.plays = 3;
+  const game = finishedGame("7+3", "7+3");
+  game.numbersUnleashed = game.operatorsUnleashed = true;
+  game.checkClear();
+  game.score = 40; // free play went on after the clear
+  profile.unfinished = save.makeRecord(game, "clear", 300, new Date(2026, 11, 27, 22, 0, 0));
+  assert.ok(save.saveProfile(storage, profile));
+  let told = 0;
+  const read = save.loadProfile(storage, () => { told += 1; });
+  assert.equal(told, 1);
+  assert.equal(read.unfinished, undefined);
+  assert.equal(read.plays, 4);
+  assert.equal(read.history.length, 1);
+  assert.equal(read.history[0].cleared, true);
+  assert.equal(read.history[0].clear_score, 12);
+  assert.equal(read.history[0].score, 40);
+  assert.equal(read.bests.hard.score, 40);
+  assert.equal(read.bests.hard.cleared, true);
+  assert.equal(read.stats.games, 1);
+  // Saved again at once: read a second time, it is not recorded twice.
+  const again = save.loadProfile(storage, () => { told += 1; });
+  assert.equal(told, 1);
+  assert.equal(again.history.length, 1);
+  assert.equal(again.plays, 4);
+  // A save file with one (exported while playing) is settled the same way when it is imported.
+  const imported = save.normalizeProfile({ ...save.emptyProfile(), unfinished: profile.unfinished });
+  assert.equal(imported.history.length, 1);
+  assert.equal(imported.unfinished, undefined);
+});
+
+// 2026-12-28: unexpected errors the page met are kept in the save (the newest 20), so that a player's save file
+// tells what happened; a save without any has no such field.
+test("the record of unexpected errors is kept, the newest 20", () => {
+  assert.equal("errors" in save.normalizeProfile(save.emptyProfile()), false);
+  const errors = Array.from({ length: 25 }, (_, i) => ({ time: `2026-12-28T10:00:${String(i).padStart(2, "0")}`, message: `e${i}` }));
+  const profile = save.normalizeProfile({ ...save.emptyProfile(), errors: [...errors, "not one", null] });
+  assert.equal(profile.errors.length, save.ERROR_LIMIT);
+  assert.equal(profile.errors[0].message, "e5");
+  assert.equal(profile.errors.at(-1).message, "e24");
+  const back = save.importProfile(save.exportProfile(profile));
+  assert.deepEqual((back.profile || back).errors, profile.errors);
+});

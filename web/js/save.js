@@ -153,6 +153,10 @@
       for (const entry of profile.history) accumulate(profile.stats, entry);
     }
     renameAwards(profile);
+    // Unexpected errors the page met (2026-12-28: kept so that one a player met can be read from their save file).
+    if (Array.isArray(data.errors)) profile.errors = data.errors.filter(isObject).slice(-ERROR_LIMIT);
+    else delete profile.errors; // (only once there has been one)
+    settleUnfinished(profile);
     // Before difficulties existed every game was Hard: the old clear becomes Hard's.
     if ("game_clear" in profile.unlocked) {
       profile.unlocked.game_clear_hard ??= profile.unlocked.game_clear;
@@ -183,6 +187,19 @@
     };
   }
 
+  // A cleared game whose free play was cut off (the page closed, reloaded or froze): the page keeps, from the clear
+  // on, the record it would make if the game ended then (profile.unfinished; 2026-12-27: a tester's iPhone froze in
+  // free play and the reload took the clear with it, though the clear screen says the clear's results are fixed).
+  // Read again, it is recorded as the game, as far as it went; the play counted too. Returns whether there was one.
+  function settleUnfinished(profile) {
+    const record = profile.unfinished;
+    delete profile.unfinished;
+    if (!isObject(record) || typeof record.difficulty !== "string") return false;
+    recordResult(profile, record);
+    profile.plays = toInt(profile.plays) + 1;
+    return true;
+  }
+
   // Keep a finished game; returns the personal bests it beat (AchievementTracker.record_result).
   // The play count goes up at the end of the game, with the achievements (Tracker.gameEnded).
   function recordResult(profile, record) {
@@ -205,14 +222,26 @@
 
   // The browser's storage. Any of these can fail (private browsing, a full disk, a blocked page),
   // so failures are reported, never thrown.
-  function loadProfile(storage) {
+  // onSettled: told when an unfinished game was recorded on the way (it is saved at once, so it is not again).
+  function loadProfile(storage, onSettled = null) {
     try {
       const text = storage.getItem(PROFILE_KEY);
-      return text ? normalizeProfile(JSON.parse(text)) : emptyProfile();
+      if (!text) return emptyProfile();
+      const data = JSON.parse(text);
+      const unfinished = isObject(data) && isObject(data.unfinished);
+      const profile = normalizeProfile(data);
+      if (unfinished) {
+        saveProfile(storage, profile);
+        if (onSettled) onSettled();
+      }
+      return profile;
     } catch {
       return emptyProfile();
     }
   }
+
+  // The page's record of unexpected errors: the newest this many (each a few hundred characters).
+  const ERROR_LIMIT = 20;
 
   function saveProfile(storage, profile) {
     try {
@@ -300,7 +329,7 @@
   return {
     PROFILE_KEY, CONFIG_KEY, BEST_FIELDS, HISTORY_LIMIT, emptyProfile, emptyStats, accumulate, normalizeProfile,
     DEFAULT_KEY_MAP, KEY_MAP_SYMBOLS, DEFAULT_KEYS, normalizeKey, keyMapAllowed, keyMapRefusal, currentKeys, keyConflicts,
-    makeRecord, recordResult, localTime, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
+    makeRecord, recordResult, settleUnfinished, localTime, ERROR_LIMIT, loadProfile, saveProfile, loadConfig, saveConfig, exportProfile, importProfile,
     requestPersistence,
   };
 });

@@ -5,7 +5,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
-const { evaluate, ExpressionError, WILD_NUMBER, WILD_OPERATOR } = require("../js/expression.js");
+const { evaluate, ExpressionError, WILD_NUMBER, WILD_OPERATOR, shortNumbers } = require("../js/expression.js");
 const { Game } = require("../js/game.js");
 
 const ORACLE = path.join(__dirname, "python_oracle.py");
@@ -31,7 +31,7 @@ function askPython(python, cases) {
 
 function answerInJs(case_) {
   try {
-    if ("evaluate" in case_) return { ok: true, value: evaluate(case_.evaluate).toString() };
+    if ("evaluate" in case_) return { ok: true, value: shortNumbers(evaluate(case_.evaluate).toString()) }; // (format_value)
     const game = new Game();
     game.stack = case_.stack.map((symbol, index) => ({ id: index, symbol }));
     const { used } = game.submit(case_.formula);
@@ -139,7 +139,12 @@ function makeCases(count, seed) {
     "log(r(r2))_2+6", "r(100!)", "(r2)^(r2)", "r2!", "-r2*3", "r(-2)", "log(1+r2)_2",
     "4^(3/2)+2", "log(2^(1/2))_32", "(-8)^(1/3)+12", "2^(1/3)", "(r2)^(2/3)", "16^(3/4)+2", "8^(1/6)", "(-4)^(1/2)",
     "27^(-2/3)", "0^(1/2)+10", "0^(-1/2)", "2^(1/200)", "(r2)^(2/4)", "(10^30)^(1/3)",
-    "(3+7", "7-(1-4", ")7+3("]) {
+    "(3+7", "7-(1-4", ")7+3(",
+    // The answer of a power held to 100,000 digits, and big numbers shortened in messages (2026-12-27).
+    "(9^99)^99", "((9^99)^99)^99", "10+0*((9^99)^99)^99", "(99!)^99", "((99!)^99)^99", "(9^99)^(-99)", "2^100/3",
+    "2^99/3", "-(9^40)", "10^30", "(1+r2)^99", "(r(r2))^100", "((99!)^99)^6", "((99!)^99)^7",
+    // A factorial's answer held to 100,000 digits, no longer the number to 100 (2026-12-30).
+    "102!/100!", "101!", "200!!/198!!", "25205!/25204!", "25206!", "50000!!", "3!!!", "(5!)!/119!"]) {
     cases.push({ evaluate: formula });
     cases.push({ stack: [...formula].filter((c) => !"() _".includes(c)), formula });
   }
